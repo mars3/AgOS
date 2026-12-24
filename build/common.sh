@@ -46,14 +46,14 @@ for point in reversed(points):
 PY
 }
 
+# Список читается заново после каждого umount: при общем распространении
+# подключений (обычный Ubuntu) одно снятие убирает сразу несколько.
 drop_mounts() {
 	dir="$1"
-	points=$(mounts_under "$dir")
-	[ -n "$points" ] || return 0
-	while read -r point; do
+	while point=$(mounts_under "$dir" | head -n 1) && [ -n "$point" ]; do
 		umount "$point" || die "не отключается $point, папку $dir не удалять"
-	done <<< "$points"
-	points=$(mounts_under "$dir")
+	done
+	points=$(mounts_under "$dir") || die "не читается список подключений, папку $dir не удалять"
 	[ -z "$points" ] || die "внутри $dir остались подключения, папку не удалять"
 }
 

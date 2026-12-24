@@ -146,9 +146,8 @@ class Clean(unittest.TestCase):
         self.work.mkdir(parents=True)
 
     def remove(self) -> None:
-        while subprocess.run(["umount", self.work], capture_output=True).returncode == 0:
-            pass
-        if not os.path.ismount(self.work):
+        if self.repo.exists():
+            subprocess.run([self.repo / "build/clean.sh"], check=True, capture_output=True)
             shutil.rmtree(self.repo)
 
     def mount(self) -> None:
@@ -156,7 +155,6 @@ class Clean(unittest.TestCase):
             self.skipTest("mount здесь запрещён")
 
     def test_clean_with_mount_left_by_old_build(self) -> None:
-        self.mount()
         self.mount()
         subprocess.run([self.repo / "build/clean.sh"], check=True)
         self.assertFalse((self.repo / ".build").exists())
