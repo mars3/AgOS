@@ -12,7 +12,7 @@ TOOL="$AGOS_ROOT/.build/alpine"
 ROOTFS="$TOOL/work/rootfs"
 
 echo "agos: служба прав"
-tool_sh "apk add --no-cache cargo pkgconf"
+tool_sh "apk add --no-cache cargo pkgconf libxkbcommon-dev wayland-dev"
 for part in broker control trust; do
 	mkdir -p "$TOOL/$part"
 	rm -rf "${TOOL:?}/${part:?}/src"
