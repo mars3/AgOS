@@ -95,6 +95,23 @@ class Machine:
             self.proc.wait(timeout=15)
 
 
+def slow_stick(vm: Machine) -> None:
+    """Прошивка прочитала ядро, а сама система видит флешку только через 15 секунд."""
+    vm.expect("Linux version", 60)
+    vm.send("\x01c")
+    vm.expect("(qemu)", 10)
+    vm.send("device_del stick\n")
+    vm.expect("(qemu)", 10)
+    time.sleep(15)
+    vm.send("info usb\n")
+    vm.expect("(qemu)", 10)
+    assert "Mounting root" in vm.text, "система не дошла до поиска корня"
+    assert "sda" not in vm.text, "флешка не исчезла, проверка ничего не проверяет"
+    vm.send("device_add usb-storage,id=stick,drive=hd,removable=on\n")
+    vm.expect("(qemu)", 10)
+    vm.send("\x01c")
+
+
 def dictation(vm: Machine) -> None:
     """Речь звучит в петлевой звуковой карте, её слышит настоящий agos-mic."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(OUT)))
@@ -130,6 +147,7 @@ def main() -> None:
     before = digest()
     vm = Machine()
     try:
+        slow_stick(vm)
         vm.expect("login:", 180)
         vm.send("root\n")
         vm.expect("# ", 20)
