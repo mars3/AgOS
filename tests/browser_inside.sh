@@ -36,10 +36,10 @@ check "окно называет себя agos-browser" sh -c 'wlrctl toplevel l
 check "второй запуск отдаёт адрес первому" timeout 20 $b $site/
 shot 2-site 5
 check "страница открылась" grep -q 'GET / ' /tmp/http.log
-root=/proc/$(pgrep -o firefox-esr)/root
+proc=/proc/$(pgrep -o firefox-esr); root=$proc/root
 check "в домашней папке видны только загрузки" [ "$(ls -A "$root/home/agos" | tr '\n' ' ')" = ".config .local Загрузки " ]
 check "система только для чтения" no touch "$root/usr/x" "$root/home/agos/x" 2>/dev/null
-check "прав администратора нет" grep -q 'CapEff:.0000000000000000' "$root/../status"
+check "прав администратора нет" grep -q 'CapEff:.0000000000000000' "$proc/status"
 check "страницы в песочнице" [ "$(for p in $(pgrep -f isForBrowser); do grep '^Seccomp:' /proc/$p/status; done | sort -u | tr -d '\t')" = Seccomp:2 ]
 timeout 20 $b $site/file.bin; shot 3-download 4
 check "файл в «Загрузках»" cmp /www/file.bin "$HOME/Загрузки/file.bin"
