@@ -278,6 +278,20 @@ def dictation(vm: Machine) -> None:
     assert "CapEff:\t0000000000000000" in status, "у распознавания остались права"
 
 
+def desktop(vm: Machine) -> None:
+    """Полоса на месте, список окон композитор отдаёт, домашний экран не закрыть."""
+    seat = "su -s /bin/sh agos -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 agos-shell {}'"
+    vm.ok("pgrep -f '^/usr/bin/agos-shell bar'")
+    screen = vm.ok("pgrep -x -f /usr/bin/agos-shell")
+    vm.ok(seat.format("home"))
+    vm.monitor("sendkey alt-f4")
+    vm.monitor("sendkey meta_l")
+    time.sleep(2)
+    assert vm.ok("pgrep -x -f /usr/bin/agos-shell") == screen, "Alt+F4 закрыл домашний экран"
+    # Упавшая полоса возвращается сама.
+    vm.ok("pkill -f '^/usr/bin/agos-shell bar'; sleep 4; pgrep -f '^/usr/bin/agos-shell bar'")
+
+
 def assistant(vm: Machine) -> None:
     """Модель грузится вместе с системой, сама, и отвечает в консоли и на экране."""
     ask = "su -s /bin/sh agos -c 'agos-ask {}'"
@@ -342,6 +356,7 @@ def first_run() -> None:
         dictation(vm)
         vm.monitor("screendump /work/screen.ppm")
         assistant(vm)
+        desktop(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")
