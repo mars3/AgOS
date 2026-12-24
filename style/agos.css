@@ -1,0 +1,59 @@
+/* Общий стиль AgOS: единственный источник чисел. Что когда брать: style/README.md.
+   Экран сверяет с этим файлом shell/src/ui.rs (cargo test). */
+:root {
+  /* Фон. Окна приложений непрозрачные, стекло рисует только сам экран. */
+  --agos-bg: #07080d;
+  --agos-bar: #0e0f15;
+  --agos-surface: #181a20;
+  --agos-surface-hover: #24262d;
+  --agos-surface-selected: #2d2f37;
+  --agos-field: #0b0c12;
+  --agos-line: #2b2d34;
+
+  /* Те же слои, если под ними виден фон экрана. */
+  --agos-glass-top: rgba(255, 255, 255, 0.13);
+  --agos-glass-bottom: rgba(255, 255, 255, 0.06);
+  --agos-glass-line: rgba(255, 255, 255, 0.13);
+
+  /* Пятна света на фоне. Для кнопок и текста не годятся. */
+  --agos-glow-warm: #9a8450;
+  --agos-glow-cool: #2e68a8;
+
+  /* Текст. */
+  --agos-text: #f1f1f6;
+  --agos-muted: #b4b7c6;
+
+  /* Один акцент: то, что можно нажать, или то, что работает сейчас. */
+  --agos-accent: #f5cb96;
+  --agos-accent-hover: #ffd9a8;
+  --agos-on-accent: #1a1408;
+  --agos-selection: rgba(245, 203, 150, 0.35);
+  /* Только ошибки, удаление и превышения. */
+  --agos-danger: #f28b96;
+
+  /* Шрифт: Inter, есть кириллица и латиница. Три размера. */
+  --agos-font: "Inter";
+  --agos-size-big: 26px;
+  --agos-size-body: 16px;
+  --agos-size-small: 14px;
+  --agos-weight-light: 300;
+  --agos-weight-regular: 400;
+  --agos-weight-medium: 500;
+  --agos-weight-bold: 600;
+
+  /* Скругления: поле и строка списка, карточка, кнопка. */
+  --agos-radius-field: 14px;
+  --agos-radius-card: 24px;
+  --agos-radius-button: 26px;
+
+  /* Отступы. */
+  --agos-gap-small: 8px;
+  --agos-gap: 16px;
+  --agos-pad-card: 22px;
+  --agos-pad-page: 36px;
+
+  /* Меньше нажимаемое не бывает. Полоса сверху той же высоты. */
+  --agos-touch: 44px;
+  --agos-icon: 20px;
+  --agos-motion: 140ms;
+}
