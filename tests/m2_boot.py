@@ -158,7 +158,7 @@ class Machine:
                     answer += s.recv(4096)
 
     def keys(self, text: str) -> None:
-        """Набирает строку на клавиатуре и нажимает Enter."""
+        """Набирает строку на клавиатуре USB и нажимает Enter."""
         for char in text:
             self.monitor("sendkey " + {"-": "minus", " ": "spc"}.get(char, char))
             time.sleep(0.12)
@@ -226,6 +226,7 @@ def partitions() -> str:
 def first_run_interrupted() -> None:
     with Machine("питание пропало во время первого запуска") as vm:
         vm.expect("Новый пароль:", 120)
+        time.sleep(3)  # клавиатура USB появляется чуть позже диска
         vm.keys("short")
         vm.expect("Слишком короткий", 10)
         vm.expect("Новый пароль:", 10)
@@ -301,6 +302,7 @@ def assistant(vm: Machine) -> None:
 def first_run() -> None:
     with Machine("первый запуск, копия A") as vm:
         vm.expect("Новый пароль:", 120)
+        time.sleep(3)  # клавиатура USB появляется чуть позже диска
         vm.keys(PASSWORD)
         vm.expect("Повторите пароль:", 10)
         vm.keys(PASSWORD)
@@ -326,6 +328,9 @@ def first_run() -> None:
         vm.ok(f"echo {MARKER} > /home/agos/note; echo {MARKER} > /var/agos/note; echo {MARKER} > /etc/agos/note; sync")
         vm.ok("test -s /etc/machine-id -o -s /var/lib/dbus/machine-id")
 
+        # Встроенная клавиатура ноутбука Марса (ASUS, 0b05:1869) и клавиатура USB.
+        assert "hid-asus" in vm.ok("modprobe -n -v hid:b0003g0001v00000B05p00001869"), "нет драйвера клавиатуры ASUS"
+        assert "QEMU USB Keyboard" in vm.ok("cat /proc/bus/input/devices"), "нет клавиатуры USB"
         for dev in ("vda", "vda1", "vda2"):
             assert vm.ok(f"cat /sys/class/block/{dev}/ro") == "1\n", f"{dev} открыт на запись"
         vm.refused("dd if=/dev/zero of=/dev/vda bs=512 count=1 conv=fsync")
@@ -351,6 +356,7 @@ def broken_a() -> None:
         vm.expect("Эта копия системы повреждена", 120)
         vm.expect("AgOS B", 5)
         vm.expect("нажмите Enter", 5)
+        time.sleep(3)
         vm.keys("")
         vm.wait(30)
 
@@ -375,6 +381,7 @@ def second_slot() -> None:
         slow_stick(vm)
         vm.expect("[sda]", 60)
         vm.expect("Пароль:", 120)
+        time.sleep(3)
         vm.keys("wrong-pass-3")
         vm.expect("Пароль не подошёл", 30)
         vm.expect("Пароль:", 10)

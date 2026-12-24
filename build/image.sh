@@ -190,7 +190,7 @@ chroot "$ROOTFS" /sbin/mkinitfs -i /usr/share/agos/init -o /boot/initramfs-lts "
 # Пропавший файл mkinitfs пропускает молча, а без него система не откроет диск.
 tool_sh "zcat /work/rootfs/boot/initramfs-lts | cpio -t" > "$WORK/initramfs.txt" 2>/dev/null
 for file in cryptsetup sfdisk btrfs mkfs.btrfs setfont console16.psfu console32.psfu dm-crypt.ko.gz btrfs.ko.gz \
-	squashfs.ko.gz overlay.ko.gz usbhid.ko.gz usb-storage.ko.gz vfat.ko.gz; do
+	squashfs.ko.gz overlay.ko.gz usbhid.ko.gz hid-asus.ko.gz usb-storage.ko.gz vfat.ko.gz; do
 	grep -q "/$file\$" "$WORK/initramfs.txt" || die "в initramfs нет $file"
 done
 [ -f "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" ] || die "нет systemd-bootx64.efi"

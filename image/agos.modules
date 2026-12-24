@@ -1,5 +1,5 @@
 kernel/drivers/hid/i2c-hid
-kernel/drivers/hid/hid-multitouch.ko*
+kernel/drivers/hid/hid-*.ko*
 kernel/drivers/i2c/busses/i2c-designware*
 kernel/drivers/mfd/intel-lpss*
 kernel/drivers/pinctrl
