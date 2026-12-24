@@ -1,0 +1,47 @@
+name: Образ
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: make m0-check
+      - run: sudo make build-check
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo make m1-check
+      - if: always()
+        run: sudo cat build/out/serial.log || true
+      - run: |
+          sudo chown -R "$USER" build/out
+          zstd -T0 -10 --sparse build/out/agos.img -o agos.img.zst
+          sha256sum agos.img.zst build/out/agos.img | tee agos.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agos-image
+          path: |
+            agos.img.zst
+            agos.sha256
+          retention-days: 14
+          compression-level: 0
