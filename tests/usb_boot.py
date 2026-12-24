@@ -103,6 +103,8 @@ def slow_stick(vm: Machine) -> None:
     vm.send("device_del stick\n")
     vm.expect("(qemu)", 10)
     time.sleep(15)
+    vm.send("info usb\n")
+    vm.expect("(qemu)", 10)
     assert "Mounting root" in vm.text, "система не дошла до поиска корня"
     assert "sda" not in vm.text, "флешка не исчезла, проверка ничего не проверяет"
     vm.send("device_add usb-storage,id=stick,drive=hd,removable=on\n")
