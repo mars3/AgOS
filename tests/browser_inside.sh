@@ -1,7 +1,6 @@
 # Выполняется внутри контейнера Alpine, см. tests/browser_alpine.sh
 apk add --no-cache -q firefox-esr icu-data-full font-liberation gtk+3.0-lang adwaita-icon-theme bubblewrap dbus \
 	labwc mesa-dri-gallium mesa-egl mesa-gles grim wtype python3 rsvg-convert procps-ng wlrctl
-python3 /repo/tests/look.py
 mkdir -p /work /usr/share/agos /usr/share/fonts/inter
 cp /repo/shell/fonts/*.ttf /usr/share/fonts/inter/; fc-cache
 cp -r /repo/style /usr/share/agos/style
@@ -31,7 +30,7 @@ go() { wtype -M ctrl l -m ctrl; sleep 0.5; wtype "$1"; sleep 0.3; wtype -k Retur
 b=/usr/bin/agos-browser
 $b > /tmp/browser.log 2>&1 &
 shot 1-newtab 12
-$b http://127.0.0.1:8000/ > /tmp/second.log 2>&1; echo "второй запуск: $?"
+cat /tmp/browser.log; timeout 20 $b http://127.0.0.1:8000/ > /tmp/second.log 2>&1; echo "второй запуск: $?"
 shot 2-site 5
 ps -o pid,user,rss,oom,args 2>/dev/null || ps aux
 pid=$(pgrep -o firefox-esr); echo "дом браузера:"; ls -A "/proc/$pid/root/home/agos" "/proc/$pid/root/run/user/1000" "/proc/$pid/root/run"
@@ -52,5 +51,5 @@ grep -v '^\[' /tmp/browser.log | head -40; cat /tmp/second.log | head
 free -m; du -sm "$HOME/.local/share/agos-browser"
 labwc --exit
 S
-chmod +x /tmp/drive; chmod 777 /out /out/shots; su agos -s /bin/sh -c 'timeout 150 sh /tmp/session' || true
+chmod +x /tmp/drive; chmod 777 /out /out/shots; su agos -s /bin/sh -c 'timeout 110 sh /tmp/session' || true
 cat /out/drive.log; tail -5 /tmp/labwc.log; ls -la /out/shots
