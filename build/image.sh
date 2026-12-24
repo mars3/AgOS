@@ -269,6 +269,7 @@ tool_sh "mksquashfs /work/rootfs /work/system.img -comp zstd -noappend -no-progr
 	-mkfs-time $BUILD_EPOCH -all-time $BUILD_EPOCH -wildcards -e 'boot/*'"
 system_img="$WORK/system.img"
 [ "$(stat -c %s "$system_img")" -le $((SLOT_SECTORS * 512)) ] || die "система не помещается в раздел"
+echo "agos: копия системы $(($(stat -c %s "$system_img") >> 20)) МиБ из $((SLOT_SECTORS >> 11))"
 ls -lh "$system_img" "$ESP_TREE/agos-a"
 
 echo "agos: сборка диска"
