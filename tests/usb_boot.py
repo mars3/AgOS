@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import os
 import queue
@@ -41,6 +42,7 @@ class Machine:
         )
         self.text = ""
         self.mark = 0
+        self.decode = codecs.getincrementaldecoder("utf-8")("replace").decode
         self.chunks: queue.Queue[bytes] = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
 
@@ -55,7 +57,7 @@ class Machine:
             if time.time() > deadline:
                 raise AssertionError(f"не дождались «{what}» за {seconds} с")
             try:
-                self.text += self.chunks.get(timeout=0.5).decode("utf-8", "replace")
+                self.text += self.decode(self.chunks.get(timeout=0.5))
             except queue.Empty:
                 if self.proc.poll() is not None:
                     raise AssertionError(f"QEMU завершился до «{what}»") from None
@@ -71,7 +73,9 @@ class Machine:
         # Маркер собирается в оболочке, чтобы не поймать эхо самой команды.
         self.send(f"{command}; echo EN''D=$?=\n")
         out = self.expect("END=", 60).replace("\r", "")
-        return int(self.expect("=", 10)), out.split("\n", 1)[1]
+        code = int(self.expect("=", 10))
+        self.expect("# ", 10)
+        return code, out.split("\n", 1)[1]
 
     def screenshot(self) -> None:
         """Снимок экрана через монитор QEMU: Ctrl-A C переключает туда и обратно."""
