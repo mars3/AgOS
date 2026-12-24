@@ -1,6 +1,6 @@
 #!/bin/bash
 # Загрузка agos.img в QEMU. Без переменных — интерактивная консоль.
-# AGOS_BOOT_CHECK=1 — молча, журнал в build/out/serial.log, выход по таймауту.
+# AGOS_BOOT_CHECK=1 — молча, журнал в build/out/serial.log. Останавливает её вызвавший тест.
 # AGOS_USB=1 — образ виден как USB-флешка.
 # AGOS_OTHER_DISK=файл — второй диск, как диск с Windows в настоящем ПК.
 set -euo pipefail
@@ -30,12 +30,10 @@ install -m 0644 "$TOOL/usr/share/OVMF/OVMF_VARS.fd" "$TOOL/work/ovmf-vars.fd"
 ln -f "$IMG" "$TOOL/work/agos.img" || die "корень сборки должен быть на том же диске, что и образ"
 
 serial_args="-nographic"
-timeout_args=()
 if [ "${AGOS_BOOT_CHECK:-}" = 1 ]; then
 	: > "$AGOS_ROOT/build/out/serial.log"
 	ln -f "$AGOS_ROOT/build/out/serial.log" "$TOOL/work/serial.log"
 	serial_args="-display none -monitor none -serial file:/work/serial.log"
-	timeout_args=(timeout --foreground 180)
 fi
 
 disk_args=(-drive if=none,id=hd,format=raw,file=/work/agos.img)
@@ -50,7 +48,7 @@ if [ -n "${AGOS_OTHER_DISK:-}" ]; then
 fi
 
 # Образ лежит на /work, прошивка — в корне Alpine.
-in_tool "${timeout_args[@]}" /usr/bin/qemu-system-x86_64 \
+in_tool /usr/bin/qemu-system-x86_64 \
 	-machine q35,accel=kvm \
 	-cpu host \
 	-m 2048 \
