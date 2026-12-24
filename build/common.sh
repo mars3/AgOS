@@ -57,6 +57,22 @@ drop_mounts() {
 	[ -z "$points" ] || die "внутри $dir остались подключения, папку не удалять"
 }
 
+# Команда в корне сборки. Все подключения живут в отдельном пространстве
+# имён и исчезают вместе с командой, поэтому забыть их снять нельзя.
+# Корень подключён сам к себе: иначе скрипты пакетов apk не запускаются.
+in_tool() {
+	unshare --mount --propagation private /bin/sh -c '
+		set -e
+		tool=$1
+		shift
+		mount --bind "$tool" "$tool"
+		cd "$tool"
+		mount -t proc proc proc
+		mount --rbind /dev dev
+		exec chroot . "$@"
+	' sh "$TOOL" "$@"
+}
+
 tool_sh() {
-	chroot "$TOOL" /bin/sh -c "export PATH=/usr/sbin:/usr/bin:/sbin:/bin; $*"
+	in_tool /bin/sh -c "export PATH=/usr/sbin:/usr/bin:/sbin:/bin; $*"
 }

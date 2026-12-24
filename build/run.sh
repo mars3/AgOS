@@ -25,14 +25,6 @@ fi
 [ -x "$TOOL/usr/bin/qemu-system-x86_64" ] || die "QEMU не установился"
 [ -e /dev/kvm ] || die "нет /dev/kvm, загрузка на TCG здесь не принимается"
 
-# Устройство kvm должно быть видно внутри корня.
-if [ ! -e "$TOOL/dev/kvm" ]; then
-	mkdir -p "$TOOL/dev"
-	touch "$TOOL/dev/kvm"
-fi
-trap 'umount "$TOOL/dev/kvm" 2>/dev/null || true' EXIT
-mount --bind /dev/kvm "$TOOL/dev/kvm"
-
 install -m 0644 "$TOOL/usr/share/OVMF/OVMF_VARS.fd" "$TOOL/work/ovmf-vars.fd"
 # Жёсткая ссылка: QEMU видит тот же файл образа без подключения репозитория.
 ln -f "$IMG" "$TOOL/work/agos.img" || die "корень сборки должен быть на том же диске, что и образ"
@@ -43,7 +35,7 @@ if [ "${AGOS_BOOT_CHECK:-}" = 1 ]; then
 	: > "$AGOS_ROOT/build/out/serial.log"
 	ln -f "$AGOS_ROOT/build/out/serial.log" "$TOOL/work/serial.log"
 	serial_args="-display none -monitor none -serial file:/work/serial.log"
-	timeout_args=(timeout 180)
+	timeout_args=(timeout --foreground 180)
 fi
 
 disk_args=(-drive if=none,id=hd,format=raw,file=/work/agos.img)
@@ -57,8 +49,8 @@ if [ -n "${AGOS_OTHER_DISK:-}" ]; then
 	disk_args+=(-drive if=none,id=other,format=raw,file=/work/other.img -device virtio-blk-pci,drive=other)
 fi
 
-# Образ лежит на /work, прошивка — в корне Alpine. Без exec: нужен trap.
-"${timeout_args[@]}" chroot "$TOOL" /usr/bin/qemu-system-x86_64 \
+# Образ лежит на /work, прошивка — в корне Alpine.
+in_tool "${timeout_args[@]}" /usr/bin/qemu-system-x86_64 \
 	-machine q35,accel=kvm \
 	-cpu host \
 	-m 2048 \

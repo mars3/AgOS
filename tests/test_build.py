@@ -173,11 +173,20 @@ class Clean(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual((self.repo / "README.md").read_text(), "цел")
 
-    def test_scripts_do_not_mount_the_repository(self) -> None:
-        for script in (ROOT / "build").glob("*.sh"):
-            for line in script.read_text(encoding="utf-8").splitlines():
-                if "mount --bind" in line:
-                    self.assertIn("/dev/kvm", line, script.name)
+    def test_commands_in_tool_root_leave_no_mounts(self) -> None:
+        self.mount()
+        subprocess.run([self.repo / "build/clean.sh"], check=True)
+        tool = self.repo / ".build/alpine"
+        for name in ("proc", "dev", "bin"):
+            (tool / name).mkdir(parents=True)
+        (tool / "probe").write_text("цел")
+        script = f"""
+            AGOS_ROOT='{self.repo}'; TOOL='{tool}'; . '{self.repo}/build/common.sh'
+            in_tool /bin/нет-такой-команды; mounts_under "$AGOS_ROOT"
+        """
+        done = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        self.assertIn("chroot", done.stderr)
+        self.assertEqual(done.stdout, "")
 
 
 if __name__ == "__main__":
