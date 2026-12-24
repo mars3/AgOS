@@ -215,17 +215,23 @@ fn output(cmd: &str, args: &[&str]) -> String {
 impl State {
     pub fn load() -> State {
         let sys = Path::new("/sys");
+        let (clock, battery) = clock_and_battery();
         State {
             ticks: Ticks::parse(&read("/proc/stat")),
             memory: memory(&read("/proc/meminfo")),
             // Копия системы всегда заполнена, поэтому место считается по данным.
             disk: root_disk(&output("df", &["-kP", "/home"])),
             uptime_min: read("/proc/uptime").split('.').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) / 60,
-            battery: battery(sys),
+            battery,
             others: other_disks(sys, &root_dev(&read("/proc/self/mountinfo"))),
-            clock: Clock::parse(&output("date", &["+%H %M %u %d %m"])),
+            clock,
         }
     }
+}
+
+/// Для полосы: только часы и батарея.
+pub fn clock_and_battery() -> (Option<Clock>, Option<Battery>) {
+    (Clock::parse(&output("date", &["+%H %M %u %d %m"])), battery(Path::new("/sys")))
 }
 
 /// «7,6 ГБ», «512 ГБ», «1,8 ТБ». Как в Windows, 1 ГБ = 1024³.

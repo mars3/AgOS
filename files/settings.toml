@@ -1,0 +1,41 @@
+# Начальные настройки «Файлов». agos-files кладёт их в домашнюю папку один раз, дальше их меняет человек.
+language = "ru-RU"
+theme = "dark"
+theme_folder = "AgOS"
+backdrop = "solid"
+menu_material = "solid"
+font = "Inter"
+animations = "on"
+run_in_background = false
+startup = "newtab"
+restore_session = false
+reuse_window_on_launch = true
+default_view = "details"
+default_row_size = 2
+show_dot_files = false
+preview_open = false
+show_libraries = false
+# Флешек, сети и меток в 0.5 нет: на главной папки, «Мои файлы» и недавнее.
+home_hidden = ["devices", "network", "tags"]
+sidebar_hidden = ["cloud", "libraries", "network", "tags"]
+# Удаление кладёт в корзину. Мимо корзины только после вопроса.
+delete_to_bin = true
+confirm_delete = "permanentonly"
+# Ничего не скачивать и ничего не предлагать.
+auto_update = false
+addons_auto_update = false
+show_whats_new = false
+tips_off = true
+donate_never = true
+quick_setup_closed = true
+git_integration = false
+tab_terminal_button = false
+notify_long_ops = false
+address_commands = false
+
+[menu]
+terminal = false
+git_menu = false
+shell_submenu = false
+create_shortcut = false
+open_in_new_window = false

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Файлы
+Comment=Документы, загрузки и корзина
+Exec=/usr/bin/agos-files %f
+Terminal=false
+Categories=System;FileManager;
+MimeType=inode/directory;
+StartupWMClass=agos-files
+X-AgOS-Icon=files
+X-AgOS-Order=20
