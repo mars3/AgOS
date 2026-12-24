@@ -22,8 +22,8 @@ docker run --rm -i --cap-add SYS_ADMIN --security-opt seccomp=unconfined --secur
 	-v "$PWD/voice:/src:ro" -v "$CACHE:/cache" \
 	-e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target -e WITH_MODEL="${1:-}" \
 	"$ALPINE" sh -eu <<'IN'
-apk add --no-cache -q cargo pkgconf whisper.cpp-dev alsa-utils espeak-ng ffmpeg
-apk list -I 2>/dev/null | grep -E '^(whisper.cpp-libs|libggml|alsa-utils|rust)-[0-9]'
+apk add --no-cache -q cargo pkgconf whisper.cpp-dev libggml-dev libggml-cpu alsa-utils espeak-ng ffmpeg
+apk list -I 2>/dev/null | grep -E '^(whisper.cpp-libs|libggml|libggml-cpu|alsa-utils|rust)-[0-9]'
 cd /src
 cargo build --release --locked
 cargo test --locked

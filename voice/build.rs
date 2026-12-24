@@ -3,7 +3,7 @@ fn main() {
     let lib = pkg_config::Config::new()
         .atleast_version("1.8")
         .probe("whisper")
-        .expect("нужен whisper.cpp: в Alpine это пакет whisper.cpp-dev");
+        .expect("нужен whisper.cpp: в Alpine это пакеты whisper.cpp-dev и libggml-dev");
     cc::Build::new()
         .file("src/whisper.c")
         .includes(lib.include_paths)
