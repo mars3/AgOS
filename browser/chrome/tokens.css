@@ -1,0 +1,67 @@
+/* Имена оформления Firefox (design tokens) получают значения AgOS.
+   Общий файл для окна браузера и его собственных страниц. */
+:root {
+  color-scheme: dark !important;
+  --color-accent-primary: var(--agos-accent) !important;
+  --color-accent-primary-hover: var(--agos-accent-hover) !important;
+  --color-accent-primary-active: var(--agos-accent-hover) !important;
+  --color-accent-primary-selected: var(--agos-accent) !important;
+  --color-accent-attention: var(--agos-accent) !important;
+  --focus-outline-color: var(--agos-accent) !important;
+  --link-color: var(--agos-accent) !important;
+  --link-color-hover: var(--agos-accent-hover) !important;
+  --link-color-active: var(--agos-accent-hover) !important;
+
+  --background-color-canvas: var(--agos-bg) !important;
+  --background-color-box: var(--agos-surface) !important;
+  --card-background-color: var(--agos-surface) !important;
+  --card-border-color: var(--agos-line) !important;
+  --card-border-radius: var(--agos-radius-card) !important;
+  --card-box-shadow: none !important;
+  --card-box-shadow-hover: none !important;
+  --table-row-background-color: var(--agos-surface) !important;
+
+  --table-background-color: var(--agos-surface) !important;
+  --table-row-background-color-alternate: var(--agos-surface-hover) !important;
+  --table-border-color: var(--agos-line) !important;
+  --table-header-background-color: var(--agos-surface-selected) !important;
+  --table-header-text-color: var(--agos-text) !important;
+
+  --text-color: var(--agos-text) !important;
+  --text-color-deemphasized: var(--agos-muted) !important;
+  --text-color-error: var(--agos-danger) !important;
+  --border-color: var(--agos-line) !important;
+  --border-color-deemphasized: var(--agos-line) !important;
+
+  --button-background-color: var(--agos-surface) !important;
+  --button-background-color-hover: var(--agos-surface-hover) !important;
+  --button-background-color-active: var(--agos-surface-selected) !important;
+  --button-background-color-destructive: var(--agos-danger) !important;
+  --button-border-color: var(--agos-line) !important;
+  --button-border-color-ghost: transparent !important;
+  --button-border-color-menu: transparent !important;
+  --button-border-color-toolbar: transparent !important;
+  --button-border-radius: var(--agos-radius-button) !important;
+  --button-font-weight: var(--agos-weight-medium) !important;
+  --button-opacity-disabled: 0.45 !important;
+  --button-text-color: var(--agos-text) !important;
+  --button-text-color-primary: var(--agos-on-accent) !important;
+  --button-text-color-destructive: var(--agos-on-accent) !important;
+
+  --input-text-background-color: var(--agos-field) !important;
+  --input-text-border-color: var(--agos-line) !important;
+  --input-text-border-radius: var(--agos-radius-field) !important;
+  --input-text-color: var(--agos-text) !important;
+
+  --panel-background-color: var(--agos-surface) !important;
+  --panel-border-color: var(--agos-line) !important;
+  --panel-border-radius: var(--agos-radius-field) !important;
+  --panel-text-color: var(--agos-text) !important;
+  --panel-box-shadow: none !important;
+  --panel-menuitem-border-radius: 10px !important;
+}
+
+/* «О программе»: призывы и условия Mozilla относятся к Firefox, а не к этой сборке.
+   Список лицензий остаётся. */
+#communityDesc, #contributeDesc,
+.bottom-link:not([href="about:license"]) { display: none !important; }

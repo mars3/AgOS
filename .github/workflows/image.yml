@@ -22,6 +22,8 @@ jobs:
           persist-credentials: false
       - run: make m0-check
       - run: sudo make build-check
+      # Их заголовки нужны полосе.
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libwayland-dev
       - run: make shell-check
 
   image:
@@ -63,7 +65,7 @@ jobs:
         run: |
           sudo cat build/out/console.log || true
           pip install -q pillow
-          for name in password listening screen answer files; do
+          for name in password listening screen answer files opened browser; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
       - run: |
@@ -73,13 +75,13 @@ jobs:
       # Rufus открывает такой zip сам, распаковывать не нужно.
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-0.4
+          name: agos-image-0.5
           path: agos.img
           retention-days: 90
           compression-level: 6
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-0.4-info
+          name: agos-image-0.5-info
           path: |
             agos.sha256
             password.png
@@ -87,6 +89,7 @@ jobs:
             answer.png
             screen.png
             files.png
+            browser.png
           retention-days: 90
       # Alpine не хранит старые версии: без этих файлов образ не собрать заново.
       - uses: actions/upload-artifact@v7
