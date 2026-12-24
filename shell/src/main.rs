@@ -1,5 +1,6 @@
-//! Первый экран AgOS: состояние компьютера, сеть, выключение, строка ввода с диктовкой.
+//! Первый экран AgOS: состояние компьютера, сеть, выключение, строка ввода с диктовкой, ответ ИИ.
 
+mod ai;
 mod net;
 mod system;
 mod ui;
@@ -47,6 +48,11 @@ enum Message {
     Press(Hold),
     Release(Hold),
     Voice(Answer),
+    AiState(ai::State),
+    Send,
+    Stop,
+    Ai(ai::Piece),
+    CloseAnswer,
 }
 
 struct App {
@@ -69,6 +75,8 @@ struct App {
     talk: Option<Talk>,
     listening: bool,
     voice_note: Option<&'static str>,
+    ai: ai::State,
+    chat: Option<ai::Talk>,
     /// Меняется, когда экран нужно перерисовать целиком.
     redraw: bool,
 }
@@ -106,12 +114,15 @@ impl App {
             talk: None,
             listening: false,
             voice_note: None,
+            ai: ai::State::Loading,
+            chat: None,
             redraw: false,
         };
         let start = Task::batch([
             blocking(Machine::load, Message::Machine),
             blocking(State::load, |s| Message::System(Box::new(s))),
             load_net(),
+            blocking(ai::state, Message::AiState),
             window::latest().and_then(|id| window::size(id)).map(Message::Resized),
         ]);
         (app, start)
@@ -129,13 +140,13 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         // iced перерисовывает только изменившиеся места и пропускает надписи,
         // добавленные в середину. Раз в секунду меняются лишь числа, остальное рисуем целиком.
-        if !matches!(message, Message::Tick | Message::NetTick | Message::System(_) | Message::Password(_) | Message::Line(_) | Message::Release(_)) {
+        if !matches!(message, Message::Tick | Message::NetTick | Message::System(_) | Message::Password(_) | Message::Line(_) | Message::Release(_) | Message::AiState(_) | Message::Ai(ai::Piece::Text(_))) {
             self.redraw = !self.redraw;
         }
         match message {
             Message::Tick => return blocking(State::load, |s| Message::System(Box::new(s))),
             Message::NetTick if self.busy => {}
-            Message::NetTick => return load_net(),
+            Message::NetTick => return Task::batch([load_net(), blocking(ai::state, Message::AiState)]),
             Message::System(s) => {
                 self.load = s.ticks.load_since(self.state.ticks);
                 self.state = *s;
@@ -193,6 +204,33 @@ impl App {
                 self.voice_note = None;
                 return iced::widget::operation::focus(LINE);
             }
+            Message::AiState(s) => self.ai = s,
+            Message::Send => {
+                let question = self.line.trim().to_string();
+                if question.is_empty() || self.chat.as_ref().is_some_and(ai::Talk::running) {
+                    return Task::none();
+                }
+                // Пока ИИ не готов, вопрос остаётся в строке.
+                if self.ai != ai::State::Ready {
+                    return Task::none();
+                }
+                let (chat, answer) = ai::Talk::start(question);
+                self.chat = Some(chat);
+                self.line.clear();
+                self.voice_note = None;
+                return answer.map(Message::Ai);
+            }
+            Message::Stop => {
+                if let Some(chat) = &mut self.chat {
+                    chat.stop();
+                }
+            }
+            Message::Ai(piece) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.hear(piece);
+                }
+            }
+            Message::CloseAnswer => self.chat = None,
             Message::Language => self.english = !self.english,
             // Пока разбирается прошлая фраза, новую не начинаем.
             Message::Press(_) if self.talk.is_some() => {}
@@ -265,9 +303,10 @@ impl App {
 
     /// Строка ввода внизу видна всегда, вместе с ней и знак открытого микрофона.
     fn input(&self) -> Element<'_, Message> {
-        let field = text_input("Напишите или продиктуйте", &self.line)
+        let field = text_input("Спросите или продиктуйте", &self.line)
             .id(LINE)
             .on_input(Message::Line)
+            .on_submit(Message::Send)
             .padding([14, 16])
             .size(BODY)
             .font(ui::REGULAR)
@@ -277,6 +316,8 @@ impl App {
         let mut line = row![field].spacing(8).align_y(Alignment::Center);
         if !self.line.is_empty() {
             line = line.push(press(label("Очистить"), Look::Glass, Some(Message::Clear)));
+            let free = self.ai == ai::State::Ready && !self.chat.as_ref().is_some_and(ai::Talk::running);
+            line = line.push(press(label("Спросить"), Look::Accent, free.then_some(Message::Send)));
         }
         line = line
             .push(press(label(if self.english { "English" } else { "Русский" }), Look::Glass, self.talk.is_none().then_some(Message::Language)))
@@ -287,12 +328,18 @@ impl App {
             ("Микрофон выключен, превращаю речь в текст", ui::MUTED)
         } else if let Some(e) = self.voice_note {
             (e, RED)
+        } else if self.ai != ai::State::Ready {
+            (ai::explain(self.ai), ui::MUTED)
         } else if self.line.is_empty() {
             ("Удерживайте правый Ctrl или кнопку «Говорить». Речь не покидает компьютер", ui::MUTED)
         } else {
-            ("Выполнять команды AgOS пока не умеет, это проверка диктовки", ui::MUTED)
+            ("Enter отправит вопрос. ИИ работает на этом компьютере и пока только отвечает, команды не выполняет", ui::MUTED)
         };
-        let inner = column![line, container(text(note).size(ui::SMALL).font(ui::REGULAR).color(color)).padding([0, 4])].spacing(8);
+        let mut inner = column![].spacing(8);
+        if let Some(chat) = &self.chat {
+            inner = inner.push(answer(chat));
+        }
+        let inner = inner.push(line).push(container(text(note).size(ui::SMALL).font(ui::REGULAR).color(color)).padding([0, 4]));
         container(container(inner).max_width(1360)).padding([14, 36]).center_x(Length::Fill).style(|_| container::background(iced::Color { a: 0.35, ..iced::Color::BLACK })).into()
     }
 
@@ -459,6 +506,19 @@ impl App {
 
 fn on_event(event: Event, _: event::Status, _: window::Id) -> Option<Message> {
     voice::hold(&event).map(|(hold, down)| if down { Message::Press(hold) } else { Message::Release(hold) })
+}
+
+/// Высота постоянная: пока ответ растёт, остальной экран не сдвигается и не рисуется заново.
+fn answer(chat: &ai::Talk) -> Element<'_, Message> {
+    let head = if chat.running() { press(label("Остановить"), Look::Glass, Some(Message::Stop)) } else { press(label("Закрыть"), Look::Glass, Some(Message::CloseAnswer)) };
+    let said = if chat.answer.is_empty() && chat.running() { small("Думаю") } else { ui::body(chat.answer.as_str()) };
+    let mut c = column![said].spacing(8).width(Length::Fill);
+    if let Some(e) = chat.error {
+        c = c.push(text(e).size(ui::SMALL).font(ui::REGULAR).color(RED));
+    }
+    let question = container(small(chat.question.as_str())).width(Length::Fill).max_height(40).clip(true);
+    let page = scrollable(container(c).padding(iced::Padding::ZERO.right(14))).direction(thin()).height(Length::Fill).anchor_bottom();
+    card(column![row![question, head].spacing(12).align_y(Alignment::Center), page].spacing(12)).height(260).into()
 }
 
 fn thin() -> scrollable::Direction {

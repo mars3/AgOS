@@ -45,7 +45,7 @@ jobs:
         run: |
           sudo cat build/out/serial.log || true
           pip install -q pillow
-          for name in listening screen; do
+          for name in listening screen answer; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
       - run: |
@@ -55,15 +55,16 @@ jobs:
       # Rufus открывает такой zip сам, распаковывать не нужно.
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-0.2
+          name: agos-image-0.3.1
           path: agos.img
           retention-days: 14
           compression-level: 6
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-0.2-info
+          name: agos-image-0.3.1-info
           path: |
             agos.sha256
             listening.png
+            answer.png
             screen.png
           retention-days: 14

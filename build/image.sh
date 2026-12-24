@@ -71,7 +71,7 @@ EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M1
-VERSION=пробная 0.2
+VERSION=пробная 0.3.1
 ROOT_UUID=$ROOT_UUID
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
@@ -130,6 +130,7 @@ plugins=keyfile
 EOF
 
 build/voice.sh
+build/ai.sh
 
 add_svc() {
 	level="$1"
@@ -158,6 +159,8 @@ add_svc default networkmanager
 add_svc default seatd
 add_svc default agos-stt
 add_svc default agos-voice
+add_svc default agos-llm
+add_svc default agos-agent
 add_svc shutdown mount-ro
 add_svc shutdown killprocs
 add_svc shutdown savecache
@@ -191,7 +194,7 @@ done
 [ -f "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" ] || die "нет systemd-bootx64.efi"
 
 echo "agos: таблица GPT"
-truncate -s 4G "$IMG"
+truncate -s 6G "$IMG"
 cp build/gpt.sfdisk "$WORK/gpt.sfdisk"
 tool_sh "sfdisk /work/agos.img < /work/gpt.sfdisk"
 tool_sh "sfdisk -d /work/agos.img" > "$AGOS_ROOT/.build/sfdisk.txt"
