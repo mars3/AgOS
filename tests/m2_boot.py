@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Веха M2 в QEMU: две копии системы, пароль, шифрование, чужой диск не тронут.
+
+Образ грузится как USB-флешка рядом с диском другой системы. Клавиши нажимаются
+через монитор QEMU, то есть тем же путём, что и на настоящей клавиатуре.
+"""
+
+from __future__ import annotations
+
+import codecs
+import hashlib
+import os
+import queue
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "build/out"
+IMAGE = OUT / "agos.img"
+DISK = OUT / "disk.img"
+OTHER = OUT / "other.img"
+CONSOLE = OUT / "console.log"
+MONITOR = ROOT / ".build/alpine/work/monitor.sock"
+
+MIB = 1 << 20
+SLOT_A, SLOT_B = 513 * MIB, (513 + 4096) * MIB
+SLOT_SIZE = 4096 * MIB
+DATA = SLOT_B + SLOT_SIZE
+
+PASSWORD = "agos-test-1"
+MARKER = "marker-7f3a91c2e5"
+
+
+def data_blocks(path: Path, start: int, end: int) -> Iterator[bytes]:
+    """Записанные куски файла, без дыр."""
+    with path.open("rb") as f:
+        at = start
+        while at < end:
+            try:
+                at = os.lseek(f.fileno(), at, os.SEEK_DATA)
+            except OSError:
+                return
+            hole = min(os.lseek(f.fileno(), at, os.SEEK_HOLE), end)
+            f.seek(at)
+            while at < hole:
+                block = f.read(min(4 * MIB, hole - at))
+                at += len(block)
+                yield block
+
+
+def contains(path: Path, start: int, end: int, what: bytes) -> bool:
+    tail = b""
+    for block in data_blocks(path, start, end):
+        if what in tail + block:
+            return True
+        tail = block[-len(what):]
+    return False
+
+
+def slot_digest(path: Path, start: int) -> str:
+    """Сумма первых 512 МиБ копии: вся система лежит в них."""
+    with path.open("rb") as f:
+        f.seek(start)
+        digest = hashlib.sha256()
+        for _ in range(128):
+            digest.update(f.read(4 * MIB))
+        return digest.hexdigest()
+
+
+def file_digest(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def make_other_disk() -> None:
+    """Диск с таблицей GPT, ESP с загрузчиком и разделом данных."""
+    OTHER.unlink(missing_ok=True)
+    with OTHER.open("wb") as f:
+        f.truncate(256 * MIB)
+    subprocess.run(["sfdisk", "-q", OTHER], input="label: gpt\n,64MiB,U\n,,L\n", text=True, check=True)
+    subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-L", "WINDOWS", "-E", f"offset={65 * MIB}", OTHER, "180M"], check=True)
+
+
+class Machine:
+    def __init__(self, title: str) -> None:
+        print(f"m2-boot: {title}", flush=True)
+        MONITOR.unlink(missing_ok=True)
+        env = os.environ | {"AGOS_USB": "1", "AGOS_MONITOR": "1", "AGOS_OTHER_DISK": str(OTHER)}
+        self.proc = subprocess.Popen(
+            ["build/run.sh"], cwd=ROOT, env=env, start_new_session=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        self.text = ""
+        self.mark = 0
+        self.decode = codecs.getincrementaldecoder("utf-8")("replace").decode
+        self.chunks: queue.Queue[bytes] = queue.Queue()
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def __enter__(self) -> Machine:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self.proc.poll() is None:
+            os.killpg(self.proc.pid, signal.SIGTERM)
+            self.proc.wait(timeout=15)
+        with CONSOLE.open("a", encoding="utf-8") as f:
+            f.write(f"{self.text}\n===== конец запуска =====\n")
+
+    def read(self) -> None:
+        while chunk := self.proc.stdout.read1(4096):
+            self.chunks.put(chunk)
+
+    def expect(self, what: str, seconds: int) -> str:
+        """Ждёт строку после прошлой найденной."""
+        deadline = time.time() + seconds
+        while (at := self.text.find(what, self.mark)) < 0:
+            if time.time() > deadline:
+                raise AssertionError(f"не дождались «{what}» за {seconds} с")
+            try:
+                self.text += self.decode(self.chunks.get(timeout=0.5))
+            except queue.Empty:
+                if self.proc.poll() is not None:
+                    raise AssertionError(f"QEMU завершился до «{what}»") from None
+        found = self.text[self.mark:at]
+        self.mark = at + len(what)
+        return found
+
+    def monitor(self, *commands: str) -> None:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(20)
+            s.connect(str(MONITOR))
+            for command in ("", *commands):
+                if command:
+                    s.sendall(command.encode() + b"\n")
+                answer = b""
+                while not answer.endswith(b"(qemu) "):
+                    answer += s.recv(4096)
+
+    def keys(self, text: str) -> None:
+        """Набирает строку на клавиатуре и нажимает Enter."""
+        for char in text:
+            self.monitor("sendkey " + {"-": "minus", " ": "spc"}.get(char, char))
+            time.sleep(0.12)
+        self.monitor("sendkey ret")
+
+    def choose_b(self) -> None:
+        self.expect("AgOS B", 60)
+        self.monitor("sendkey down")
+        time.sleep(0.5)
+        self.monitor("sendkey ret")
+
+    def login(self) -> None:
+        self.expect("login:", 180)
+        self.send("root\n")
+        self.expect("Password:", 20)
+        self.send(PASSWORD + "\n")
+        self.expect("# ", 20)
+
+    def send(self, text: str) -> None:
+        self.proc.stdin.write(text.encode())
+        self.proc.stdin.flush()
+
+    def run(self, command: str) -> tuple[int, str]:
+        # Маркер собирается в оболочке, чтобы не поймать эхо самой команды.
+        self.send(f"{command}; echo EN''D=$?=\n")
+        out = self.expect("END=", 60).replace("\r", "")
+        code = int(self.expect("=", 10))
+        self.expect("# ", 10)
+        return code, out.split("\n", 1)[1]
+
+    def ok(self, command: str) -> str:
+        code, out = self.run(command)
+        assert code == 0, f"«{command}» вернула {code}:\n{out}"
+        return out
+
+    def refused(self, command: str) -> None:
+        code, out = self.run(command)
+        assert code != 0, f"«{command}» прошла, а должна быть отклонена:\n{out}"
+
+    def poweroff(self) -> None:
+        self.send("poweroff\n")
+        self.proc.wait(timeout=60)
+
+
+def mounts(vm: Machine) -> dict[str, list[str]]:
+    return {f[1]: f for f in (line.split() for line in vm.ok("cat /proc/mounts").splitlines())}
+
+
+def check_layout(vm: Machine, system: str) -> None:
+    at = mounts(vm)
+    assert at["/"][0] == system and at["/"][2] == "squashfs", f"корень: {at['/']}"
+    assert "ro" in at["/"][3].split(","), f"корень открыт на запись: {at['/']}"
+    assert at["/etc"][2] == "overlay", f"/etc: {at['/etc']}"
+    assert at["/tmp"][2] == "tmpfs", f"/tmp: {at['/tmp']}"
+    for point, volume in (("/var", "@var"), ("/home", "@home"), ("/var/agos/models", "@models")):
+        assert at[point][0] == "/dev/mapper/agos-data", f"{point} не на разделе данных: {at[point]}"
+        assert at[point][2] == "btrfs" and f"subvol=/{volume}" in at[point][3], f"{point}: {at[point]}"
+    assert not [m for m in at.values() if m[0].startswith("/dev/vd")], f"чужой диск подключён: {at}"
+
+
+def first_run_interrupted() -> None:
+    with Machine("питание пропало во время первого запуска") as vm:
+        vm.expect("Новый пароль:", 120)
+        vm.keys("short")
+        vm.expect("Слишком короткий", 10)
+        vm.expect("Новый пароль:", 10)
+        vm.keys(PASSWORD)
+        vm.expect("Повторите пароль:", 10)
+        vm.keys("other-pass-2")
+        vm.expect("не совпали", 10)
+        vm.expect("Новый пароль:", 10)
+        vm.monitor("screendump /work/password.ppm")
+        vm.keys(PASSWORD)
+        vm.expect("Повторите пароль:", 10)
+        vm.keys(PASSWORD)
+        vm.expect("Готовлю место", 10)
+        time.sleep(3)
+        vm.monitor("info status")
+        os.killpg(vm.proc.pid, signal.SIGKILL)
+        vm.proc.wait(timeout=15)
+        assert "Запускаю" not in vm.text
+
+
+def first_run() -> None:
+    with Machine("первый запуск, копия A") as vm:
+        vm.expect("Новый пароль:", 120)
+        vm.keys(PASSWORD)
+        vm.expect("Повторите пароль:", 10)
+        vm.keys(PASSWORD)
+        vm.expect("Запускаю", 90)
+        vm.expect("login:", 180)
+        vm.send("root\n")
+        vm.expect("Password:", 20)
+        vm.send("\n")
+        vm.expect("incorrect", 20)
+        vm.login()
+        check_layout(vm, "/dev/sda2")
+        for path in ("/usr/x", "/bin/x", "/root/x", "/x"):
+            vm.refused(f"touch {path}")
+        vm.refused("dd if=/dev/zero of=/usr/bin/agos-shell bs=1 count=1 conv=notrunc")
+
+        luks = vm.ok("cryptsetup luksDump /dev/sda4")
+        assert "Version:       \t2" in luks and "argon2id" in luks and "aes-xts-plain64" in luks, luks
+        limit = vm.ok("btrfs qgroup show --raw -r /var/agos/models")
+        assert str(12 << 30) in limit, f"нет предела для моделей:\n{limit}"
+        size = int(vm.ok("df -kP /home | awk 'NR==2 {print $2}'"))
+        assert size > 20 << 20, f"раздел данных меньше ожидаемого: {size} КиБ"
+
+        vm.ok(f"echo {MARKER} > /home/agos/note; echo {MARKER} > /var/agos/note; echo {MARKER} > /etc/agos/note; sync")
+        vm.ok("test -s /etc/machine-id -o -s /var/lib/dbus/machine-id")
+
+        for dev in ("vda", "vda1", "vda2"):
+            assert vm.ok(f"cat /sys/class/block/{dev}/ro") == "1\n", f"{dev} открыт на запись"
+        vm.refused("dd if=/dev/zero of=/dev/vda bs=512 count=1 conv=fsync")
+        assert "ro" in mounts(vm)["/sys/firmware/efi/efivars"][3].split(","), "настройки прошивки открыты на запись"
+
+        time.sleep(20)
+        print(vm.run("rc-status -a; ps -o user,args; dmesg | tail -n 40; cat /run/user/1000/desktop.log")[1])
+        vm.monitor("screendump /work/screen.ppm")
+        assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
+        vm.ok("pidof agos-shell labwc")
+        vm.refused("test -e /run/user/1000/no-gpu")
+        vm.poweroff()
+
+
+def broken_a() -> None:
+    with DISK.open("r+b") as f:
+        f.seek(SLOT_A)
+        f.write(bytes(4 * MIB))
+    with Machine("копия A испорчена") as vm:
+        vm.expect("Эта копия системы повреждена", 120)
+        vm.expect("AgOS B", 5)
+        vm.expect("нажмите Enter", 5)
+        vm.keys("")
+        vm.proc.wait(timeout=30)
+
+
+def second_slot() -> None:
+    with Machine("копия B, данные на месте") as vm:
+        vm.choose_b()
+        vm.expect("Пароль:", 120)
+        vm.keys("wrong-pass-3")
+        vm.expect("Пароль не подошёл", 30)
+        vm.expect("Пароль:", 10)
+        vm.keys(PASSWORD)
+        vm.expect("Запускаю", 30)
+        vm.login()
+        check_layout(vm, "/dev/sda3")
+        for path in ("/home/agos/note", "/var/agos/note", "/etc/agos/note"):
+            assert vm.ok(f"cat {path}") == MARKER + "\n", f"{path} потерян"
+        vm.poweroff()
+
+
+def main() -> None:
+    if not IMAGE.is_file():
+        sys.exit("m2-boot: нет build/out/agos.img, сначала: make image")
+    CONSOLE.unlink(missing_ok=True)
+    DISK.unlink(missing_ok=True)
+    make_other_disk()
+    other, image = file_digest(OTHER), IMAGE.stat().st_mtime_ns
+    slot_a, slot_b = slot_digest(IMAGE, SLOT_A), slot_digest(IMAGE, SLOT_B)
+    try:
+        assert slot_a == slot_b, "копии системы в образе разные"
+        first_run_interrupted()
+        first_run()
+        assert slot_digest(DISK, SLOT_A) == slot_a, "работа изменила копию A"
+        # Проба на самой проверке: текст загрузчика лежит открыто, его видно.
+        assert contains(DISK, 0, SLOT_A, b"title AgOS B"), "поиск по диску не работает"
+        for secret in (MARKER, PASSWORD, "root:$6$"):
+            assert not contains(DISK, 0, DISK.stat().st_size, secret.encode()), f"«{secret}» лежит на диске открыто"
+        broken_a()
+        second_slot()
+        assert slot_digest(DISK, SLOT_B) == slot_b, "работа изменила копию B"
+        assert file_digest(OTHER) == other, "чужой диск изменился"
+        assert IMAGE.stat().st_mtime_ns == image, "проверка изменила сам образ"
+    except (AssertionError, subprocess.TimeoutExpired, OSError) as e:
+        if CONSOLE.is_file():
+            print(CONSOLE.read_text(encoding="utf-8")[-6000:], file=sys.stderr)
+        sys.exit(f"m2-boot: {e}")
+    print("m2-boot: хорошо. Обе копии запускаются, данные зашифрованы и целы, чужой диск не изменился")
+
+
+if __name__ == "__main__":
+    main()

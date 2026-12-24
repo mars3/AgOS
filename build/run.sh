@@ -1,6 +1,8 @@
 #!/bin/bash
 # Загрузка agos.img в QEMU. Без переменных — интерактивная консоль.
-# AGOS_BOOT_CHECK=1 — молча, журнал в build/out/serial.log. Останавливает её вызвавший тест.
+# Сам образ не меняется: машина работает с копией build/out/disk.img на 32 ГиБ.
+# Копия, а с ней пароль и данные, живёт до следующей сборки образа.
+# AGOS_MONITOR=1 — монитор QEMU в сокете monitor.sock, через него тест нажимает клавиши.
 # AGOS_USB=1 — образ виден как USB-флешка.
 # AGOS_OTHER_DISK=файл — второй диск, как диск с Windows в настоящем ПК.
 set -euo pipefail
@@ -26,17 +28,20 @@ fi
 [ -e /dev/kvm ] || die "нет /dev/kvm, загрузка на TCG здесь не принимается"
 
 install -m 0644 "$TOOL/usr/share/OVMF/OVMF_VARS.fd" "$TOOL/work/ovmf-vars.fd"
-# Жёсткая ссылка: QEMU видит тот же файл образа без подключения репозитория.
-ln -f "$IMG" "$TOOL/work/agos.img" || die "корень сборки должен быть на том же диске, что и образ"
+DISK="$AGOS_ROOT/build/out/disk.img"
+if [ ! -f "$DISK" ] || [ "$IMG" -nt "$DISK" ]; then
+	cp --sparse=always "$IMG" "$DISK"
+	truncate -s 32G "$DISK"
+fi
+# Жёсткая ссылка: QEMU видит тот же файл диска без подключения репозитория.
+ln -f "$DISK" "$TOOL/work/disk.img" || die "корень сборки должен быть на том же диске, что и образ"
 
 serial_args="-nographic"
-if [ "${AGOS_BOOT_CHECK:-}" = 1 ]; then
-	: > "$AGOS_ROOT/build/out/serial.log"
-	ln -f "$AGOS_ROOT/build/out/serial.log" "$TOOL/work/serial.log"
-	serial_args="-display none -monitor none -serial file:/work/serial.log"
+if [ "${AGOS_MONITOR:-}" = 1 ]; then
+	serial_args="-display none -serial stdio -monitor unix:/work/monitor.sock,server=on,wait=off"
 fi
 
-disk_args=(-drive if=none,id=hd,format=raw,file=/work/agos.img)
+disk_args=(-drive if=none,id=hd,format=raw,file=/work/disk.img)
 if [ "${AGOS_USB:-}" = 1 ]; then
 	disk_args+=(-device qemu-xhci -device usb-storage,drive=hd,removable=on,bootindex=0)
 else

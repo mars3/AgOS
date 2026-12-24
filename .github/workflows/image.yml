@@ -38,12 +38,14 @@ jobs:
             cat packages.lock
             exit 1
           fi
-      - run: sudo make m1-check
-      - run: sudo make usb-check
+      - run: sudo make m2-check
       - if: always()
         run: |
-          sudo cat build/out/serial.log || true
-          sudo cp .build/alpine/work/screen.ppm . && pip install -q pillow && python3 -c "from PIL import Image; Image.open('screen.ppm').save('screen.png')" && base64 -w 0 screen.png || true
+          sudo cat build/out/console.log || true
+          pip install -q pillow
+          for name in password screen; do
+            sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" || true
+          done
       - run: |
           sudo chown -R "$USER" build/out
           mv build/out/agos.img .
@@ -60,5 +62,6 @@ jobs:
           name: agos-image-info
           path: |
             agos.sha256
+            password.png
             screen.png
           retention-days: 14

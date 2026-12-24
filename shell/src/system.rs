@@ -218,7 +218,8 @@ impl State {
         State {
             ticks: Ticks::parse(&read("/proc/stat")),
             memory: memory(&read("/proc/meminfo")),
-            disk: root_disk(&output("df", &["-kP", "/"])),
+            // Копия системы всегда заполнена, поэтому место считается по данным.
+            disk: root_disk(&output("df", &["-kP", "/home"])),
             uptime_min: read("/proc/uptime").split('.').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) / 60,
             battery: battery(sys),
             others: other_disks(sys, &root_dev(&read("/proc/self/mountinfo"))),

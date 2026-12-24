@@ -1,13 +1,14 @@
-# AgOS, этап 1. Закрыты вехи M0 и M1.
+# AgOS, этап 1. Закрыты вехи M0, M1 и M2.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m1-check build-check usb-check shell-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: m0-check m2-check build-check shell-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
 
-m1-check: image
-	python3 tests/m1_boot.py
+# Две копии системы, пароль, шифрование, чужой диск. Нужны root и /dev/kvm.
+m2-check: image
+	python3 tests/m2_boot.py
 
 image:
 	build/image.sh
@@ -26,10 +27,6 @@ shell-check:
 lock-check:
 	python3 build/packages.py covers
 
-# Собранный образ грузится как флешка и не меняет второй диск.
-usb-check:
-	python3 tests/usb_boot.py
-
 build-check:
 	python3 tests/test_build.py
 
@@ -37,6 +34,6 @@ run:
 	build/run.sh
 
 usb test test-vm verify-reproducible sbom cve-report bundle sign:
-	@echo "Цель «$@» относится к вехе позже M1 и ещё не сделана." >&2
-	@echo "Сейчас проверяются: make m0-check и make m1-check" >&2
+	@echo "Цель «$@» относится к вехе позже M2 и ещё не сделана." >&2
+	@echo "Сейчас проверяются: make m0-check и make m2-check" >&2
 	@exit 2

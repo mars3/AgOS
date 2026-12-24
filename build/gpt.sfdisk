@@ -1,3 +1,4 @@
 label: gpt
-,512MiB,U,*
-,,L
+size=512MiB, type=uefi, name="esp"
+size=4GiB, type=linux, name="agos-a"
+size=4GiB, type=linux, name="agos-b"

@@ -1,0 +1,246 @@
+#!/bin/sh
+# Первый процесс AgOS. Находит свою копию системы, открывает раздел данных
+# паролем и отдаёт управление OpenRC. Решения: docs/adr/0016-slots-and-data.md
+#
+# Пишет только на диск, где лежат agos-a и agos-b. Раздел форматируется, лишь
+# пока он называется agos-setup: имя agos-data он получает последним шагом.
+
+/bin/busybox mkdir -p /proc /sys /dev /run /tmp /mnt /sysroot
+/bin/busybox --install -s
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mountpoint -q /dev || mount -t devtmpfs -o nosuid,mode=0755 devtmpfs /dev
+mount -t tmpfs -o nosuid,nodev,mode=0755 run /run
+mkdir -p /run/cryptsetup
+
+DATA=/dev/mapper/agos-data
+MIN_DATA=$((2 * 1024 * 1024 * 2)) # 2 ГиБ в секторах
+MIN_PASSWORD=8
+
+qemu=
+[ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = QEMU ] && qemu=1
+
+# В виртуальной машине экран повторяется в последовательный порт: его читает тест.
+say() {
+	printf '%s\n' "$@"
+	[ -z "$qemu" ] || printf '%s\n' "$@" > /dev/ttyS0
+}
+
+# Ответ в $reply. Буквы не показываются.
+ask() {
+	say "$1"
+	IFS= read -r -s reply || sleep 1
+}
+
+fail() {
+	say "" "AgOS не запустилась." "$@" "" "Сфотографируйте этот экран и нажмите Enter: компьютер перезагрузится."
+	read -r _ || sleep 60
+	reboot -f
+	sleep 60
+}
+
+# Драйверы для найденных устройств. Повторяется, пока человек вводит пароль:
+# клавиатура может появиться позже диска.
+plug() {
+	find /sys/devices -name modalias -type f -exec cat {} + 2>/dev/null |
+		sort -u | tr '\n' '\0' | xargs -0 modprobe -abq 2>/dev/null
+}
+
+disk_of() {
+	path=$(readlink -f "/sys/class/block/$1")
+	path=${path%/*}
+	echo "${path##*/}"
+}
+
+# Разделы с таким именем: на всех дисках или только на диске $2.
+named() {
+	for file in /sys/class/block/*/uevent; do
+		grep -qx "PARTNAME=$1" "$file" 2>/dev/null || continue
+		dev=${file%/uevent}
+		dev=${dev##*/}
+		[ -z "$2" ] || [ "$(disk_of "$dev")" = "$2" ] || continue
+		echo "$dev"
+	done
+}
+
+# Ждёт раздел $1 на диске $2 не дольше $3 секунд. Ответ в $found.
+wait_named() {
+	n=0
+	while [ $n -lt "$3" ]; do
+		found=$(named "$1" "$2")
+		[ -n "$found" ] && return 0
+		n=$((n + 1))
+		sleep 1
+	done
+	return 1
+}
+
+new_password() {
+	say "" \
+		"Первый запуск. Придумайте пароль: им шифруются ваши данные на этом диске." \
+		"Он понадобится при каждом включении. Забытый пароль восстановить нельзя." \
+		"Раскладка английская, не меньше $MIN_PASSWORD знаков. Знаки на экране не видны." ""
+	while :; do
+		ask "Новый пароль:"
+		password=$reply
+		if [ ${#password} -lt $MIN_PASSWORD ]; then
+			say "Слишком короткий пароль, нужно не меньше $MIN_PASSWORD знаков."
+			continue
+		fi
+		ask "Повторите пароль:"
+		[ "$reply" = "$password" ] && return 0
+		say "Пароли не совпали. Попробуйте ещё раз."
+	done
+}
+
+add_partition() {
+	sfdisk --relocate gpt-bak-std "/dev/$disk" &&
+		echo "start=$start, size=+, type=linux, name=\"agos-setup\"" |
+		sfdisk --append --no-reread --wipe never --wipe-partitions never "/dev/$disk" &&
+		blockdev --rereadpt "/dev/$disk"
+}
+
+format_data() {
+	printf %s "$password" | cryptsetup luksFormat --batch-mode --type luks2 --key-file - "/dev/$part" &&
+		printf %s "$password" | cryptsetup open --type luks2 --key-file - "/dev/$part" agos-data &&
+		mkfs.btrfs -q -f -L agos-data "$DATA" &&
+		mount -t btrfs "$DATA" /mnt &&
+		btrfs subvolume create /mnt/@home &&
+		btrfs subvolume create /mnt/@var &&
+		btrfs subvolume create /mnt/@models &&
+		btrfs quota enable --simple /mnt &&
+		btrfs qgroup limit 12G /mnt/@models &&
+		umount /mnt &&
+		cryptsetup close agos-data &&
+		sfdisk --no-reread --part-label "/dev/$disk" "$number" agos-data &&
+		sync &&
+		blockdev --rereadpt "/dev/$disk"
+}
+
+# Раздел данных на свободном месте своего диска. Если питание пропало на
+# полпути, имя осталось agos-setup, и следующий запуск начинает заново.
+create_data() {
+	part=$(named agos-setup "$disk")
+	if [ -z "$part" ]; then
+		last=$(named agos-b "$disk")
+		start=$(($(cat "/sys/class/block/$last/start") + $(cat "/sys/class/block/$last/size")))
+		free=$(($(cat "/sys/class/block/$disk/size") - start))
+		[ "$free" -ge "$MIN_DATA" ] || fail "На диске нет места для ваших данных. Нужна флешка от 16 ГБ."
+	fi
+	new_password
+	say "Готовлю место для данных. Не выключайте компьютер."
+	if [ -z "$part" ]; then
+		add_partition > /tmp/log 2>&1 || fail "Не получилось разметить диск." "$(tail -n 5 /tmp/log)"
+		wait_named agos-setup "$disk" 10 || fail "Новый раздел не появился."
+		part=$found
+	fi
+	number=$(sed -n 's/^PARTN=//p' "/sys/class/block/$part/uevent")
+	format_data > /tmp/log 2>&1 || fail "Не получилось подготовить раздел данных." "$(tail -n 5 /tmp/log)"
+	wait_named agos-data "$disk" 10 || fail "Раздел данных не появился."
+}
+
+open_data() {
+	while :; do
+		if [ -z "$password" ]; then
+			ask "Пароль:"
+			password=$reply
+			[ -n "$password" ] || continue
+		fi
+		printf %s "$password" | cryptsetup open --type luks2 --key-file - "/dev/$1" agos-data > /tmp/log 2>&1
+		case $? in
+			0) return 0 ;;
+			2) say "Пароль не подошёл. Проверьте Caps Lock." ;;
+			*) fail "Раздел данных не открывается." "$(tail -n 5 /tmp/log)" ;;
+		esac
+		password=
+	done
+}
+
+mount_data() {
+	mount -t btrfs -o "noatime,nosuid,nodev,subvol=$1" "$DATA" "$2" || fail "Раздел данных повреждён: не открылся $1."
+}
+
+mount_system() {
+	mount -t squashfs -o ro "/dev/$system" /sysroot 2>/dev/null && [ -x /sysroot/sbin/init ]
+}
+
+slot=
+for word in $(cat /proc/cmdline); do
+	case "$word" in agos.slot=a | agos.slot=b) slot=${word#agos.slot=} ;; esac
+done
+case "$slot" in
+	a) other=B ;;
+	b) other=A ;;
+	*) fail "Загрузчик не назвал копию системы." ;;
+esac
+
+modprobe -a squashfs overlay btrfs dm-mod dm-crypt 2>/dev/null
+(while [ ! -e /tmp/plugged ]; do plug; sleep 1; done) &
+
+wait_named "agos-$slot" "" 40 || fail "Не найден диск с системой."
+[ "$(echo "$found" | wc -l)" = 1 ] || fail "Подключено несколько дисков AgOS. Оставьте один."
+system=$found
+disk=$(disk_of "$system")
+
+# Сообщения ядра не должны попадать поверх вопроса о пароле.
+dmesg -n 1
+width=$(cut -d, -f1 /sys/class/graphics/fb0/virtual_size 2>/dev/null)
+font=16
+[ "${width:-0}" -ge 2560 ] && font=32
+setfont "/usr/share/agos/console$font.psfu" 2>/dev/null
+clear
+say "AgOS"
+
+broken="Эта копия системы повреждена. После перезагрузки выберите в меню AgOS $other."
+mount_system || fail "$broken" "Ваши данные это не затронуло."
+
+password=
+data=$(named agos-data "$disk")
+if [ -z "$data" ]; then
+	# Ядро перечитывает таблицу разделов, только когда диск никем не занят.
+	umount /sysroot
+	create_data
+	data=$found
+	mount_system || fail "Диск перестал читаться."
+fi
+open_data "$data"
+say "Запускаю."
+
+# Первое наполнение: каталоги /var и /home из образа. Файл ready пишется
+# последним, до него наполнение повторяется.
+mount_data @var /mnt
+first=
+if [ ! -e /mnt/agos/ready ]; then
+	first=1
+	mkdir -p /run/home
+	mount_data @home /run/home
+	cp -a /sysroot/var/. /mnt/ && cp -a /sysroot/home/. /run/home/ || fail "Не хватило места для данных."
+	umount /run/home
+	rmdir /run/home
+fi
+umount /mnt
+mount_data @var /sysroot/var
+mount_data @home /sysroot/home
+mount_data @models /sysroot/var/agos/models
+etc=/sysroot/var/agos
+mount -t overlay -o "lowerdir=/sysroot/etc,upperdir=$etc/etc-upper,workdir=$etc/etc-work" overlay /sysroot/etc ||
+	fail "Не открылись настройки."
+mount -t tmpfs -o nosuid,nodev,mode=1777 tmp /sysroot/tmp
+
+touch /tmp/plugged
+wait
+for dir in dev sys run proc; do
+	mount -o move "/$dir" "/sysroot/$dir"
+done
+
+# Вход root с клавиатуры закрыт в образе и открывается этим же паролем.
+if [ -n "$first" ]; then
+	printf 'root:%s\n' "$password" | chroot /sysroot /usr/sbin/chpasswd -c sha512 > /dev/null 2>&1 &&
+		touch /sysroot/var/agos/ready
+	sync
+fi
+unset password reply
+chroot /sysroot /bin/dmesg -n 4
+exec switch_root /sysroot /sbin/init

@@ -1,5 +1,7 @@
 #!/bin/bash
-# Пустой загружаемый образ M1: GPT, ESP, один корень ext4, консоль.
+# Загружаемый образ: GPT, ESP и две одинаковые копии системы, agos-a и agos-b.
+# Раздела данных в образе нет: общий ключ на всех был бы не шифрованием.
+# Его создаёт image/init при первом запуске, на диске человека.
 # Разделы не монтируются: на этой машине ядро не даёт mount блочного
 # устройства. Файловые системы собираются в файлы и вкладываются в GPT.
 set -euo pipefail
@@ -26,8 +28,8 @@ rm -rf "$WORK"
 mkdir -p "$WORK/packages"
 
 echo "agos: инструменты сборки"
-tool_sh "apk add --no-cache sfdisk dosfstools e2fsprogs mtools" || true
-tool_sh "apk info -e sfdisk dosfstools e2fsprogs mtools" >/dev/null
+tool_sh "apk add --no-cache sfdisk dosfstools squashfs-tools mtools" || true
+tool_sh "apk info -e sfdisk dosfstools squashfs-tools mtools" >/dev/null
 
 echo "agos: корень пакетов"
 mkdir -p "$ROOTFS" "$ESP_TREE"
@@ -48,7 +50,7 @@ set -e
 python3 build/packages.py check --rootfs "$ROOTFS"
 # Установка из файлов записывает в world хеши. Возвращаем обычный список.
 sort build/world > "$ROOTFS/etc/apk/world"
-for pkg in alpine-base linux-lts systemd-boot e2fsprogs; do
+for pkg in alpine-base linux-lts systemd-boot cryptsetup btrfs-progs sfdisk kbd; do
 	tool_sh "apk --root /work/rootfs info -e $pkg" >/dev/null || die "не встал пакет $pkg"
 done
 
@@ -64,20 +66,19 @@ cp "$TOOL/etc/apk/keys/"*.pub "$ROOTFS/etc/apk/keys/"
 cp build/repositories "$ROOTFS/etc/apk/repositories"
 printf '%s\n' agos > "$ROOTFS/etc/hostname"
 cat > "$ROOTFS/etc/issue" <<'EOF'
-AgOS M1
+AgOS M2
 Kernel \r on \m (\l)
 
 EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
-MILESTONE=M1
+MILESTONE=M2
 VERSION=пробная 0.1
-ROOT_UUID=$ROOT_UUID
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
-UUID=$ROOT_UUID / ext4 rw,relatime 0 1
+# Всё подключает image/init: корень, /etc, /var, /home и /tmp.
 EOF
-printf '%s\n' 'features="base ext4 scsi usb virtio"' > "$ROOTFS/etc/mkinitfs/mkinitfs.conf"
+printf '%s\n' 'features="base squashfs btrfs cryptsetup ata mmc nvme scsi usb virtio agos"' > "$ROOTFS/etc/mkinitfs/mkinitfs.conf"
 # Последовательная консоль нужна только проверке в QEMU. На обычном ПК порта
 # может не быть, и getty перезапускался бы без конца.
 sed -i '/ttyS0::respawn/d' "$ROOTFS/etc/inittab"
@@ -93,9 +94,17 @@ EOF
 if [ -f "$ROOTFS/etc/securetty" ] && ! grep -qx ttyS0 "$ROOTFS/etc/securetty"; then
 	echo ttyS0 >> "$ROOTFS/etc/securetty"
 fi
-# Пустой пароль root: войти можно только с клавиатуры этого ПК, ssh в образе
-# нет. Закроется на следующих вехах.
-sed -i 's/^root:[^:]*:/root::/' "$ROOTFS/etc/shadow"
+# Пароль root задаётся на устройстве при первом запуске, см. image/init.
+sed -i 's/^root:[^:]*:/root:!:/' "$ROOTFS/etc/shadow"
+install -m 0644 image/agos.files image/agos.modules "$ROOTFS/etc/mkinitfs/features.d/"
+install -D -m 0755 image/init "$ROOTFS/usr/share/agos/init"
+for size in 16 32; do
+	zcat "$ROOTFS/usr/share/consolefonts/latarcyrheb-sun$size.psfu.gz" > "$ROOTFS/usr/share/agos/console$size.psfu"
+done
+mkdir -p "$ROOTFS/var/agos/etc-upper" "$ROOTFS/var/agos/etc-work" "$ROOTFS/var/agos/models"
+chmod 0700 "$ROOTFS/var/agos/etc-work"
+# Свой номер машина получает при первом запуске, а не общий на все образы.
+[ ! -s "$ROOTFS/etc/machine-id" ] && [ ! -s "$ROOTFS/var/lib/dbus/machine-id" ] || die "в образ попал machine-id"
 
 cat > "$ROOTFS/etc/motd" <<'EOF'
 AgOS, пробная версия. Экран: Ctrl+Alt+F1. Выключить: poweroff
@@ -156,7 +165,6 @@ add_svc default networkmanager
 add_svc default seatd
 add_svc shutdown mount-ro
 add_svc shutdown killprocs
-add_svc shutdown savecache
 if [ -e "$ROOTFS/etc/init.d/networking" ]; then
 	chroot "$ROOTFS" /sbin/rc-update del networking boot || true
 	chroot "$ROOTFS" /sbin/rc-update del networking default || true
@@ -167,13 +175,19 @@ kver=$(basename "$1")
 [ -d "$1" ] || die "нет модулей ядра"
 echo "agos: initramfs $kver"
 chroot "$ROOTFS" /sbin/depmod "$kver"
-chroot "$ROOTFS" /sbin/mkinitfs -o /boot/initramfs-lts "$kver"
+chroot "$ROOTFS" /sbin/mkinitfs -i /usr/share/agos/init -o /boot/initramfs-lts "$kver"
 [ -f "$ROOTFS/boot/vmlinuz-lts" ] || die "нет vmlinuz-lts"
 [ -f "$ROOTFS/boot/initramfs-lts" ] || die "нет initramfs-lts"
+# Пропавший файл mkinitfs пропускает молча, а без него система не откроет диск.
+tool_sh "zcat /work/rootfs/boot/initramfs-lts | cpio -t" > "$WORK/initramfs.txt" 2>/dev/null
+for file in cryptsetup sfdisk btrfs mkfs.btrfs setfont console16.psfu console32.psfu dm-crypt.ko.gz btrfs.ko.gz \
+	squashfs.ko.gz overlay.ko.gz usbhid.ko.gz usb-storage.ko.gz; do
+	grep -q "/$file\$" "$WORK/initramfs.txt" || die "в initramfs нет $file"
+done
 [ -f "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" ] || die "нет systemd-bootx64.efi"
 
 echo "agos: таблица GPT"
-truncate -s 4G "$IMG"
+truncate -s 8706M "$IMG"
 cp build/gpt.sfdisk "$WORK/gpt.sfdisk"
 tool_sh "sfdisk /work/agos.img < /work/gpt.sfdisk"
 tool_sh "sfdisk -d /work/agos.img" > "$AGOS_ROOT/.build/sfdisk.txt"
@@ -193,11 +207,11 @@ for line in text.splitlines():
         key, value = piece.split("=", 1)
         parts[key.strip()] = value.strip()
     rows.append((int(parts["start"]), int(parts["size"])))
-if len(rows) != 2:
-    raise SystemExit(f"ожидались 2 раздела, получили {len(rows)}")
+if len(rows) != 3:
+    raise SystemExit(f"ожидались 3 раздела, получили {len(rows)}")
 Path(sys.argv[2]).write_text(
     f"ESP_START={rows[0][0]}\nESP_SECTORS={rows[0][1]}\n"
-    f"ROOT_START={rows[1][0]}\nROOT_SECTORS={rows[1][1]}\n"
+    f"A_START={rows[1][0]}\nB_START={rows[2][0]}\nSLOT_SECTORS={rows[1][1]}\n"
 )
 PY
 # shellcheck source=/dev/null
@@ -211,36 +225,43 @@ tool_sh "mkfs.vfat -F 32 -n ESP /work/esp.img"
 mkdir -p "$ESP_TREE/EFI/BOOT" "$ESP_TREE/EFI/systemd" "$ESP_TREE/loader/entries"
 cp "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$ESP_TREE/EFI/BOOT/BOOTX64.EFI"
 cp "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$ESP_TREE/EFI/systemd/systemd-bootx64.efi"
-cp "$ROOTFS/boot/vmlinuz-lts" "$ESP_TREE/vmlinuz-lts"
-cp "$ROOTFS/boot/initramfs-lts" "$ESP_TREE/initramfs-lts"
 cat > "$ESP_TREE/loader/loader.conf" <<'EOF'
-default agos.conf
-timeout 1
+default agos-a.conf
+timeout 3
 editor no
+auto-entries no
+auto-firmware no
 EOF
-cat > "$ESP_TREE/loader/entries/agos.conf" <<EOF
-title AgOS
-linux /vmlinuz-lts
-initrd /initramfs-lts
-options root=UUID=$ROOT_UUID rw rootfstype=ext4 modules=sd-mod,usb-storage,ext4 console=ttyS0,115200 console=tty0
+# Название латиницей: в шрифте прошивки кириллицы обычно нет.
+for slot in a b; do
+	mkdir -p "$ESP_TREE/agos-$slot"
+	cp "$ROOTFS/boot/vmlinuz-lts" "$ROOTFS/boot/initramfs-lts" "$ESP_TREE/agos-$slot/"
+	cat > "$ESP_TREE/loader/entries/agos-$slot.conf" <<EOF
+title AgOS ${slot^^}
+linux /agos-$slot/vmlinuz-lts
+initrd /agos-$slot/initramfs-lts
+options agos.slot=$slot console=ttyS0,115200 console=tty0
 EOF
-tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader vmlinuz-lts initramfs-lts ::/"
+done
+tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader agos-a agos-b ::/"
 
-echo "agos: корень ext4"
-root_img="$WORK/root.img"
-rm -f "$root_img"
-blocks=$((ROOT_SECTORS * 512 / 4096))
-mke2fs -t ext4 -b 4096 -d "$ROOTFS" -L agos-root -U "$ROOT_UUID" -F "$root_img" "$blocks"
-got=$(stat -c %s "$root_img")
-want=$((ROOT_SECTORS * 512))
-[ "$got" = "$want" ] || die "размер корня $got, раздел $want"
+echo "agos: копия системы"
+# Одно время у всех файлов: содержимое образа не зависит от минуты сборки.
+# Ядро лежит на ESP, внутри копии /boot пуст.
+tool_sh "mksquashfs /work/rootfs /work/system.img -comp zstd -noappend -no-progress -quiet \
+	-mkfs-time $BUILD_EPOCH -all-time $BUILD_EPOCH -wildcards -e 'boot/*'"
+system_img="$WORK/system.img"
+[ "$(stat -c %s "$system_img")" -le $((SLOT_SECTORS * 512)) ] || die "система не помещается в раздел"
+ls -lh "$system_img" "$ESP_TREE/agos-a"
 
 echo "agos: сборка диска"
-dd if="$esp_img" of="$IMG" bs=512 seek="$ESP_START" conv=notrunc,sparse status=none
-dd if="$root_img" of="$IMG" bs=512 seek="$ROOT_START" conv=notrunc,sparse status=none
+dd if="$esp_img" of="$IMG" bs=1M seek=$((ESP_START * 512)) oflag=seek_bytes conv=notrunc,sparse status=none
+for start in "$A_START" "$B_START"; do
+	dd if="$system_img" of="$IMG" bs=1M seek=$((start * 512)) oflag=seek_bytes conv=notrunc,sparse status=none
+done
 
 mv -f "$IMG" "$OUT/agos.img"
-rm -rf "$WORK/packages" "$esp_img" "$root_img"
+rm -rf "$WORK/packages" "$esp_img" "$system_img"
 
 echo "agos: образ $OUT/agos.img"
 ls -lh "$OUT/agos.img"

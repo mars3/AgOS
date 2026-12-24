@@ -1,0 +1,5 @@
+/sbin/sfdisk
+/sbin/mkfs.btrfs
+/usr/sbin/setfont
+/usr/share/agos/console16.psfu
+/usr/share/agos/console32.psfu

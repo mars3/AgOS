@@ -30,4 +30,4 @@ done < build/world
 
 python3 build/packages.py lock --rootfs "$WORK/rootfs" --cache "$WORK/apk-cache"
 rm -rf "$WORK"
-echo "agos: посмотрите git diff packages.lock, затем make m1-check"
+echo "agos: посмотрите git diff packages.lock, затем make m2-check"
