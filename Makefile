@@ -1,13 +1,17 @@
 # AgOS, этап 1. Закрыты вехи M0 и M1.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m1-check build-check usb-check shell-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: m0-check m1-check build-check usb-check shell-check voice-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
 
 m1-check: image
 	python3 tests/m1_boot.py
+
+# Диктовка под Alpine вместе с настоящей моделью. Нужен Docker.
+voice-check:
+	tests/voice_alpine.sh --model
 
 image:
 	build/image.sh
