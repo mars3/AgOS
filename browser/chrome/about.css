@@ -1,0 +1,20 @@
+/* Новая вкладка */
+:root {
+  --newtab-background-color: var(--agos-bg) !important;
+  --newtab-background-color-secondary: var(--agos-surface) !important;
+  --newtab-text-primary-color: var(--agos-text) !important;
+  --newtab-text-secondary-color: var(--agos-muted) !important;
+  --newtab-primary-action-background: var(--agos-accent) !important;
+  --newtab-border-color: var(--agos-line) !important;
+  --newtab-background-card: var(--agos-surface) !important;
+  --in-content-page-background: var(--agos-bg) !important;
+  --in-content-page-color: var(--agos-text) !important;
+}
+:root, body, button, input, select { font-family: var(--agos-font), sans-serif !important; }
+/* Настройки: реклама нового вида, предложение стать браузером по умолчанию и
+   «управляется организацией». Политики здесь задаёт сама AgOS. */
+.settings-redesign-promo,
+setting-group[groupid^="defaultBrowser"],
+setting-group:has(#isNotDefaultPane),
+#policies-container-content { display: none !important; }
+table, tr, th, td { border-color: var(--agos-line) !important; }

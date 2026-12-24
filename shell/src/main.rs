@@ -1,14 +1,15 @@
-//! Первый экран AgOS: состояние компьютера, сеть, выключение, строка ввода с диктовкой, ответ ИИ.
+//! Домашний экран AgOS: приложения, состояние компьютера, сеть, выключение, строка ввода с диктовкой, ответ ИИ.
 
 mod ai;
+mod bar;
 mod net;
 mod system;
-mod ui;
 mod voice;
 
+use agos_shell::{apps, ui, windows};
 use iced::widget::{Space, column, container, image, mouse_area, row, scrollable, stack, text, text_input};
 use iced::{Event, event};
-use iced::{Alignment, ContentFit, Element, Length, Size, Subscription, Task, Theme, time, window};
+use iced::{Alignment, ContentFit, Element, Length, Size, Subscription, Task, time, window};
 use net::{Net, Wifi};
 use std::time::Duration;
 use system::{Machine, State, bytes, uptime};
@@ -53,6 +54,10 @@ enum Message {
     Stop,
     Ai(ai::Piece),
     CloseAnswer,
+    Windows(Vec<windows::Window>),
+    Open(usize),
+    /// Программа закончилась. `false`: с ошибкой.
+    Ended(usize, bool),
 }
 
 struct App {
@@ -77,12 +82,17 @@ struct App {
     voice_note: Option<&'static str>,
     ai: ai::State,
     chat: Option<ai::Talk>,
+    apps: Vec<apps::App>,
+    windows: Vec<windows::Window>,
+    /// Нажато, окна ещё нет.
+    opening: Option<usize>,
+    failed: Option<usize>,
     /// Меняется, когда экран нужно перерисовать целиком.
     redraw: bool,
 }
 
 /// Долгая работа идёт в отдельном потоке: экран не замирает.
-fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(T) -> Message + Send + 'static) -> Task<Message> {
+fn blocking<T: Send + 'static, M: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(T) -> M + Send + 'static) -> Task<M> {
     let (tx, rx) = iced::futures::channel::oneshot::channel();
     std::thread::spawn(move || tx.send(work()));
     Task::perform(async move { rx.await.expect("фоновая работа не падает") }, done)
@@ -116,6 +126,10 @@ impl App {
             voice_note: None,
             ai: ai::State::Loading,
             chat: None,
+            apps: apps::load(),
+            windows: vec![],
+            opening: None,
+            failed: None,
             redraw: false,
         };
         let start = Task::batch([
@@ -134,6 +148,7 @@ impl App {
             time::every(Duration::from_secs(6)).map(|_| Message::NetTick),
             window::resize_events().map(|(_, s)| Message::Resized(s)),
             event::listen_with(on_event),
+            Subscription::run(windows::watch).map(Message::Windows),
         ])
     }
 
@@ -231,6 +246,28 @@ impl App {
                 }
             }
             Message::CloseAnswer => self.chat = None,
+            Message::Windows(list) => {
+                if self.opening.is_some_and(|i| list.iter().any(|w| w.app == self.apps[i].window)) {
+                    self.opening = None;
+                }
+                self.windows = list;
+            }
+            Message::Open(i) => {
+                self.failed = None;
+                let app = self.apps[i].clone();
+                if windows::show(|w| w.app == app.window) {
+                    return Task::none();
+                }
+                self.opening = Some(i);
+                return blocking(move || apps::run(&app), move |ok| Message::Ended(i, ok));
+            }
+            Message::Ended(i, ok) => {
+                // Вторая копия могла передать просьбу первой и сразу закончиться.
+                if self.opening == Some(i) {
+                    self.opening = None;
+                    self.failed = (!ok).then_some(i);
+                }
+            }
             Message::Language => self.english = !self.english,
             // Пока разбирается прошлая фраза, новую не начинаем.
             Message::Press(_) if self.talk.is_some() => {}
@@ -286,7 +323,7 @@ impl App {
 
     fn view(&self) -> Element<'_, Message> {
         let wide = self.size.width >= 1080.0;
-        let left = column![self.clock(), self.protection(), self.rings(), self.computer()].spacing(16).width(Length::FillPortion(3));
+        let left = column![self.clock(), self.apps(), self.protection(), self.rings(), self.computer()].spacing(16).width(Length::FillPortion(3));
         let right = column![self.network(), self.power()].spacing(16).width(Length::FillPortion(2));
         let content: Element<_> = if wide { row![left, right].spacing(16).into() } else { column![left, right].spacing(16).into() };
         // На большом экране карточки стоят по центру, на маленьком прокручиваются.
@@ -333,7 +370,7 @@ impl App {
         } else if self.line.is_empty() {
             ("Удерживайте правый Ctrl или кнопку «Говорить». Речь не покидает компьютер", ui::MUTED)
         } else {
-            ("Enter отправит вопрос. ИИ работает на этом компьютере и пока только отвечает, команды не выполняет", ui::MUTED)
+            ("Enter отправит вопрос. ИИ работает на этом компьютере", ui::MUTED)
         };
         let mut inner = column![].spacing(8);
         if let Some(chat) = &self.chat {
@@ -354,6 +391,31 @@ impl App {
             .align_y(Alignment::Center)
             .padding([6, 8])
             .into()
+    }
+
+    fn apps(&self) -> Element<'_, Message> {
+        let tile = |(i, app): (usize, &'_ apps::App)| {
+            let open = self.windows.iter().any(|w| w.app == app.window);
+            let (note, color) = if self.failed == Some(i) {
+                ("Не открылось", RED)
+            } else if self.opening == Some(i) {
+                ("Открываю", ACCENT)
+            } else if open {
+                ("Открыто", ACCENT)
+            } else {
+                (app.note.as_str(), ui::MUTED)
+            };
+            let words = column![text(app.name.clone()).size(BODY).font(ui::BOLD), text(note.to_string()).size(ui::SMALL).font(ui::REGULAR).color(color)].spacing(4);
+            let ready = self.opening != Some(i);
+            press(row![ui::icon(&app.icon, 32.0, ACCENT), words].spacing(16).align_y(Alignment::Center), Look::Tile, ready.then_some(Message::Open(i))).width(Length::Fill).into()
+        };
+        let tiles: Vec<Element<_>> = self.apps.iter().enumerate().map(tile).collect();
+        let mut rows = column![].spacing(16);
+        let mut tiles = tiles.into_iter().peekable();
+        while tiles.peek().is_some() {
+            rows = rows.push(row(tiles.by_ref().take(3)).spacing(16));
+        }
+        rows.into()
     }
 
     /// Главное обещание пробной версии: Windows не тронута.
@@ -526,15 +588,38 @@ fn thin() -> scrollable::Direction {
 }
 
 fn main() -> iced::Result {
-    iced::application(App::new, App::update, App::view)
+    match std::env::args().nth(1).as_deref() {
+        None => {}
+        Some("bar") => {
+            if let Err(e) = bar::run() {
+                eprintln!("полоса: {e}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Some(name) => std::process::exit(if windows::command(name) { 0 } else { 1 }),
+    }
+    keep_bar();
+    let app = iced::application(App::new, App::update, App::view)
         .subscription(App::subscription)
         .title("AgOS")
-        .theme(|_: &App| Theme::custom("AgOS", iced::theme::Palette { background: iced::Color::from_rgb8(7, 8, 13), text: ui::TEXT, primary: ACCENT, success: ACCENT, warning: ACCENT, danger: RED }))
-        .font(include_bytes!("../fonts/Inter-Light.ttf"))
-        .font(include_bytes!("../fonts/Inter-Regular.ttf"))
-        .font(include_bytes!("../fonts/Inter-Medium.ttf"))
-        .font(include_bytes!("../fonts/Inter-SemiBold.ttf"))
+        .theme(|_: &App| ui::theme())
         .default_font(ui::REGULAR)
-        .window(window::Settings { size: Size::new(1280.0, 800.0), fullscreen: true, decorations: false, ..window::Settings::default() })
-        .run()
+        .window(window::Settings { size: Size::new(1280.0, 800.0), maximized: true, decorations: false, platform_specific: platform(), ..window::Settings::default() });
+    ui::FONTS.into_iter().fold(app, |app, font| app.font(font)).run()
+}
+
+fn platform() -> window::settings::PlatformSpecific {
+    window::settings::PlatformSpecific { application_id: windows::HOME.into(), ..Default::default() }
+}
+
+/// Полоса живёт отдельным процессом. Упала: через секунду появится снова.
+fn keep_bar() {
+    let Ok(me) = std::env::current_exe() else { return };
+    std::thread::spawn(move || {
+        loop {
+            let _ = std::process::Command::new(&me).arg("bar").status();
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
 }

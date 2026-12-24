@@ -67,14 +67,14 @@ cp "$TOOL/etc/apk/keys/"*.pub "$ROOTFS/etc/apk/keys/"
 cp build/repositories "$ROOTFS/etc/apk/repositories"
 printf '%s\n' agos > "$ROOTFS/etc/hostname"
 cat > "$ROOTFS/etc/issue" <<'EOF'
-AgOS M2
+AgOS
 Kernel \r on \m (\l)
 
 EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M2
-VERSION=пробная 0.4
+VERSION=пробная 0.5
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
 # Всё подключает image/init: корень, /etc, /var, /home и /tmp.
@@ -117,7 +117,10 @@ build/shell.sh
 install -m 0755 "$TOOL/shell/target/release/agos-shell" "$ROOTFS/usr/bin/agos-shell"
 install -D -m 0755 build/files/agos-session "$ROOTFS/usr/sbin/agos-session"
 install -D -m 0755 build/files/agos-desktop "$ROOTFS/usr/libexec/agos-desktop"
-install -D -m 0644 build/files/labwc/rc.xml "$ROOTFS/etc/agos/labwc/rc.xml"
+install -D -m 0644 -t "$ROOTFS/etc/agos/labwc" build/files/labwc/*
+# Общий стиль: его читают экран, браузер и файловый менеджер.
+install -D -m 0644 -t "$ROOTFS/usr/share/agos/style" style/agos.css
+install -D -m 0644 -t "$ROOTFS/usr/share/agos/style/icons" style/icons/*.svg
 # Без единого шрифта в системе labwc не запускается.
 install -D -m 0644 -t "$ROOTFS/usr/share/fonts/inter" shell/fonts/*.ttf
 install -D -m 0644 shell/fonts/Inter-LICENSE.txt "$ROOTFS/usr/share/licenses/inter/LICENSE.txt"
@@ -143,6 +146,8 @@ EOF
 build/voice.sh
 build/control.sh
 build/ai.sh
+build/filemanager.sh
+build/browser.sh
 
 add_svc() {
 	level="$1"
