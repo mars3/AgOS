@@ -18,7 +18,8 @@ if [ "${1:-}" = --model ]; then
 fi
 
 # SYS_ADMIN нужен распознавателю, чтобы уйти из сети, как на настоящей системе.
-docker run --rm -i --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+# SYS_PTRACE нужен только тесту: он смотрит, в какой сети остался чужой процесс.
+docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
 	-v "$PWD/voice:/src:ro" -v "$CACHE:/cache" \
 	-e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target -e WITH_MODEL="${1:-}" \
 	"$ALPINE" sh -eu <<'IN'
