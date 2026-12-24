@@ -53,6 +53,8 @@ struct App {
     ask: Option<Power>,
     power_failed: bool,
     size: Size,
+    /// Меняется, когда экран нужно перерисовать целиком.
+    redraw: bool,
 }
 
 /// Долгая работа идёт в отдельном потоке: экран не замирает.
@@ -81,6 +83,7 @@ impl App {
             ask: None,
             power_failed: false,
             size: Size::new(1280.0, 800.0),
+            redraw: false,
         };
         let start = Task::batch([
             blocking(Machine::load, Message::Machine),
@@ -100,6 +103,11 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        // iced перерисовывает только изменившиеся места и пропускает надписи,
+        // добавленные в середину. Раз в секунду меняются лишь числа, остальное рисуем целиком.
+        if !matches!(message, Message::Tick | Message::NetTick | Message::System(_) | Message::Password(_)) {
+            self.redraw = !self.redraw;
+        }
         match message {
             Message::Tick => return blocking(State::load, |s| Message::System(Box::new(s))),
             Message::NetTick if self.busy => {}
@@ -179,11 +187,13 @@ impl App {
         // На большом экране карточки стоят по центру, на маленьком прокручиваются.
         let top = if wide { ((self.size.height - 750.0) / 2.0).clamp(28.0, 160.0) } else { 28.0 };
         let page = container(container(content).max_width(1360)).padding([top, 36.0]).center_x(Length::Fill);
-        stack![
+        let layers = stack![
             image(self.background.clone()).width(Length::Fill).height(Length::Fill).content_fit(ContentFit::Fill),
             scrollable(page).width(Length::Fill).height(Length::Fill),
-        ]
-        .into()
+        ];
+        // Незаметная смена фона под всем экраном и есть просьба перерисовать его.
+        let under = iced::Color { a: if self.redraw { 0.002 } else { 0.001 }, ..iced::Color::BLACK };
+        container(layers).style(move |_| container::background(under)).into()
     }
 
     fn clock(&self) -> Element<'_, Message> {
@@ -268,7 +278,7 @@ impl App {
                 c = c.push(small("Ищу сети Wi‑Fi"));
             }
             let list = column(n.wifi.iter().map(|w| self.wifi(w))).spacing(2);
-            c = c.push(container(scrollable(list)).max_height(400));
+            c = c.push(container(scrollable(list).direction(thin()).spacing(6)).max_height(460));
         }
         card(c).into()
     }
@@ -286,7 +296,10 @@ impl App {
         } else {
             ""
         };
-        let mut line = row![bars(w.signal), text(&w.ssid).size(BODY).font(ui::REGULAR).width(Length::Fill), small(note)].spacing(14).align_y(Alignment::Center);
+        let mut line = row![bars(w.signal), text(&w.ssid).size(BODY).font(ui::REGULAR).width(Length::Fill)].spacing(14).align_y(Alignment::Center);
+        if !note.is_empty() {
+            line = line.push(small(note));
+        }
         if w.locked {
             line = line.push(lock());
         }
@@ -314,7 +327,7 @@ impl App {
                         press(label("Отмена"), Look::Glass, (!self.busy).then_some(Message::Cancel)),
                     ]
                     .spacing(8),
-                    small("Не меньше 8 знаков. Раскладка: Alt+Shift"),
+                    small(if self.busy { "Подключаюсь, это до 40 секунд" } else { "Не меньше 8 знаков. Раскладка: Alt+Shift" }),
                 ]
                 .spacing(10)
                 .padding([8, 14]),
@@ -342,6 +355,10 @@ impl App {
         };
         card(inner).into()
     }
+}
+
+fn thin() -> scrollable::Direction {
+    scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(6).scroller_width(6))
 }
 
 fn main() -> iced::Result {
