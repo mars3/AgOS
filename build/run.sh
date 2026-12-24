@@ -38,7 +38,7 @@ fi
 
 disk_args=(-blockdev driver=file,node-name=img,filename=/work/agos.img -blockdev driver=raw,node-name=hd,file=img)
 if [ "${AGOS_USB:-}" = 1 ]; then
-	disk_args+=(-device qemu-xhci -device usb-storage,id=stick,drive=hd,removable=on,bootindex=0)
+	disk_args+=(-device qemu-xhci -device usb-kbd -device usb-storage,id=stick,drive=hd,removable=on,bootindex=0)
 else
 	disk_args+=(-device virtio-blk-pci,drive=hd,bootindex=0)
 fi

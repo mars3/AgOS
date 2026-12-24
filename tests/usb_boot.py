@@ -148,7 +148,13 @@ def main() -> None:
     vm = Machine()
     try:
         slow_stick(vm)
-        vm.expect("login:", 180)
+        try:
+            vm.expect("login:", 120)
+        except AssertionError:
+            # На экране видно, где остановился init: в журнал порта он не пишет.
+            vm.send("\x01cscreendump /work/screen.ppm\n")
+            time.sleep(5)
+            raise
         vm.send("root\n")
         vm.expect("# ", 20)
         _, mounts = vm.run("cat /proc/mounts")
@@ -157,6 +163,9 @@ def main() -> None:
         for dev in ("vda", "vda1", "vda2"):
             assert vm.run(f"cat /sys/class/block/{dev}/ro") == (0, "1\n"), f"{dev} открыт на запись"
         assert vm.run("dd if=/dev/zero of=/dev/vda bs=512 count=1 conv=fsync")[0], "запись на чужой диск прошла"
+        # Встроенная клавиатура ноутбука Марса (ASUS, 0b05:1869) и клавиатура USB.
+        assert "hid-asus" in vm.run("modprobe -n -v hid:b0003g0001v00000B05p00001869")[1], "нет драйвера клавиатуры ASUS"
+        assert "QEMU USB Keyboard" in vm.run("cat /proc/bus/input/devices")[1], "нет клавиатуры USB"
         assert "efivars efivarfs ro," in mounts, "настройки прошивки открыты на запись"
         time.sleep(20)
         print(vm.run("rc-status -a; ps -o user,args; su -s /bin/sh agos -c 'nmcli device; nmcli -t general'; cat /run/user/1000/desktop.log; ls /run/user/1000")[1])
