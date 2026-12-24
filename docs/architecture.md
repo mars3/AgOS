@@ -34,6 +34,7 @@
 ESP 512 МиБ  FAT32     systemd-boot, ядра A и B
 agos-a 4 ГиБ squashfs  корень, только чтение
 agos-b 4 ГиБ squashfs  второй слот
+agos-models 2 ГиБ FAT32   модели для первого запуска, потом не нужен
 agos-data    LUKS2
   btrfs
     @home

@@ -32,8 +32,6 @@ MONITOR = ROOT / ".build/alpine/work/monitor.sock"
 
 MIB = 1 << 20
 SLOT_A, SLOT_B = 513 * MIB, (513 + 4096) * MIB
-SLOT_SIZE = 4096 * MIB
-DATA = SLOT_B + SLOT_SIZE
 
 PASSWORD = "agos-test-1"
 MARKER = "marker-7f3a91c2e5"
@@ -297,7 +295,7 @@ def first_run() -> None:
             vm.refused(f"touch {path}")
         vm.refused("dd if=/dev/zero of=/usr/bin/agos-shell bs=1 count=1 conv=notrunc")
 
-        luks = vm.ok("cryptsetup luksDump /dev/sda4")
+        luks = vm.ok("cryptsetup luksDump /dev/sda5")
         assert "Version:       \t2" in luks and "argon2id" in luks and "aes-xts-plain64" in luks, luks
         limit = vm.ok("btrfs qgroup show --raw -r /var/agos/models")
         assert str(12 << 30) in limit, f"нет предела для моделей:\n{limit}"

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Загружаемый образ: GPT, ESP и две одинаковые копии системы, agos-a и agos-b.
+# Загружаемый образ: GPT, ESP и две одинаковые копии системы, agos-a и agos-b,
+# и agos-models с моделями, которые первый запуск перенесёт к данным.
 # Раздела данных в образе нет: общий ключ на всех был бы не шифрованием.
 # Его создаёт image/init при первом запуске, на диске человека.
 # Разделы не монтируются: на этой машине ядро не даёт mount блочного
@@ -73,7 +74,7 @@ EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M2
-VERSION=пробная 0.3
+VERSION=пробная 0.4
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
 # Всё подключает image/init: корень, /etc, /var, /home и /tmp.
@@ -192,7 +193,7 @@ done
 [ -f "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" ] || die "нет systemd-bootx64.efi"
 
 echo "agos: таблица GPT"
-truncate -s 8706M "$IMG"
+truncate -s 10754M "$IMG"
 cp build/gpt.sfdisk "$WORK/gpt.sfdisk"
 tool_sh "sfdisk /work/agos.img < /work/gpt.sfdisk"
 tool_sh "sfdisk -d /work/agos.img" > "$AGOS_ROOT/.build/sfdisk.txt"
@@ -212,11 +213,12 @@ for line in text.splitlines():
         key, value = piece.split("=", 1)
         parts[key.strip()] = value.strip()
     rows.append((int(parts["start"]), int(parts["size"])))
-if len(rows) != 3:
-    raise SystemExit(f"ожидались 3 раздела, получили {len(rows)}")
+if len(rows) != 4:
+    raise SystemExit(f"ожидались 4 раздела, получили {len(rows)}")
 Path(sys.argv[2]).write_text(
     f"ESP_START={rows[0][0]}\nESP_SECTORS={rows[0][1]}\n"
     f"A_START={rows[1][0]}\nB_START={rows[2][0]}\nSLOT_SECTORS={rows[1][1]}\n"
+    f"MODELS_START={rows[3][0]}\nMODELS_SECTORS={rows[3][1]}\n"
 )
 PY
 # shellcheck source=/dev/null
@@ -250,7 +252,12 @@ initrd /agos-$slot/initramfs-lts
 options agos.slot=$slot console=ttyS0,115200 console=tty0
 EOF
 done
-tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader agos-a agos-b models ::/"
+tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader agos-a agos-b ::/"
+
+echo "agos: модели"
+models_img="$WORK/models.img"
+truncate -s $((MODELS_SECTORS * 512)) "$models_img"
+tool_sh "mkfs.vfat -F 32 -n MODELS /work/models.img && cd /work/models && mcopy -s -i /work/models.img * ::/"
 
 echo "agos: копия системы"
 # Одно время у всех файлов: содержимое образа не зависит от минуты сборки.
@@ -263,12 +270,13 @@ ls -lh "$system_img" "$ESP_TREE/agos-a"
 
 echo "agos: сборка диска"
 dd if="$esp_img" of="$IMG" bs=1M seek=$((ESP_START * 512)) oflag=seek_bytes conv=notrunc,sparse status=none
+dd if="$models_img" of="$IMG" bs=1M seek=$((MODELS_START * 512)) oflag=seek_bytes conv=notrunc,sparse status=none
 for start in "$A_START" "$B_START"; do
 	dd if="$system_img" of="$IMG" bs=1M seek=$((start * 512)) oflag=seek_bytes conv=notrunc,sparse status=none
 done
 
 mv -f "$IMG" "$OUT/agos.img"
-rm -rf "$WORK/packages" "$esp_img" "$system_img"
+rm -rf "$WORK/packages" "$esp_img" "$system_img" "$models_img"
 
 echo "agos: образ $OUT/agos.img"
 ls -lh "$OUT/agos.img"

@@ -20,9 +20,9 @@ if ! echo "$MODEL_SHA  .packages/$MODEL" | sha256sum -c --quiet 2>/dev/null; the
 	echo "$MODEL_SHA  .packages/$MODEL.partial" | sha256sum -c
 	mv ".packages/$MODEL.partial" ".packages/$MODEL"
 fi
-# Модель не входит в копию системы: она едет на ESP, а image/init переносит её
+# Модель не входит в копию системы: она едет в разделе agos-models, а image/init переносит её
 # на раздел данных и сверяет с этим списком (ADR 0016).
-install -D -m 0644 ".packages/$MODEL" "$TOOL/work/esp-tree/models/whisper/$MODEL"
+install -D -m 0644 ".packages/$MODEL" "$TOOL/work/models/whisper/$MODEL"
 mkdir -p "$ROOTFS/usr/share/agos"
 echo "$MODEL_SHA  whisper/$MODEL" > "$ROOTFS/usr/share/agos/models.sha256"
 

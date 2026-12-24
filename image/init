@@ -16,7 +16,7 @@ mount -t tmpfs -o nosuid,nodev,mode=0755 run /run
 mkdir -p /run/cryptsetup
 
 DATA=/dev/mapper/agos-data
-MIN_DATA=$((2 * 1024 * 1024 * 2)) # 2 ГиБ в секторах
+MIN_DATA=$((3 * 1024 * 1024 * 2)) # 3 ГиБ в секторах
 MIN_PASSWORD=8
 
 qemu=
@@ -129,7 +129,8 @@ format_data() {
 create_data() {
 	part=$(named agos-setup "$disk")
 	if [ -z "$part" ]; then
-		last=$(named agos-b "$disk")
+		last=$(named agos-models "$disk")
+		[ -n "$last" ] || fail "На диске нет раздела agos-models."
 		start=$(($(cat "/sys/class/block/$last/start") + $(cat "/sys/class/block/$last/size")))
 		free=$(($(cat "/sys/class/block/$disk/size") - start))
 		[ "$free" -ge "$MIN_DATA" ] || fail "На диске нет места для ваших данных. Нужна флешка от 16 ГБ."
@@ -230,25 +231,25 @@ mount_data @var /sysroot/var
 mount_data @home /sysroot/home
 mount_data @models /sysroot/var/agos/models
 
-# Модели едут на ESP и переносятся на раздел данных один раз. Список и суммы
-# берутся из копии системы. Без модели система работает, только без диктовки.
+# Модели едут в разделе agos-models и переносятся на раздел данных один раз. Список и суммы
+# берутся из копии системы. Без модели система тоже запускается.
 install_model() {
 	target=/sysroot/var/agos/models/$2
-	mkdir -p /run/esp "${target%/*}" &&
-		mount -t vfat -o ro "/dev/$(named esp "$disk")" /run/esp &&
-		cp "/run/esp/models/$2" "$target.partial" &&
+	mkdir -p /run/models "${target%/*}" &&
+		mount -t vfat -o ro "/dev/$(named agos-models "$disk")" /run/models &&
+		cp "/run/models/$2" "$target.partial" &&
 		echo "$1  $target.partial" | sha256sum -c &&
 		chmod 0644 "$target.partial" &&
 		mv "$target.partial" "$target" &&
 		sync
 	installed=$?
-	umount /run/esp
+	umount /run/models
 	return $installed
 }
 while read -r sum model; do
 	[ -e "/sysroot/var/agos/models/$model" ] && continue
-	say "Переношу модель диктовки."
-	install_model "$sum" "$model" > /tmp/log 2>&1 || say "Не получилось. Диктовка пока не работает."
+	say "Переношу модель ${model%%/*}."
+	install_model "$sum" "$model" > /tmp/log 2>&1 || say "Не получилось. Попробую снова при следующем запуске."
 done < /sysroot/usr/share/agos/models.sha256
 
 etc=/sysroot/var/agos
