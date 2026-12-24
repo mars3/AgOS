@@ -100,7 +100,8 @@ class Machine:
         self.mark = 0
         self.decode = codecs.getincrementaldecoder("utf-8")("replace").decode
         self.chunks: queue.Queue[bytes] = queue.Queue()
-        threading.Thread(target=self.read, daemon=True).start()
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
 
     def __enter__(self) -> Machine:
         return self
@@ -108,9 +109,17 @@ class Machine:
     def __exit__(self, *_: object) -> None:
         if self.proc.poll() is None:
             os.killpg(self.proc.pid, signal.SIGTERM)
-            self.proc.wait(timeout=15)
+        self.wait(15)
+        while not self.chunks.empty():
+            self.text += self.decode(self.chunks.get())
         with CONSOLE.open("a", encoding="utf-8") as f:
             f.write(f"{self.text}\n===== конец запуска =====\n")
+
+    def wait(self, seconds: int) -> None:
+        """Ждёт конца самого QEMU: он держит вывод и диск дольше, чем run.sh."""
+        self.proc.wait(timeout=seconds)
+        self.reader.join(timeout=seconds)
+        assert not self.reader.is_alive(), "QEMU не завершился"
 
     def read(self) -> None:
         while chunk := self.proc.stdout.read1(4096):
@@ -185,7 +194,7 @@ class Machine:
 
     def poweroff(self) -> None:
         self.send("poweroff\n")
-        self.proc.wait(timeout=60)
+        self.wait(60)
 
 
 def mounts(vm: Machine) -> dict[str, list[str]]:
@@ -204,6 +213,10 @@ def check_layout(vm: Machine, system: str) -> None:
     assert not [m for m in at.values() if m[0].startswith("/dev/vd")], f"чужой диск подключён: {at}"
 
 
+def partitions() -> str:
+    return subprocess.run(["sfdisk", "-d", DISK], capture_output=True, text=True).stdout
+
+
 def first_run_interrupted() -> None:
     with Machine("питание пропало во время первого запуска") as vm:
         vm.expect("Новый пароль:", 120)
@@ -220,11 +233,12 @@ def first_run_interrupted() -> None:
         vm.expect("Повторите пароль:", 10)
         vm.keys(PASSWORD)
         vm.expect("Готовлю место", 10)
-        time.sleep(3)
-        vm.monitor("info status")
+        deadline = time.time() + 30
+        while "agos-setup" not in partitions():
+            assert time.time() < deadline, "раздел данных не появился"
+            time.sleep(0.1)
         os.killpg(vm.proc.pid, signal.SIGKILL)
-        vm.proc.wait(timeout=15)
-        assert "Запускаю" not in vm.text
+    assert "agos-setup" in partitions(), "питание пропало слишком поздно, проверка ничего не показала"
 
 
 def first_run() -> None:
@@ -278,7 +292,7 @@ def broken_a() -> None:
         vm.expect("AgOS B", 5)
         vm.expect("нажмите Enter", 5)
         vm.keys("")
-        vm.proc.wait(timeout=30)
+        vm.wait(30)
 
 
 def second_slot() -> None:
