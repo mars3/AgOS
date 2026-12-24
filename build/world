@@ -18,3 +18,7 @@ mesa-gbm
 mesa-gles
 xkeyboard-config
 doas
+cryptsetup
+btrfs-progs
+sfdisk
+kbd
