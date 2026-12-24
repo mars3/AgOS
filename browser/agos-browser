@@ -3,6 +3,7 @@
 # в том же окне. Решения: docs/adr/0019-browser.md
 #
 # Браузер видит систему только для чтения, свой профиль и «Загрузки».
+# Файл из другой папки, который человек открыл сам, он получает копией.
 # Остальной домашний каталог, службы AgOS и другие процессы ему не видны.
 set -eu
 
@@ -13,7 +14,34 @@ profile=$home/.local/share/agos-browser
 downloads=$home/Загрузки
 share=/usr/share/agos/browser
 
-mkdir -p "$profile" "$downloads" "$run/agos-browser"
+open=$profile/open
+
+# Экран может передать метку из ярлыка как есть.
+[ "${1:-}" != %u ] || shift
+[ $# -le 1 ] || { echo "agos-browser: нужен один адрес или файл" >&2; exit 2; }
+target=${1:-}
+case "$target" in
+	file://*) target=$(printf '%b' "$(printf %s "${target#file://}" | sed 's/\\/\\\\/g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')") ;;
+	-*) echo "agos-browser: непонятный адрес $target" >&2; exit 2 ;;
+esac
+
+mkdir -p "$profile" "$downloads" "$open" "$run/agos-browser"
+if [ -f "$target" ]; then
+	target=$(readlink -f "$target")
+	case "$target" in
+		"$downloads"/*) ;;
+		*)
+			# На btrfs копия не занимает места. Старше суток не нужны.
+			find "$open" -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} +
+			copy=$(mktemp -d "$open/XXXXXX")/${target##*/}
+			cp --reflink=auto "$target" "$copy"
+			target=$copy
+			;;
+	esac
+elif [ "${target#/}" != "$target" ]; then
+	echo "agos-browser: нет файла $target" >&2
+	exit 1
+fi
 chmod 700 "$profile" "$run/agos-browser"
 # Вид браузера едет вместе с системой: ссылка, а не копия.
 [ -L "$profile/chrome" ] || ln -s "$share/chrome" "$profile/chrome"
@@ -38,7 +66,8 @@ exec bwrap \
 	--ro-bind-try /run/NetworkManager/resolv.conf /run/NetworkManager/resolv.conf \
 	--dir "$run" --bind "$run/$display" "$run/$display" --bind "$run/agos-browser" "$run/agos-browser" \
 	--bind "$profile" "$profile" --bind "$downloads" "$downloads" \
-	--ro-bind "$share/config" "$home/.config" --remount-ro "$home" \
+	--tmpfs "$home/.config" --ro-bind "$share/config/user-dirs.dirs" "$home/.config/user-dirs.dirs" \
+	--ro-bind "$share/config/gtk-3.0" "$home/.config/gtk-3.0" --remount-ro "$home" \
 	--unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --die-with-parent --new-session \
 	--clearenv \
 	--setenv HOME "$home" --setenv USER agos --setenv PATH /usr/bin:/bin --setenv LANG ru_RU.UTF-8 \
@@ -47,4 +76,4 @@ exec bwrap \
 	--setenv MOZ_ENABLE_WAYLAND 1 --setenv GTK_THEME AgOS --setenv NO_AT_BRIDGE 1 \
 	--setenv MOZ_CRASHREPORTER_DISABLE 1 --setenv MOZ_DBUS_REMOTE 1 \
 	--chdir "$home" \
-	/usr/lib/firefox-esr/firefox-esr --name agos-browser --profile "$profile" "$@"
+	/usr/lib/firefox-esr/firefox-esr --name agos-browser --profile "$profile" ${target:+"$target"}

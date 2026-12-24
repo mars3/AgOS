@@ -40,6 +40,7 @@ go about:preferences; shot 4-preferences 5
 go about:policies#errors; shot 5-policies 3; wtype -k Tab -k Tab -k End; shot 5-policies 1
 go about:support; shot 6-support 4
 go file:///home/agos/; shot 7-home 3
+timeout 20 $b "file://$HOME/Документы/%D1%82%D0%B0%D0%B9%D0%BD%D0%B0.txt"; echo "файл: $?"; shot 7-file 3
 go chrome://browser/content/aboutDialog.xhtml; shot 8-about 3
 go http://127.0.0.1:1/; shot 9-error 3
 wtype -M shift -k F10 -m shift; shot b-context 2; wtype -k Escape
