@@ -45,3 +45,8 @@ usb test test-vm verify-reproducible sbom cve-report bundle sign:
 	@echo "Цель «$@» относится к вехе позже M2 и ещё не сделана." >&2
 	@echo "Сейчас проверяются: make m0-check и make m2-check" >&2
 	@exit 2
+
+# Правила прав: что ИИ можно, что нельзя и о чём спросить. Нужен Rust.
+.PHONY: broker-check
+broker-check:
+	cargo test --locked --manifest-path broker/Cargo.toml
