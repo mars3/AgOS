@@ -1,0 +1,155 @@
+//! Разговор с `llama-server` по HTTP через сокет Unix.
+
+use serde::Deserialize;
+use serde_json::json;
+use std::io::{self, BufRead, BufReader, Error, ErrorKind, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+/// Ответ длиннее обрезается: на процессоре это уже около минуты.
+const MAX_ANSWER_TOKENS: u32 = 512;
+
+const SYSTEM: &str = "Ты помощник в AgOS, операционной системе на компьютере этого человека. \
+Отвечай на языке вопроса, коротко и простыми словами, обычным текстом без разметки. \
+Ты работаешь прямо на компьютере, без интернета. Сейчас ты умеешь только отвечать текстом. \
+Ты не можешь открывать программы, менять настройки, ставить будильники, видеть файлы, время и погоду. \
+Если просят о таком, честно скажи, что пока этого не умеешь. Если не знаешь ответа, так и скажи.";
+
+fn bad(what: impl Into<String>) -> Error {
+    Error::new(ErrorKind::InvalidData, what.into())
+}
+
+/// Тело ответа HTTP, где длина куска стоит перед самим куском.
+struct Chunked<R> {
+    r: R,
+    left: u64,
+    done: bool,
+}
+
+impl<R: BufRead> Read for Chunked<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.done || buf.is_empty() {
+            return Ok(0);
+        }
+        if self.left == 0 {
+            let mut line = String::new();
+            self.r.read_line(&mut line)?;
+            // После каждого куска идёт пустая строка.
+            if line == "\r\n" {
+                line.clear();
+                self.r.read_line(&mut line)?;
+            }
+            let size = line.trim_end().split(';').next().unwrap_or("");
+            self.left = u64::from_str_radix(size, 16).map_err(|_| bad("обрыв ответа модели"))?;
+            if self.left == 0 {
+                self.done = true;
+                return Ok(0);
+            }
+        }
+        let n = (&mut self.r).take(self.left).read(buf)?;
+        if n == 0 {
+            return Err(Error::new(ErrorKind::UnexpectedEof, "обрыв ответа модели"));
+        }
+        self.left -= n as u64;
+        Ok(n)
+    }
+}
+
+/// Отправляет запрос. Возвращает код и тело.
+fn http(socket: &Path, request: &str, body: &str, wait: Duration) -> io::Result<(u16, Box<dyn BufRead>)> {
+    let mut s = UnixStream::connect(socket)?;
+    s.set_read_timeout(Some(wait))?;
+    s.set_write_timeout(Some(Duration::from_secs(5)))?;
+    write!(
+        s,
+        "{request} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )?;
+    let mut r = BufReader::new(s);
+    let mut line = String::new();
+    r.read_line(&mut line)?;
+    let code = line.split(' ').nth(1).and_then(|c| c.parse().ok()).ok_or_else(|| bad("не HTTP"))?;
+    let mut chunked = false;
+    loop {
+        line.clear();
+        if r.read_line(&mut line)? == 0 {
+            return Err(bad("обрыв заголовков"));
+        }
+        let header = line.trim_end().to_ascii_lowercase();
+        if header.is_empty() {
+            break;
+        }
+        chunked |= header.strip_prefix("transfer-encoding:").is_some_and(|v| v.trim() == "chunked");
+    }
+    Ok((code, if chunked { Box::new(BufReader::new(Chunked { r, left: 0, done: false })) } else { Box::new(r) }))
+}
+
+/// Модель загружена и готова отвечать.
+pub fn ready(socket: &Path) -> bool {
+    matches!(http(socket, "GET /health", "", Duration::from_secs(5)), Ok((200, _)))
+}
+
+#[derive(Deserialize)]
+struct Event {
+    #[serde(default)]
+    choices: Vec<Choice>,
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    #[serde(default)]
+    delta: Delta,
+    finish_reason: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct Delta {
+    content: Option<String>,
+}
+
+/// Задаёт вопрос. Ошибка из `on_text` прекращает генерацию: сервер видит закрытый сокет.
+pub fn ask(socket: &Path, question: &str, mut on_text: impl FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+    // Настройки выборки из карточки модели для режима без размышлений.
+    let body = json!({
+        "messages": [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": question},
+        ],
+        "stream": true,
+        "max_tokens": MAX_ANSWER_TOKENS,
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 2.0,
+        "chat_template_kwargs": {"enable_thinking": false},
+    });
+    let (code, mut r) = http(socket, "POST /v1/chat/completions", &body.to_string(), Duration::from_secs(120))?;
+    if code != 200 {
+        let mut why = String::new();
+        let _ = r.take(500).read_to_string(&mut why);
+        return Err(bad(format!("llama-server ответил {code}: {why}")));
+    }
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if r.read_line(&mut line)? == 0 {
+            return Err(Error::new(ErrorKind::UnexpectedEof, "ответ модели оборвался"));
+        }
+        let Some(data) = line.trim_end().strip_prefix("data: ") else { continue };
+        if data == "[DONE]" {
+            return Ok(());
+        }
+        let event: Event = serde_json::from_str(data).map_err(|e| bad(format!("{e}: {data}")))?;
+        for c in event.choices {
+            if let Some(text) = c.delta.content.filter(|t| !t.is_empty()) {
+                // Ноль закрывает ответ в нашем протоколе, внутри текста его быть не должно.
+                on_text(&text.replace('\0', ""))?;
+            }
+            if c.finish_reason.as_deref() == Some("length") {
+                on_text("…")?;
+            }
+        }
+    }
+}

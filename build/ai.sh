@@ -1,0 +1,35 @@
+#!/bin/bash
+# Локальная модель и ИИ-служба в образе (ADR 0017).
+# Вызывается из build/image.sh после build/voice.sh: оттуда нужен voice/src/peer.rs.
+set -euo pipefail
+
+AGOS_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$AGOS_ROOT"
+# shellcheck source=build/common.sh
+. build/common.sh
+
+TOOL="$AGOS_ROOT/.build/alpine"
+ROOTFS="$TOOL/work/rootfs"
+MODELS="$ROOTFS/var/agos/models/llm"
+
+echo "agos: языковая модель"
+weights=$(build/model.sh .packages)
+install -D -m 0644 "$weights" "$MODELS/$(basename "$weights")"
+install -m 0644 agent/model.json "$MODELS/model.json"
+install -m 0644 agent/LICENSES/Qwen3.5-Apache-2.0.txt "$MODELS/LICENSE.txt"
+
+echo "agos: ИИ-служба"
+tool_sh "apk add --no-cache cargo"
+mkdir -p "$TOOL/agent"
+rm -rf "$TOOL/agent/src"
+cp -r agent/Cargo.toml agent/Cargo.lock agent/src "$TOOL/agent/"
+tool_sh "cd /agent && CARGO_HOME=/shell/cargo cargo build --release --locked"
+install -D -m 0755 -t "$ROOTFS/usr/libexec" "$TOOL/agent/target/release/agos-llm" "$TOOL/agent/target/release/agos-agent"
+install -m 0755 "$TOOL/agent/target/release/agos-ask" "$ROOTFS/usr/bin/agos-ask"
+install -m 0755 agent/openrc/agos-llm "$ROOTFS/etc/init.d/agos-llm"
+install -m 0755 agent/openrc/agos-agent "$ROOTFS/etc/init.d/agos-agent"
+
+for name in agos-llm agos-agent; do
+	chroot "$ROOTFS" /usr/sbin/addgroup -S "$name"
+	chroot "$ROOTFS" /usr/sbin/adduser -S -D -H -h /var/empty -s /sbin/nologin -G "$name" "$name"
+done

@@ -71,10 +71,10 @@ class Machine:
         self.proc.stdin.write(text.encode())
         self.proc.stdin.flush()
 
-    def run(self, command: str) -> tuple[int, str]:
+    def run(self, command: str, seconds: int = 60) -> tuple[int, str]:
         # Маркер собирается в оболочке, чтобы не поймать эхо самой команды.
         self.send(f"{command}; echo EN''D=$?=\n")
-        out = self.expect("END=", 60).replace("\r", "")
+        out = self.expect("END=", seconds).replace("\r", "")
         code = int(self.expect("=", 10))
         self.expect("# ", 10)
         return code, out.split("\n", 1)[1]
@@ -146,6 +146,17 @@ def main() -> None:
         assert vm.run("pidof agos-shell labwc")[0] == 0, "экран не запущен"
         assert vm.run("test -e /run/user/1000/no-gpu")[0], "экран запустился не с первого раза"
         dictation(vm)
+        # Модель грузится вместе с системой, сама, без входа человека.
+        ask = "su -s /bin/sh agos -c 'agos-ask {}'"
+        for _ in range(60):
+            if vm.run(ask.format(""))[0] == 0:
+                break
+            time.sleep(2)
+        else:
+            raise AssertionError("модель не загрузилась:\n" + vm.run("tail -n 40 /var/log/agos-llm.log; free -m")[1])
+        code, answer = vm.run(ask.format("Сколько будет 2+2? Ответь одним числом."), 120)
+        assert code == 0 and "4" in answer, f"ИИ не ответил: {answer}"
+        print(vm.run("cat /proc/uptime; free -m; df -m /; ps -o user,rss,args | grep -e llama -e agos-")[1])
         vm.send("poweroff\n")
         vm.proc.wait(timeout=60)
     except (AssertionError, subprocess.TimeoutExpired) as e:
