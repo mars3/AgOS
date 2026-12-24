@@ -13,6 +13,7 @@ import hashlib
 import http.server
 import os
 import queue
+import re
 import signal
 import socket
 import subprocess
@@ -324,6 +325,13 @@ def request(vm: Machine, words: str, key: str, shot: str | None = None) -> str:
     return vm.ok("cat /tmp/ask")
 
 
+def loudness(said: str) -> int:
+    """Шаги регулятора не попадают ровно в проценты, поэтому проверка сравнивает с запасом в 1."""
+    found = re.search(r"Готово\. Громкость теперь (\d+) %", said)
+    assert found, said
+    return int(found[1])
+
+
 def rights(vm: Machine) -> None:
     """M4: ИИ просит, служба прав решает, человек отвечает на экране доверия."""
     for name in ("agos-journal", "agos-broker", "agos-tools", "agos-trust", "agos-agent"):
@@ -342,13 +350,14 @@ def rights(vm: Machine) -> None:
     vm.ok("su -s /bin/sh agos -c 'echo more >> \"$(ls /home/agos/Заметки/*.txt)\"'")
     said = request(vm, "Создай заметку: позвонить маме", "esc")
     assert "Не сделано. Человек отказал" in said, said
-    assert vm.ok(f"{NOTES} | wc -l").strip() == "1", "заметка появилась после отказа"
+    # Терминал переносит длинную команду, и хвост её эха попадает в вывод. Число идёт последним.
+    assert vm.ok(f"{NOTES} | wc -l").split()[-1] == "1", "заметка появилась после отказа"
     # Громкость на звуковой карте с настоящим регулятором.
-    vm.ok("modprobe snd-dummy; amixer -c Dummy sset Master 80%")
+    vm.ok("modprobe snd-dummy; amixer -M -c Dummy sset Master 80%")
     said = request(vm, "Сделай громкость 30 процентов", "ctrl-ret", "trust-volume")
-    assert "Готово. Громкость теперь 30 %" in said, said
+    assert loudness(said) in (29, 30, 31), said
     said = request(vm, "Отмени последнее действие", "ctrl-ret")
-    assert "Готово. Громкость теперь 80 %" in said, said
+    assert loudness(said) in (79, 80, 81), said
 
     journal = vm.ok("agos-log проверить; su -s /bin/sh agos -c agos-log")
     print(journal)

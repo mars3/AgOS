@@ -67,6 +67,7 @@ jobs:
             listening.png
             answer.png
             trust.png
+            trust-volume.png
             screen.png
           retention-days: 90
       # Alpine не хранит старые версии: без этих файлов образ не собрать заново.
