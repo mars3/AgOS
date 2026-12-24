@@ -107,6 +107,8 @@ install -m 0755 "$TOOL/shell/target/release/agos-shell" "$ROOTFS/usr/bin/agos-sh
 install -D -m 0755 build/files/agos-session "$ROOTFS/usr/sbin/agos-session"
 install -D -m 0755 build/files/agos-desktop "$ROOTFS/usr/libexec/agos-desktop"
 install -D -m 0644 build/files/labwc/rc.xml "$ROOTFS/etc/agos/labwc/rc.xml"
+# Без единого шрифта в системе labwc не запускается.
+install -D -m 0644 -t "$ROOTFS/usr/share/fonts/inter" shell/fonts/*.ttf
 install -D -m 0644 shell/fonts/Inter-LICENSE.txt "$ROOTFS/usr/share/licenses/inter/LICENSE.txt"
 sed -i 's|^tty1::respawn:.*|tty1::respawn:/usr/sbin/agos-session|' "$ROOTFS/etc/inittab"
 grep -q agos-session "$ROOTFS/etc/inittab" || die "в inittab нет tty1"

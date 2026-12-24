@@ -83,8 +83,8 @@ class Machine:
         self.expect("(qemu)", 10)
         self.send("screendump /work/screen.ppm\n")
         self.expect("(qemu)", 20)
-        self.send("\x01c")
-        time.sleep(1)
+        self.send("\x01c\n")
+        self.expect("# ", 10)
 
     def stop(self) -> None:
         if self.proc.poll() is None:
