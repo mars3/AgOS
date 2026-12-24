@@ -160,7 +160,7 @@ class Machine:
     def keys(self, text: str) -> None:
         """Набирает строку на клавиатуре USB и нажимает Enter."""
         for char in text:
-            self.monitor("sendkey " + {"-": "minus", " ": "spc"}.get(char, char))
+            self.monitor("sendkey " + {"-": "minus", " ": "spc", ".": "dot", "/": "slash", ":": "shift-semicolon"}.get(char, char))
             time.sleep(0.12)
         self.monitor("sendkey ret")
 
@@ -278,6 +278,20 @@ def dictation(vm: Machine) -> None:
     assert "CapEff:\t0000000000000000" in status, "у распознавания остались права"
 
 
+def desktop(vm: Machine) -> None:
+    """Полоса на месте, список окон композитор отдаёт, домашний экран не закрыть."""
+    seat = "su -s /bin/sh agos -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 agos-shell {}'"
+    vm.ok("pgrep -f '^/usr/bin/agos-shell bar'")
+    screen = vm.ok("pgrep -x -f /usr/bin/agos-shell")
+    vm.ok(seat.format("home"))
+    vm.monitor("sendkey alt-f4")
+    vm.monitor("sendkey meta_l")
+    time.sleep(2)
+    assert vm.ok("pgrep -x -f /usr/bin/agos-shell") == screen, "Alt+F4 закрыл домашний экран"
+    # Упавшая полоса возвращается сама.
+    vm.ok("pkill -f '^/usr/bin/agos-shell bar'; sleep 4; pgrep -f '^/usr/bin/agos-shell bar'")
+
+
 def assistant(vm: Machine) -> None:
     """Модель грузится вместе с системой, сама, и отвечает в консоли и на экране."""
     ask = "su -s /bin/sh agos -c 'agos-ask {}'"
@@ -297,6 +311,105 @@ def assistant(vm: Machine) -> None:
     print("во время ответа на экран:", vm.run(ask.format("Ты тут?"))[1])
     time.sleep(25)
     vm.monitor("screendump /work/answer.ppm")
+
+
+def file_manager(vm: Machine) -> None:
+    """Файлы человека на разделе данных, удаление кладёт в корзину и отменяется."""
+    # Русские имена папок по последовательной консоли не набираем, берём их из настроек.
+    vm.ok("echo 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos; cd; "
+          "export WAYLAND_DISPLAY=$(cd $XDG_RUNTIME_DIR && ls -d wayland-? | head -n 1)' > /tmp/env")
+    vm.ok("echo '. /tmp/env; agos-files \"$@\" > /run/user/1000/files.log 2>&1' > /tmp/files")
+    vm.run("(su -s /bin/sh agos /tmp/files &)")
+    time.sleep(20)
+    log = vm.run("cat /run/user/1000/files.log; ps -o user,rss,args | grep '[r]ustyfiles'")[1]
+    print(log)
+    assert "/usr/libexec/agos/rustyfiles" in log, "файловый менеджер не запустился"
+    where = ". /tmp/env; . .config/user-dirs.dirs; cd \"$XDG_DOCUMENTS_DIR\""
+    vm.ok(f"echo '{where}; echo {MARKER} > doc.txt; agos-files \"$PWD\"' > /tmp/doc")
+    vm.ok("su -s /bin/sh agos /tmp/doc > /dev/null 2>&1")
+    time.sleep(5)
+    vm.monitor("screendump /work/files.ppm")
+    trash = "test -f /home/agos/.local/share/Trash/files/doc.txt"
+    for _ in range(5):
+        vm.monitor("sendkey ctrl-a")
+        time.sleep(1)
+        vm.monitor("sendkey delete")
+        time.sleep(3)
+        if vm.run(trash)[0] == 0:
+            break
+    vm.ok(trash)
+    for _ in range(5):
+        vm.monitor("sendkey ctrl-z")
+        time.sleep(3)
+        if vm.run(trash)[0]:
+            break
+    vm.ok(f"echo '{where}; cat doc.txt' > /tmp/doc")
+    assert MARKER in vm.ok("su -s /bin/sh agos /tmp/doc"), "файл не вернулся из корзины"
+    vm.refused("ls -d /home/agos/.local/share/Trash/files/doc.txt")
+    vm.ok("pkill -x rustyfiles")
+
+
+def browser(vm: Machine) -> None:
+    """Браузер в сеансе человека рядом с моделью: страница, загрузка, границы доступа."""
+    site = OUT / "site"
+    site.mkdir(exist_ok=True)
+    (site / "index.html").write_text(
+        "<!doctype html><meta charset=utf-8><title>Проверка</title><h1>Страница открылась</h1><p>AgOS, қазақша, русский, English</p>",
+        encoding="utf-8",
+    )
+    (site / "typed.html").write_text("<!doctype html><title>typed</title>typed")
+    (site / "file.bin").write_text(MARKER + "\n")
+    seen: list[str] = []
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_: object) -> None:
+            seen.append(self.path)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(site)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def wait_for(path: str, seconds: int) -> None:
+        deadline = time.time() + seconds
+        while path not in seen:
+            assert time.time() < deadline, f"браузер не запросил {path}:\n" + vm.run("cat /tmp/browser.log; dmesg | tail")[1]
+            time.sleep(1)
+
+    url = f"http://10.0.2.2:{server.server_port}"
+    session = "export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0; exec agos-browser"
+    try:
+        vm.ok(f"echo '{session} \"$@\"' > /tmp/web")
+        vm.run(f"(su -s /bin/sh agos /tmp/web {url}/ > /tmp/browser.log 2>&1 &)")
+        wait_for("/", 90)
+        time.sleep(15)
+        vm.monitor("screendump /work/browser.ppm")
+        vm.monitor("sendkey ctrl-l")
+        time.sleep(1)
+        vm.keys(f"10.0.2.2:{server.server_port}/typed.html")
+        wait_for("/typed.html", 20)
+        vm.ok(f"timeout 30 su -s /bin/sh agos /tmp/web {url}/file.bin")
+        wait_for("/file.bin", 30)
+        time.sleep(5)
+    finally:
+        server.shutdown()
+    # Папка «Загрузки» единственная с этим файлом. Кириллицу в консоль не набираем.
+    assert vm.ok("cat /home/agos/*/file.bin") == MARKER + "\n", "загрузка не дошла до папки человека"
+    vm.ok("pgrep -o firefox-esr > /tmp/pid && test -d /proc/$(cat /tmp/pid)/root/usr")
+    inside = "/proc/$(cat /tmp/pid)/root"
+    for path in ("/home/agos/note", "/run/agos", "/run/seatd.sock", "/var/agos"):
+        vm.ok(f"test -e {path}")
+        vm.refused(f"test -e {inside}{path}")
+    vm.refused(f"touch {inside}/usr/x")
+    assert "CapEff:\t0000000000000000" in vm.ok("cat /proc/$(cat /tmp/pid)/status"), "у браузера остались права"
+    out = vm.ok("for p in $(pgrep -f isForBrowser); do grep ^Seccomp: /proc/$p/status; done")
+    # Консоль переносит длинную команду, поэтому берутся только строки ответа.
+    filters = [line for line in out.splitlines() if line.startswith("Seccomp:")]
+    assert filters and set(filters) == {"Seccomp:\t2"}, f"страницы без песочницы: {filters}"
+    # Модель и диктовка живы и отвечают рядом с открытым браузером.
+    code, answer = vm.run("su -s /bin/sh agos -c 'agos-ask Привет'".replace("Привет", "Hello"), 120)
+    assert code == 0, f"ИИ не ответил рядом с браузером: {answer}"
+    print(vm.run("free -m; ps -o user,rss,args | grep -e firefox -e llama -e agos- | cut -c1-110; du -sm /home/agos")[1])
+    vm.refused("dmesg | grep -i 'out of memory'")
+    vm.ok("pkill -o firefox-esr")
 
 
 def first_run() -> None:
@@ -342,6 +455,9 @@ def first_run() -> None:
         dictation(vm)
         vm.monitor("screendump /work/screen.ppm")
         assistant(vm)
+        desktop(vm)
+        file_manager(vm)
+        browser(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")

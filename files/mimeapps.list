@@ -1,0 +1,9 @@
+[Default Applications]
+text/html=agos-browser.desktop
+text/plain=agos-browser.desktop
+application/pdf=agos-browser.desktop
+image/png=agos-browser.desktop
+image/jpeg=agos-browser.desktop
+image/gif=agos-browser.desktop
+image/webp=agos-browser.desktop
+image/svg+xml=agos-browser.desktop

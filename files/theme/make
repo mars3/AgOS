@@ -1,0 +1,15 @@
+#!/bin/sh
+# Тема «Файлов» из общего стиля: theme/make <папка style> <куда>
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+style=$1
+out=$2
+rm -rf "$out"
+mkdir -p "$out"
+sed -n 's/^ *--agos-\([a-z-]*\): *"\{0,1\}\([^";]*\)"\{0,1\};.*/s|@\1@|\2|g/p' "$style/agos.css" > "$out/.sed"
+sed -f "$out/.sed" "$here/theme.toml" | sed '/^#/d' > "$out/theme.toml"
+rm "$out/.sed"
+if grep -n '@' "$out/theme.toml"; then
+	echo "в agos.css нет этих переменных" >&2
+	exit 1
+fi

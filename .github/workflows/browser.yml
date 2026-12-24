@@ -1,0 +1,37 @@
+name: Браузер
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - browser/**
+      - style/**
+      - build/browser.py
+      - tests/*browser*
+      - .github/workflows/browser.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Ubuntu не даёт обычным программам пространства имён, а в AgOS они есть.
+      - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make browser-check
+      # Снимки в журнале: base64 -d вернёт картинку.
+      - if: always()
+        run: |
+          cd .build/browser/shots
+          for f in *.png; do echo "SHOT $f $(base64 -w 0 "$f")"; done
