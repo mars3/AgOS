@@ -54,7 +54,7 @@ pub const TOOLS: &[Tool] = &[
     text("calendar.invite", "Пригласить людей", 2, Right),
     t("contacts.find", "Найти контакт", 0, Nothing),
     t("contacts.update", "Изменить контакт", 1, Right),
-    t("notes.create", "Создать заметку", 1, Nothing),
+    text("notes.create", "Создать заметку", 1, Nothing),
     t("reminders.create", "Создать напоминание", 1, Nothing),
     t("alarm.set", "Поставить будильник", 1, Nothing),
     t("feed.list", "Показать новое в «Потоке»", 0, Nothing),

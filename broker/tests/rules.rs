@@ -412,3 +412,38 @@ fn journal_has_every_decision_and_no_secrets() {
     assert_eq!(b.journal.log[2].confirmed_by, Some(Input::Touch));
     assert!(!format!("{:?}", b.journal.log).contains("12345"));
 }
+
+// ---------- служба M4 ----------
+
+fn change(b: &mut B, tool: &str, object: &str, back: &str) -> u64 {
+    let id = q(agent(b, bare(tool, object))).id;
+    let Decision::Allowed { journal_id, .. } = b.resolve(id, true, Input::Touch, NOW).unwrap() else { panic!() };
+    b.report(journal_id, true, Some(Inverse { tool: tool.into(), object: back.into() })).unwrap();
+    journal_id
+}
+
+#[test]
+fn withdrawn_question_cannot_be_answered() {
+    let mut b = broker();
+    let id = q(agent(&mut b, bare("audio.volume", "60"))).id;
+    b.withdraw(id, "Человек не ответил").unwrap();
+    assert_eq!(b.resolve(id, true, Input::Touch, NOW), Err(Error::NoQuestion));
+    let last = b.journal.log.last().unwrap();
+    assert_eq!((last.verdict, last.note.as_str()), (Verdict::Denied, "Человек не ответил"));
+}
+
+#[test]
+fn settings_are_undone_in_order() {
+    let mut b = broker();
+    let first = change(&mut b, "audio.volume", "60", "40");
+    let second = change(&mut b, "audio.volume", "80", "60");
+    let bright = change(&mut b, "display.brightness", "30", "70");
+    assert!(b.undo(first).is_err());
+    assert_eq!(b.last_undoable(), Some(bright));
+    for (id, back) in [(second, "60"), (first, "40")] {
+        let Decision::Allowed { journal_id, inverse } = b.undo(id).unwrap() else { panic!() };
+        assert_eq!(inverse.unwrap().object, back);
+        b.report(journal_id, true, None).unwrap();
+    }
+    assert_eq!(b.last_undoable(), Some(bright));
+}

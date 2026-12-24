@@ -299,6 +299,63 @@ def assistant(vm: Machine) -> None:
     vm.monitor("screendump /work/answer.ppm")
 
 
+NOTES = "find /home/agos/Заметки -maxdepth 1 -name '*.txt'"
+
+
+def request(vm: Machine, words: str, key: str, shot: str | None = None) -> str:
+    """Человек просит, на экране появляется вопрос, человек отвечает клавишей."""
+    vm.ok("rm -f /tmp/ask")
+    vm.run(f"(su -s /bin/sh agos -c \"agos-ask '{words}'\" > /tmp/ask 2>&1 &)")
+    for _ in range(60):
+        if "Жду вашего ответа" in vm.run("cat /tmp/ask")[1]:
+            break
+        time.sleep(2)
+    else:
+        raise AssertionError("ИИ не попросил разрешения:\n" + vm.run("cat /tmp/ask; agos-log; rc-status -a")[1])
+    time.sleep(3)
+    if shot:
+        vm.monitor(f"screendump /work/{shot}.ppm")
+    # Привычный Enter ничего не решает.
+    vm.monitor("sendkey ret")
+    time.sleep(1)
+    assert vm.ok("cat /tmp/ask").rstrip().endswith("Жду вашего ответа"), "вопрос закрылся от простого Enter"
+    vm.monitor(f"sendkey {key}")
+    time.sleep(3)
+    return vm.ok("cat /tmp/ask")
+
+
+def rights(vm: Machine) -> None:
+    """M4: ИИ просит, служба прав решает, человек отвечает на экране доверия."""
+    for name in ("agos-journal", "agos-broker", "agos-tools", "agos-trust", "agos-agent"):
+        status = vm.ok(f"grep -E '^(Uid|CapEff)' /proc/$(pidof {name})/status; echo user $(id -u {name})")
+        uid = status.split("user ")[1].strip()
+        assert uid != "0" and f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}" in status and "CapEff:\t0000000000000000" in status, f"{name}: {status}"
+    # Ответить за человека или позвать инструмент мимо службы прав некому.
+    for who in ("agos", "agos-agent", "agos-llm"):
+        for name in ("trust", "tools"):
+            vm.refused(f"su -s /bin/sh {who} -c 'test -w /run/agos/{name}.sock'")
+    vm.refused("su -s /bin/sh agos-agent -c agos-log")
+
+    said = request(vm, "Запиши заметку: купить хлеб", "ctrl-ret", "trust")
+    assert "Готово. Заметка" in said, said
+    assert "хлеб" in vm.ok(f"cat \"$({NOTES})\"").lower(), "в заметке не то"
+    vm.ok("su -s /bin/sh agos -c 'echo more >> \"$(ls /home/agos/Заметки/*.txt)\"'")
+    said = request(vm, "Создай заметку: позвонить маме", "esc")
+    assert "Не сделано. Человек отказал" in said, said
+    assert vm.ok(f"{NOTES} | wc -l").strip() == "1", "заметка появилась после отказа"
+    # Громкость на звуковой карте с настоящим регулятором.
+    vm.ok("modprobe snd-dummy; amixer -c Dummy sset Master 80%")
+    said = request(vm, "Сделай громкость 30 процентов", "ctrl-ret", "trust-volume")
+    assert "Готово. Громкость теперь 30 %" in said, said
+    said = request(vm, "Отмени последнее действие", "ctrl-ret")
+    assert "Готово. Громкость теперь 80 %" in said, said
+
+    journal = vm.ok("agos-log проверить; su -s /bin/sh agos -c agos-log")
+    print(journal)
+    assert "журнал цел" in journal and "human:touch" in journal, journal
+    assert "хлеб" not in journal and "маме" not in journal, "слова человека попали в журнал"
+
+
 def first_run() -> None:
     with Machine("первый запуск, копия A") as vm:
         vm.expect("Новый пароль:", 120)
@@ -342,6 +399,7 @@ def first_run() -> None:
         dictation(vm)
         vm.monitor("screendump /work/screen.ppm")
         assistant(vm)
+        rights(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")
@@ -391,6 +449,8 @@ def second_slot() -> None:
         check_layout(vm, "/dev/sda3")
         for path in ("/home/agos/note", "/var/agos/note", "/etc/agos/note"):
             assert vm.ok(f"cat {path}") == MARKER + "\n", f"{path} потерян"
+        kept = vm.ok("agos-log проверить; agos-log | wc -l")
+        assert "журнал цел" in kept and int(kept.split()[-1]) > 5, f"журнал не пережил перезагрузку: {kept}"
         vm.poweroff()
 
 

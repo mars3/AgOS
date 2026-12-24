@@ -314,6 +314,12 @@ impl<J: Journal> Broker<J> {
         self.ask(q, vec![])
     }
 
+    /// Отказ до правил: просьбу нельзя выполнить. В журнал она всё равно попадает.
+    pub fn refuse(&mut self, actor: Actor, request: &Request, why: &str) -> Res<Decision> {
+        let level = registry::find(&request.tool).map_or(4, |t| t.level);
+        self.deny(actor, request, level, why.into())
+    }
+
     // ---------- серверы инструментов ----------
 
     /// Чем закончилось разрешённое действие. Неудача возвращает сумму в право.
@@ -361,6 +367,12 @@ impl<J: Journal> Broker<J> {
             }
             Check::Ask { level, grants, .. } | Check::Allow { level, grants } => self.allow(q.actor, &q.request, &q.facts, level, &grants, Some(by)),
         }
+    }
+
+    /// Вопрос снят без ответа человека: вышло время или просьбу отозвали.
+    pub fn withdraw(&mut self, id: u64, why: &str) -> Res<()> {
+        let Pending { q, .. } = self.pending.remove(&id).ok_or(Error::NoQuestion)?;
+        self.log(actor_name(q.actor), &q.request, q.level, Verdict::Denied, None, None, why).map(|_| ())
     }
 
     pub fn questions(&self) -> impl Iterator<Item = &Question> {
@@ -459,6 +471,11 @@ impl<J: Journal> Broker<J> {
         let r = Request { case: self.actions[i].case.clone(), tool: "journal.undo".into(), object: journal_id.to_string(), ..Default::default() };
         let id = self.log("human", &r, 1, Verdict::Allowed, Some(Input::Touch), None, "")?;
         Ok(self.start_undo(i, id))
+    }
+
+    /// Последнее действие, которое ещё можно отменить.
+    pub fn last_undoable(&self) -> Option<u64> {
+        self.actions.iter().rev().map(|a| a.journal_id).find(|id| self.undoable(*id).is_ok())
     }
 
     // ---------- правила ----------
@@ -620,7 +637,9 @@ impl<J: Journal> Broker<J> {
                 {
                     g.spent = g.spent.saturating_add(a);
                 }
-                let objects = std::iter::once(&r.object).chain(&r.object_to).filter(|o| !o.is_empty()).cloned().collect();
+                // У настройки объект это новое значение, а меняется всегда одно и то же.
+                let setting = matches!(r.tool.as_str(), "audio.volume" | "display.brightness").then_some(&r.tool);
+                let objects = std::iter::once(&r.object).chain(&r.object_to).filter(|o| !o.is_empty() && setting.is_none()).chain(setting).cloned().collect();
                 self.actions.push(Action { journal_id, case: r.case.clone(), objects, spent, inverse: None, undoes: None, state: State::Running });
             }
             _ => {}

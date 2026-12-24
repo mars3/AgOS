@@ -141,6 +141,7 @@ plugins=keyfile
 EOF
 
 build/voice.sh
+build/control.sh
 build/ai.sh
 
 add_svc() {
@@ -171,6 +172,10 @@ add_svc default seatd
 add_svc default agos-stt
 add_svc default agos-voice
 add_svc default agos-llm
+add_svc default agos-journal
+add_svc default agos-broker
+add_svc default agos-tools
+add_svc default agos-trust
 add_svc default agos-agent
 add_svc shutdown mount-ro
 add_svc shutdown killprocs

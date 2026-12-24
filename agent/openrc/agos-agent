@@ -9,7 +9,8 @@ respawn_max=5
 
 depend() {
 	need localmount
-	after agos-llm
+	# Без службы прав ИИ отвечает на вопросы, но ничего не делает.
+	after agos-llm agos-broker
 }
 
 start_pre() {

@@ -50,3 +50,10 @@ usb test test-vm verify-reproducible sbom cve-report bundle sign:
 .PHONY: broker-check
 broker-check:
 	cargo test --locked --manifest-path broker/Cargo.toml
+	cargo test --locked --manifest-path control/Cargo.toml
+	cargo test --locked --manifest-path agent/Cargo.toml
+
+# Экран доверия. Нужны заголовки libxkbcommon.
+.PHONY: trust-check
+trust-check:
+	cargo test --locked --manifest-path trust/Cargo.toml

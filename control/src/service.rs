@@ -1,0 +1,376 @@
+//! `agos-broker`: принимает просьбы ИИ, решает по правилам, спрашивает человека, зовёт инструмент.
+
+use crate::journal::{self, Record, Undo};
+use crate::tools::{self, Job};
+use crate::{clock, peer, wire};
+use agos_broker::{Actor, Broker, Decision, Entry, Error, Facts, Input, Inverse, Journal, Question, Request, Verdict, registry};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io::{BufReader, Result};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// Просьба ИИ. Поля «кто» нет: это говорит ядро.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Ask {
+    pub tool: String,
+    pub object: String,
+    pub text: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reply {
+    /// Вопрос показан человеку, решение придёт следующей строкой.
+    Waiting { what: String, details: String },
+    Done { said: String, undoable: bool },
+    Denied(String),
+    /// Разрешено, но не получилось.
+    Failed(String),
+}
+
+/// То, что рисует экран доверия. Слова ИИ лежат отдельно, в `reason`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Card {
+    pub id: u64,
+    pub what: String,
+    pub details: String,
+    pub text: String,
+    pub reason: String,
+    pub reversible: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answer {
+    pub id: u64,
+    pub yes: bool,
+}
+
+/// Журнал в другом процессе.
+pub struct Client(pub PathBuf);
+
+impl Client {
+    fn ask(&self, ask: &journal::Ask) -> std::result::Result<journal::Reply, String> {
+        match wire::call(&self.0, ask, Duration::from_secs(5)) {
+            Ok(journal::Reply::Error(e)) => Err(e),
+            Ok(r) => Ok(r),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn write(&self, r: Record) -> std::result::Result<u64, String> {
+        match self.ask(&journal::Ask::Append(r))? {
+            journal::Reply::Written(id) => Ok(id),
+            _ => Err("непонятный ответ журнала".into()),
+        }
+    }
+}
+
+impl Journal for Client {
+    fn append(&mut self, e: Entry) -> std::result::Result<u64, String> {
+        self.write(Record {
+            actor: e.actor.into(),
+            case: e.case,
+            tool: e.tool,
+            object: e.object,
+            level: e.level,
+            decision: Some(match e.verdict { Verdict::Allowed => "allowed", Verdict::Denied => "denied", Verdict::Waiting => "waiting" }.into()),
+            confirmed_by: e.confirmed_by.map(|b| match b { Input::Touch => "human:touch", Input::Voice => "human:voice" }.into()),
+            grant: e.grant,
+            note: e.note,
+            ..Record::default()
+        })
+    }
+}
+
+struct Inner {
+    broker: Broker<Client>,
+    card: Option<Card>,
+    answer: Option<Answer>,
+    /// Что сделано, словами для человека: нужно вопросу об отмене.
+    done: BTreeMap<u64, String>,
+}
+
+pub struct Service {
+    inner: Mutex<Inner>,
+    changed: Condvar,
+    /// Просьбы идут по одной, поэтому и вопрос на экране один.
+    one: Mutex<()>,
+    tools: PathBuf,
+    patience: Duration,
+}
+
+const NO_JOURNAL: &str = "Журнал не отвечает, поэтому ничего не сделано";
+
+fn why(e: Error) -> String {
+    match e {
+        Error::Journal(e) => {
+            eprintln!("agos-broker: журнал: {e}");
+            NO_JOURNAL.into()
+        }
+        Error::NoQuestion => "Вопрос уже закрыт".into(),
+        Error::NeedsTouch => "Нужно ответить на экране".into(),
+        Error::Refused(why) => why.into(),
+    }
+}
+
+/// Как просьба записана: точное задание для инструмента и слова для экрана.
+struct Plan {
+    job: Job,
+    details: String,
+    reversible: bool,
+}
+
+impl Service {
+    pub fn new(journal: PathBuf, tools: PathBuf, patience: Duration) -> Arc<Service> {
+        let inner = Inner { broker: Broker::new(Client(journal)), card: None, answer: None, done: BTreeMap::new() };
+        Arc::new(Service { inner: Mutex::new(inner), changed: Condvar::new(), one: Mutex::new(()), tools, patience })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn tool(&self, ask: &tools::Ask) -> std::result::Result<tools::Reply, String> {
+        match wire::call(&self.tools, ask, Duration::from_secs(20)) {
+            Ok(tools::Reply::Error(e)) => Err(e),
+            Ok(r) => Ok(r),
+            Err(e) => {
+                eprintln!("agos-broker: инструменты: {e}");
+                Err("Служба инструментов не отвечает".into())
+            }
+        }
+    }
+
+    fn plan(&self, ask: &Ask) -> std::result::Result<Plan, String> {
+        let job = Job { tool: ask.tool.clone(), object: ask.object.clone(), text: ask.text.clone() };
+        match ask.tool.as_str() {
+            "journal.read" => Ok(Plan { job: Job { object: String::new(), text: String::new(), ..job }, details: String::new(), reversible: false }),
+            "journal.undo" => {
+                let inner = self.lock();
+                let id = if ask.object.is_empty() { inner.broker.last_undoable() } else { ask.object.parse().ok() }.ok_or("Отменять нечего")?;
+                let details = inner.done.get(&id).map(|d| format!("Убрать это изменение. {d}")).ok_or("Отменять нечего")?;
+                Ok(Plan { job: Job { object: id.to_string(), text: String::new(), ..job }, details, reversible: false })
+            }
+            _ => match self.tool(&tools::Ask::Prepare(job))? {
+                tools::Reply::Ready { job, details, reversible } => Ok(Plan { job, details, reversible }),
+                _ => Err("Непонятный ответ инструмента".into()),
+            },
+        }
+    }
+
+    /// Одна просьба ИИ от начала до конца.
+    pub fn handle(&self, ask: &Ask, mut waiting: impl FnMut(&Reply) -> Result<()>, gone: impl Fn() -> bool) -> Reply {
+        let Ok(_one) = self.one.try_lock() else { return Reply::Denied("Предыдущая просьба ещё не закончена".into()) };
+        let mut request = Request { case: None, tool: ask.tool.clone(), object: ask.object.clone(), object_to: None, reason: ask.reason.clone() };
+        // Чего ИИ нельзя никогда, до инструмента не доходит. Остальное готовит инструмент.
+        let forbidden = registry::find(&ask.tool).is_none_or(|t| t.level >= 4 || t.need == registry::Need::Human);
+        let plan = match if forbidden { Err("Это ИИ нельзя".to_string()) } else { self.plan(ask) } {
+            Ok(p) => p,
+            Err(no) => {
+                // Имя, которого нет в реестре, придумал ИИ. В журнале чужим словам не место.
+                if registry::find(&request.tool).is_none() {
+                    request.tool = "unknown".into();
+                }
+                request.object.clear();
+                return match self.lock().broker.refuse(Actor::Agent, &request, &no) {
+                    Ok(_) => Reply::Denied(no),
+                    Err(e) => Reply::Denied(why(e)),
+                };
+            }
+        };
+        request.object = plan.job.object.clone();
+        let facts = Facts { reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
+        let decision = self.lock().broker.submit(Actor::Agent, request, facts, clock::now());
+        let decision = match decision {
+            Ok(Decision::Ask(q)) => {
+                if let Err(e) = waiting(&Reply::Waiting { what: q.what.clone(), details: plan.details.clone() }) {
+                    eprintln!("agos-broker: {e}");
+                }
+                self.wait(&q, &plan, gone)
+            }
+            d => d,
+        };
+        match decision {
+            Ok(Decision::Allowed { journal_id, inverse }) => self.execute(&plan, journal_id, inverse),
+            Ok(Decision::Denied { reason }) => Reply::Denied(reason),
+            Ok(Decision::Ask(_)) => Reply::Denied("Нужно спросить заново".into()),
+            Err(e) => Reply::Denied(why(e)),
+        }
+    }
+
+    fn wait(&self, q: &Question, plan: &Plan, gone: impl Fn() -> bool) -> agos_broker::Res<Decision> {
+        let until = Instant::now() + self.patience;
+        let mut inner = self.lock();
+        inner.answer = None;
+        inner.card = Some(Card {
+            id: q.id,
+            what: q.what.clone(),
+            details: plan.details.clone(),
+            text: q.facts.text.clone(),
+            reason: q.request.reason.clone(),
+            reversible: plan.reversible,
+        });
+        self.changed.notify_all();
+        let no = loop {
+            if let Some(a) = inner.answer {
+                break Err(a.yes);
+            }
+            if gone() {
+                break Ok("Просьбу отозвали");
+            }
+            if Instant::now() > until {
+                break Ok("Человек не ответил");
+            }
+            inner = self.changed.wait_timeout(inner, Duration::from_millis(200)).unwrap_or_else(|e| e.into_inner()).0;
+        };
+        inner.card = None;
+        inner.answer = None;
+        self.changed.notify_all();
+        match no {
+            Err(yes) => inner.broker.resolve(q.id, yes, Input::Touch, clock::now()),
+            Ok(why) => inner.broker.withdraw(q.id, why).map(|()| Decision::Denied { reason: why.into() }),
+        }
+    }
+
+    fn execute(&self, plan: &Plan, journal_id: u64, inverse: Option<Inverse>) -> Reply {
+        let tool = plan.job.tool.as_str();
+        if tool == "journal.read" {
+            return self.history();
+        }
+        let undoing = tool == "journal.undo";
+        let job = match inverse {
+            Some(i) => Job { tool: i.tool, object: i.object, text: String::new() },
+            None if undoing => return Reply::Failed("Отменять нечего".into()),
+            None => plan.job.clone(),
+        };
+        let level = registry::find(tool).map_or(4, |t| t.level);
+        let ran = match self.tool(&tools::Ask::Run(job)) {
+            Ok(tools::Reply::Done { said, undo }) => Ok((said, undo.filter(|_| !undoing))),
+            Ok(_) => Err("Непонятный ответ инструмента".to_string()),
+            Err(e) => Err(e),
+        };
+        if level == 0 {
+            return ran.map_or_else(Reply::Failed, |(said, _)| Reply::Done { said, undoable: false });
+        }
+        let mut inner = self.lock();
+        let undo = ran.as_ref().ok().and_then(|(_, u)| u.clone());
+        let result = Record {
+            actor: "agos-tools".into(),
+            tool: tool.into(),
+            level,
+            of: Some(journal_id),
+            result: Some(if ran.is_ok() { "ok" } else { "error" }.into()),
+            undo: undo.clone(),
+            ..Record::default()
+        };
+        // Действие уже случилось. Молчать о нём хуже, чем признать дыру в журнале.
+        let logged = inner.broker.journal.write(result);
+        let back = undo.map(|Undo { tool, object }| Inverse { tool, object });
+        let undoable = back.is_some();
+        if let Err(e) = inner.broker.report(journal_id, ran.is_ok(), back) {
+            eprintln!("agos-broker: {}", why(e));
+        }
+        match ran {
+            Ok((mut said, _)) => {
+                if undoable {
+                    inner.done.insert(journal_id, plan.details.clone());
+                }
+                if let Err(e) = logged {
+                    eprintln!("agos-broker: журнал: {e}");
+                    said += ". Результат в журнал не записан";
+                }
+                Reply::Done { said, undoable }
+            }
+            Err(e) => Reply::Failed(e),
+        }
+    }
+
+    fn history(&self) -> Reply {
+        let entries = match self.lock().broker.journal.ask(&journal::Ask::Tail(40)) {
+            Ok(journal::Reply::Entries(e)) => e,
+            _ => return Reply::Failed("Журнал не отвечает".into()),
+        };
+        let mut lines = vec![];
+        for e in entries.iter().rev() {
+            let r = &e.record;
+            // Вопросы и чтение не показываем: человеку нужны решения и дела.
+            if r.level == 0 || !matches!(r.decision.as_deref(), Some("allowed" | "denied")) {
+                continue;
+            }
+            let what = registry::find(&r.tool).map_or(r.tool.as_str(), |t| t.what);
+            let end = match entries.iter().find(|x| x.record.of == Some(e.id)).and_then(|x| x.record.result.as_deref()) {
+                Some("ok") => "сделано",
+                Some(_) => "не получилось",
+                None if r.decision.as_deref() == Some("denied") => "отказано",
+                None => "разрешено",
+            };
+            lines.push(format!("{}, {what}: {end}", e.time.replace('T', " ")));
+            if lines.len() == 10 {
+                break;
+            }
+        }
+        Reply::Done { said: if lines.is_empty() { "ИИ ещё ничего не менял".into() } else { lines.join("\n") }, undoable: false }
+    }
+
+    /// Просьбы ИИ. Чужой uid не обслуживается.
+    pub fn serve_agent(self: &Arc<Self>, listener: &UnixListener, agent: u32) {
+        self.serve(listener, agent, |me, s| {
+            s.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let ask: Ask = wire::receive(&mut BufReader::new(&s))?;
+            let reply = me.handle(&ask, |w| wire::send(&s, w), || peer::gone(&s));
+            wire::send(&s, &reply)
+        });
+    }
+
+    /// Экран доверия: получает карточку при каждом изменении, присылает ответы.
+    pub fn serve_trust(self: &Arc<Self>, listener: &UnixListener, trust: u32) {
+        self.serve(listener, trust, |me, s| {
+            let (reader, inbox) = (me.clone(), s.try_clone()?);
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(inbox);
+                while let Ok(a) = wire::receive::<Answer>(&mut r) {
+                    let mut inner = reader.lock();
+                    if inner.answer.is_none() && inner.card.as_ref().is_some_and(|c| c.id == a.id) {
+                        inner.answer = Some(a);
+                        reader.changed.notify_all();
+                    }
+                }
+            });
+            let mut shown: Option<Option<Card>> = None;
+            while !peer::gone(&s) {
+                let mut inner = me.lock();
+                if shown.as_ref() == Some(&inner.card) {
+                    inner = me.changed.wait_timeout(inner, Duration::from_secs(1)).unwrap_or_else(|e| e.into_inner()).0;
+                }
+                let card = inner.card.clone();
+                drop(inner);
+                if shown.as_ref() != Some(&card) {
+                    wire::send(&s, &card)?;
+                    shown = Some(card);
+                }
+            }
+            Ok(())
+        });
+    }
+
+    fn serve(self: &Arc<Self>, listener: &UnixListener, uid: u32, work: fn(Arc<Service>, UnixStream) -> Result<()>) {
+        for s in listener.incoming().flatten() {
+            if peer::uid_of(&s).ok() != Some(uid) {
+                continue;
+            }
+            let me = self.clone();
+            std::thread::spawn(move || {
+                let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
+                if let Err(e) = work(me, s) {
+                    eprintln!("agos-broker: {e}");
+                }
+            });
+        }
+    }
+}
