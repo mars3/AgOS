@@ -1,6 +1,8 @@
 #!/bin/bash
 # Загрузка agos.img в QEMU. Без переменных — интерактивная консоль.
 # AGOS_BOOT_CHECK=1 — молча, журнал в build/out/serial.log, выход по таймауту.
+# AGOS_USB=1 — образ виден как USB-флешка.
+# AGOS_OTHER_DISK=файл — второй диск, как диск с Windows в настоящем ПК.
 set -euo pipefail
 
 AGOS_ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,6 +46,17 @@ if [ "${AGOS_BOOT_CHECK:-}" = 1 ]; then
 	timeout_args=(timeout 180)
 fi
 
+disk_args=(-drive if=none,id=hd,format=raw,file=/work/agos.img)
+if [ "${AGOS_USB:-}" = 1 ]; then
+	disk_args+=(-device qemu-xhci -device usb-storage,drive=hd,removable=on,bootindex=0)
+else
+	disk_args+=(-device virtio-blk-pci,drive=hd,bootindex=0)
+fi
+if [ -n "${AGOS_OTHER_DISK:-}" ]; then
+	ln -f "$AGOS_OTHER_DISK" "$TOOL/work/other.img" || die "второй диск должен лежать рядом с образом"
+	disk_args+=(-drive if=none,id=other,format=raw,file=/work/other.img -device virtio-blk-pci,drive=other)
+fi
+
 # Образ лежит на /work, прошивка — в корне Alpine. Без exec: нужен trap.
 "${timeout_args[@]}" chroot "$TOOL" /usr/bin/qemu-system-x86_64 \
 	-machine q35,accel=kvm \
@@ -54,5 +67,4 @@ fi
 	$serial_args \
 	-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
 	-drive if=pflash,format=raw,file=/work/ovmf-vars.fd \
-	-drive if=none,id=hd,format=raw,file=/work/agos.img \
-	-device virtio-blk-pci,drive=hd
+	"${disk_args[@]}"

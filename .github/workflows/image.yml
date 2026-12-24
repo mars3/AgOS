@@ -31,6 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo make m1-check
+      - run: sudo make usb-check
       - if: always()
         run: sudo cat build/out/serial.log || true
       - run: |

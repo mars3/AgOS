@@ -76,8 +76,19 @@ EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
 UUID=$ROOT_UUID / ext4 rw,relatime 0 1
 EOF
-printf '%s\n' 'features="base ext4 virtio"' > "$ROOTFS/etc/mkinitfs/mkinitfs.conf"
-sed -i 's/^#ttyS0::respawn/ttyS0::respawn/' "$ROOTFS/etc/inittab"
+printf '%s\n' 'features="base ext4 scsi usb virtio"' > "$ROOTFS/etc/mkinitfs/mkinitfs.conf"
+# Последовательная консоль нужна только проверке в QEMU. На обычном ПК порта
+# может не быть, и getty перезапускался бы без конца.
+sed -i '/ttyS0::respawn/d' "$ROOTFS/etc/inittab"
+echo 'ttyS0::respawn:/usr/sbin/agos-serial' >> "$ROOTFS/etc/inittab"
+install -m 0755 build/files/agos-serial "$ROOTFS/usr/sbin/agos-serial"
+install -m 0755 build/files/agos-protect-disks "$ROOTFS/etc/init.d/agos-protect-disks"
+# Windows хранит в часах ПК местное время. Читаем его и никогда не пишем.
+cat > "$ROOTFS/etc/conf.d/hwclock" <<'EOF'
+clock="local"
+clock_hctosys="YES"
+clock_systohc="NO"
+EOF
 if [ -f "$ROOTFS/etc/securetty" ] && ! grep -qx ttyS0 "$ROOTFS/etc/securetty"; then
 	echo ttyS0 >> "$ROOTFS/etc/securetty"
 fi
@@ -104,6 +115,7 @@ add_svc boot sysctl
 add_svc boot hostname
 add_svc boot bootmisc
 add_svc boot syslog
+add_svc boot agos-protect-disks
 add_svc shutdown mount-ro
 add_svc shutdown killprocs
 add_svc shutdown savecache
@@ -172,7 +184,7 @@ cat > "$ESP_TREE/loader/entries/agos.conf" <<EOF
 title AgOS
 linux /vmlinuz-lts
 initrd /initramfs-lts
-options root=UUID=$ROOT_UUID rw rootfstype=ext4 rootwait console=tty0 console=ttyS0,115200
+options root=UUID=$ROOT_UUID rw rootfstype=ext4 modules=sd-mod,usb-storage,ext4 console=ttyS0,115200 console=tty0
 EOF
 tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader vmlinuz-lts initramfs-lts ::/"
 
