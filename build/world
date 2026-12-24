@@ -32,3 +32,4 @@ mesa-vulkan-ati
 mesa-vulkan-nouveau
 mesa-vulkan-swrast
 shared-mime-info
+libxkbcommon-x11

@@ -18,7 +18,7 @@ mv /cache/ready $READY
 IN
 fi
 run <<IN
-apk add --no-cache -q labwc grim wtype procps-ng mesa-vulkan-swrast vulkan-loader fontconfig freetype libxkbcommon libxcb alsa-lib shared-mime-info xkeyboard-config
+apk add --no-cache -q labwc grim wtype procps-ng mesa-vulkan-swrast vulkan-loader fontconfig freetype libxkbcommon libxkbcommon-x11 libxcb alsa-lib shared-mime-info xkeyboard-config
 files/install $READY /
 mkdir -p /usr/share/fonts/inter
 cp shell/fonts/*.ttf /usr/share/fonts/inter/
