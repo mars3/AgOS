@@ -233,12 +233,14 @@ editor no
 auto-entries no
 auto-firmware no
 EOF
-# Название латиницей: в шрифте прошивки кириллицы обычно нет.
+# Название латиницей: в шрифте прошивки кириллицы обычно нет. Без sort-key
+# загрузчик ставит B выше A.
 for slot in a b; do
 	mkdir -p "$ESP_TREE/agos-$slot"
 	cp "$ROOTFS/boot/vmlinuz-lts" "$ROOTFS/boot/initramfs-lts" "$ESP_TREE/agos-$slot/"
 	cat > "$ESP_TREE/loader/entries/agos-$slot.conf" <<EOF
 title AgOS ${slot^^}
+sort-key agos-$slot
 linux /agos-$slot/vmlinuz-lts
 initrd /agos-$slot/initramfs-lts
 options agos.slot=$slot console=ttyS0,115200 console=tty0
