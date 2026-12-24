@@ -65,8 +65,8 @@ impl Agent {
     /// Модель отвечает или просит. Что получилось из просьбы, говорит служба, а не модель:
     /// модель могла бы назвать сделанным то, что человек запретил.
     fn talk(&self, s: &mut UnixStream, question: &str) -> io::Result<()> {
-        let functions = skills::functions();
-        let mut messages = vec![llm::system(), json!({"role": "user", "content": question})];
+        let functions = skills::functions(question);
+        let mut messages = vec![llm::system(!functions.is_empty()), json!({"role": "user", "content": question})];
         for _ in 0..ROUNDS {
             let mut wrote = false;
             let calls = llm::ask(&self.llm, &messages, &functions, |text| {
