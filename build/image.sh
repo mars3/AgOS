@@ -71,6 +71,7 @@ EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M1
+VERSION=пробная 0.1
 ROOT_UUID=$ROOT_UUID
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
@@ -92,8 +93,39 @@ EOF
 if [ -f "$ROOTFS/etc/securetty" ] && ! grep -qx ttyS0 "$ROOTFS/etc/securetty"; then
 	echo ttyS0 >> "$ROOTFS/etc/securetty"
 fi
-# Пустой пароль root. Сети и ssh в этом образе нет. Закроется на следующих вехах.
+# Пустой пароль root: войти можно только с клавиатуры этого ПК, ssh в образе
+# нет. Закроется на следующих вехах.
 sed -i 's/^root:[^:]*:/root::/' "$ROOTFS/etc/shadow"
+
+cat > "$ROOTFS/etc/motd" <<'EOF'
+AgOS, пробная версия. Экран: Ctrl+Alt+F1. Выключить: poweroff
+EOF
+
+echo "agos: экран"
+build/shell.sh
+install -m 0755 "$TOOL/shell/target/release/agos-shell" "$ROOTFS/usr/bin/agos-shell"
+install -D -m 0755 build/files/agos-session "$ROOTFS/usr/sbin/agos-session"
+install -D -m 0755 build/files/agos-desktop "$ROOTFS/usr/libexec/agos-desktop"
+install -D -m 0644 build/files/labwc/rc.xml "$ROOTFS/etc/agos/labwc/rc.xml"
+install -D -m 0644 shell/fonts/Inter-LICENSE.txt "$ROOTFS/usr/share/licenses/inter/LICENSE.txt"
+sed -i 's|^tty1::respawn:.*|tty1::respawn:/usr/sbin/agos-session|' "$ROOTFS/etc/inittab"
+grep -q agos-session "$ROOTFS/etc/inittab" || die "в inittab нет tty1"
+chroot "$ROOTFS" /usr/sbin/adduser -D -u 1000 agos
+for group in seat video input; do
+	chroot "$ROOTFS" /usr/sbin/addgroup agos "$group"
+done
+mkdir -p "$ROOTFS/etc/doas.d" "$ROOTFS/etc/NetworkManager/conf.d"
+cat > "$ROOTFS/etc/doas.d/agos.conf" <<'EOF'
+permit nopass agos as root cmd /sbin/poweroff args
+permit nopass agos as root cmd /sbin/reboot args
+EOF
+chmod 0600 "$ROOTFS/etc/doas.d/agos.conf"
+# Один человек, один сеанс: polkit пока не нужен.
+cat > "$ROOTFS/etc/NetworkManager/conf.d/agos.conf" <<'EOF'
+[main]
+auth-polkit=false
+plugins=keyfile
+EOF
 
 add_svc() {
 	level="$1"
@@ -107,8 +139,9 @@ add_svc() {
 echo "agos: службы OpenRC"
 add_svc sysinit devfs
 add_svc sysinit dmesg
-add_svc sysinit mdev
-add_svc sysinit hwdrivers
+add_svc sysinit udev
+add_svc sysinit udev-trigger
+add_svc sysinit udev-settle
 add_svc boot hwclock
 add_svc boot modules
 add_svc boot sysctl
@@ -116,6 +149,9 @@ add_svc boot hostname
 add_svc boot bootmisc
 add_svc boot syslog
 add_svc boot agos-protect-disks
+add_svc default dbus
+add_svc default networkmanager
+add_svc default seatd
 add_svc shutdown mount-ro
 add_svc shutdown killprocs
 add_svc shutdown savecache

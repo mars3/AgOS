@@ -22,6 +22,7 @@ jobs:
           persist-credentials: false
       - run: make m0-check
       - run: sudo make build-check
+      - run: make shell-check
 
   image:
     runs-on: ubuntu-24.04
@@ -30,10 +31,19 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      # Блокировка отстала от build/world: показать новую и остановиться.
+      - run: |
+          if ! make lock-check; then
+            sudo make lock
+            cat packages.lock
+            exit 1
+          fi
       - run: sudo make m1-check
       - run: sudo make usb-check
       - if: always()
-        run: sudo cat build/out/serial.log || true
+        run: |
+          sudo cat build/out/serial.log || true
+          sudo cp .build/alpine/work/screen.ppm . && pip install -q pillow && python3 -c "from PIL import Image; Image.open('screen.ppm').save('screen.png')" && base64 -w 0 screen.png || true
       - run: |
           sudo chown -R "$USER" build/out
           zstd -T0 -10 --sparse build/out/agos.img -o agos.img.zst
@@ -44,5 +54,6 @@ jobs:
           path: |
             agos.img.zst
             agos.sha256
+            screen.png
           retention-days: 14
           compression-level: 0

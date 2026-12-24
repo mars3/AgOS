@@ -129,8 +129,7 @@ class Packages(unittest.TestCase):
         rows = packages.read_lock(ROOT / "packages.lock")
         names = [r[0] for r in rows]
         self.assertEqual(len(names), len(set(names)))
-        for pkg in (ROOT / "build/world").read_text().split():
-            self.assertIn(pkg, names)
+        packages.covers(ROOT / "packages.lock", ROOT / "build/world")
 
 
 @unittest.skipUnless(os.geteuid() == 0, "нужен root")

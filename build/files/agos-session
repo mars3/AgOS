@@ -1,0 +1,7 @@
+#!/bin/sh
+# Запускает экран AgOS на tty1. Перезапускает его init.
+dir=/run/user/1000
+mkdir -p "$dir"
+chown agos:agos "$dir"
+chmod 700 "$dir"
+exec su -s /bin/sh agos -c /usr/libexec/agos-desktop

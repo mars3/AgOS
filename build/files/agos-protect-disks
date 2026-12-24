@@ -6,7 +6,7 @@ description="Чужие диски только для чтения"
 
 depend() {
 	need sysfs devfs
-	after hwdrivers modules
+	after udev-settle modules
 }
 
 start() {
@@ -30,5 +30,9 @@ start() {
 		done
 		einfo "только для чтения: $name"
 	done
+	# Настройки загрузки в прошивке ПК тоже не трогаем.
+	if mountpoint -q /sys/firmware/efi/efivars; then
+		mount -o remount,ro /sys/firmware/efi/efivars
+	fi
 	return 0
 }

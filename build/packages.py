@@ -135,6 +135,12 @@ def fetch(lock: Path, repositories: Path, store: Path, cache: Path) -> int:
     return len(rows)
 
 
+def covers(lock: Path, world: Path) -> None:
+    missing = set(world.read_text(encoding="utf-8").split()) - {r[0] for r in read_lock(lock)}
+    if missing:
+        raise PackageError(f"в packages.lock нет пакетов из build/world: {', '.join(sorted(missing))}. Нужен make lock")
+
+
 def check(lock: Path, rootfs: Path) -> int:
     want = {(name, ver) for name, ver, _ in read_lock(lock)}
     got = set(installed(rootfs))
@@ -169,17 +175,20 @@ def write_lock(lock: Path, rootfs: Path, repositories: Path, store: Path, cache:
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
     p = argparse.ArgumentParser()
-    p.add_argument("command", choices=["fetch", "check", "lock"])
+    p.add_argument("command", choices=["fetch", "covers", "check", "lock"])
     p.add_argument("--rootfs", type=Path)
     p.add_argument("--lock", type=Path, default=root / "packages.lock")
     p.add_argument("--repositories", type=Path, default=root / "build/repositories")
     p.add_argument("--store", type=Path, default=root / ".packages")
     p.add_argument("--cache", type=Path, default=root / ".build/apk-cache")
     a = p.parse_args()
-    if a.command != "fetch" and a.rootfs is None:
+    if a.command in ("check", "lock") and a.rootfs is None:
         p.error("нужен --rootfs")
     try:
-        if a.command == "fetch":
+        if a.command == "covers":
+            covers(a.lock, root / "build/world")
+        elif a.command == "fetch":
+            covers(a.lock, root / "build/world")
             print(f"lock: на месте {fetch(a.lock, a.repositories, a.store, a.cache)} пакетов")
         elif a.command == "check":
             print(f"lock: корень совпал, пакетов {check(a.lock, a.rootfs)}")

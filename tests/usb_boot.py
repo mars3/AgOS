@@ -63,12 +63,24 @@ class Machine:
         self.mark = at + len(what)
         return found
 
-    def run(self, command: str) -> str:
-        # Маркер собирается в оболочке, чтобы не поймать эхо самой команды.
-        self.proc.stdin.write(f"{command}; echo EN''D=$?=\n".encode())
+    def send(self, text: str) -> None:
+        self.proc.stdin.write(text.encode())
         self.proc.stdin.flush()
-        out = self.expect("END=", 30)
-        return out + "=" + self.expect("=", 10)
+
+    def run(self, command: str) -> tuple[int, str]:
+        # Маркер собирается в оболочке, чтобы не поймать эхо самой команды.
+        self.send(f"{command}; echo EN''D=$?=\n")
+        out = self.expect("END=", 60).replace("\r", "")
+        return int(self.expect("=", 10)), out.split("\n", 1)[1]
+
+    def screenshot(self) -> None:
+        """Снимок экрана через монитор QEMU: Ctrl-A C переключает туда и обратно."""
+        self.send("\x01c")
+        self.expect("(qemu)", 10)
+        self.send("screendump /work/screen.ppm\n")
+        self.expect("(qemu)", 20)
+        self.send("\x01c")
+        time.sleep(1)
 
     def stop(self) -> None:
         if self.proc.poll() is None:
@@ -82,21 +94,22 @@ def main() -> None:
     vm = Machine()
     try:
         vm.expect("login:", 180)
-        vm.proc.stdin.write(b"root\n")
-        vm.proc.stdin.flush()
+        vm.send("root\n")
         vm.expect("# ", 20)
-        mounts = vm.run("cat /proc/mounts")
+        _, mounts = vm.run("cat /proc/mounts")
         assert "/dev/sda2 / " in mounts, f"корень не на флешке:\n{mounts}"
         assert "/dev/vd" not in mounts, f"чужой диск подключён:\n{mounts}"
         for dev in ("vda", "vda1", "vda2"):
-            assert vm.run(f"cat /sys/class/block/{dev}/ro").rstrip().endswith("=0"), dev
-            assert "1" in vm.run(f"cat /sys/class/block/{dev}/ro").split("\n")[1], f"{dev} открыт на запись"
-        assert "=1" in vm.run("dd if=/dev/zero of=/dev/vda bs=512 count=1 conv=fsync"), "запись на чужой диск прошла"
-        failed = vm.run("rc-status --crashed")
-        print(vm.run("rc-status -a"))
-        assert "crashed" not in failed.split("\n", 1)[1], failed
-        vm.proc.stdin.write(b"poweroff\n")
-        vm.proc.stdin.flush()
+            assert vm.run(f"cat /sys/class/block/{dev}/ro") == (0, "1\n"), f"{dev} открыт на запись"
+        assert vm.run("dd if=/dev/zero of=/dev/vda bs=512 count=1 conv=fsync")[0], "запись на чужой диск прошла"
+        assert "efivars efivarfs ro," in mounts, "настройки прошивки открыты на запись"
+        time.sleep(20)
+        print(vm.run("rc-status -a; ps -o user,args; su -s /bin/sh agos -c 'nmcli device; nmcli -t general'; cat /run/user/1000/desktop.log; ls /run/user/1000")[1])
+        vm.screenshot()
+        assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
+        assert vm.run("pidof agos-shell labwc")[0] == 0, "экран не запущен"
+        assert vm.run("test -e /run/user/1000/no-gpu")[0], "экран запустился не с первого раза"
+        vm.send("poweroff\n")
         vm.proc.wait(timeout=60)
     except (AssertionError, subprocess.TimeoutExpired) as e:
         print(vm.text[-6000:], file=sys.stderr)
