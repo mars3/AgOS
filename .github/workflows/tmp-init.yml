@@ -1,9 +1,0 @@
-name: Временно
-on: pull_request
-permissions:
-  contents: read
-jobs:
-  init:
-    runs-on: ubuntu-24.04
-    steps:
-      - run: docker run --rm alpine:3.25.1 sh -c 'apk add -q mkinitfs >/dev/null 2>&1; cat /usr/share/mkinitfs/initramfs-init; echo =====; nlplug-findfs -h 2>&1'

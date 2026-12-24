@@ -222,11 +222,13 @@ default agos.conf
 timeout 1
 editor no
 EOF
+# usbdelay: столько секунд тишины mkinitfs ждёт корень. Без него сдаётся через
+# доли секунды, а флешка на настоящем ПК появляется позже. Нашлась раньше: не ждёт.
 cat > "$ESP_TREE/loader/entries/agos.conf" <<EOF
 title AgOS
 linux /vmlinuz-lts
 initrd /initramfs-lts
-options root=UUID=$ROOT_UUID rw rootfstype=ext4 modules=sd-mod,usb-storage,ext4 console=ttyS0,115200 console=tty0
+options root=UUID=$ROOT_UUID rw rootfstype=ext4 modules=sd-mod,usb-storage,ext4 usbdelay=60 console=ttyS0,115200 console=tty0
 EOF
 tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader vmlinuz-lts initramfs-lts ::/"
 
