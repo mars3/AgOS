@@ -19,7 +19,11 @@ python3 -m http.server -b 127.0.0.1 8000 > /tmp/http.log 2>&1 &
 cat > /tmp/session <<'S'
 export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 XKB_DEFAULT_LAYOUT=us
 cd; mkdir -p Документы; echo секрет > Документы/тайна.txt
-labwc -C /repo/build/files/labwc -s /tmp/drive > /tmp/labwc.log 2>&1
+# В системе программам нельзя нажимать клавиши и снимать экран. Проверке это нужно,
+# поэтому из настроек убран только этот запрет.
+cp -r /repo/build/files/labwc /tmp/labwc-conf
+sed -i '/<privilegedInterfaces>/,/<\/privilegedInterfaces>/d' /tmp/labwc-conf/rc.xml
+labwc -C /tmp/labwc-conf -s /tmp/drive > /tmp/labwc.log 2>&1
 S
 cat > /tmp/drive <<'S'
 #!/bin/sh

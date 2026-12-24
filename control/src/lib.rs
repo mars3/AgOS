@@ -1,0 +1,23 @@
+//! Службы прав AgOS (веха M4, ADR 0021). Все без root и без сети.
+//!
+//! - `agos-journal` дописывает журнал, записи связаны хешами;
+//! - `agos-broker` решает по правилам из `broker/` и ждёт ответа человека;
+//! - `agos-tools` выполняет то, что брокер разрешил, и больше никого не слушает.
+//!
+//! Кто на другом конце сокета, говорит ядро, а не сообщение.
+
+pub mod clock;
+pub mod journal;
+pub mod service;
+pub mod start;
+pub mod tools;
+pub mod wire;
+
+#[path = "../../voice/src/peer.rs"]
+pub mod peer;
+
+pub const JOURNAL_SOCKET: &str = "/run/agos/journal.sock";
+pub const BROKER_SOCKET: &str = "/run/agos/broker.sock";
+pub const TRUST_SOCKET: &str = "/run/agos/trust.sock";
+pub const TOOLS_SOCKET: &str = "/run/agos/tools.sock";
+pub const JOURNAL_DIR: &str = "/var/agos/journal";

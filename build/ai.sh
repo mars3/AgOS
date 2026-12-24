@@ -1,6 +1,7 @@
 #!/bin/bash
 # Локальная модель и ИИ-служба в образе (ADR 0017).
-# Вызывается из build/image.sh после build/voice.sh: оттуда нужен voice/src/peer.rs.
+# Вызывается из build/image.sh после build/voice.sh и build/control.sh: оттуда нужны
+# voice/src/peer.rs и исходники control/ и broker/.
 set -euo pipefail
 
 AGOS_ROOT=$(cd "$(dirname "$0")/.." && pwd)

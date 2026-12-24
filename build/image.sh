@@ -73,7 +73,7 @@ Kernel \r on \m (\l)
 EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
-MILESTONE=M2
+MILESTONE=M4
 VERSION=пробная 0.5
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
@@ -99,6 +99,9 @@ fi
 sed -i 's/^root:[^:]*:/root:!:/' "$ROOTFS/etc/shadow"
 install -m 0644 image/agos.files image/agos.modules "$ROOTFS/etc/mkinitfs/features.d/"
 install -D -m 0755 image/init "$ROOTFS/usr/share/agos/init"
+install -m 0644 image/boot.sh "$ROOTFS/usr/share/agos/boot.sh"
+install -m 0755 build/files/agos-health-check "$ROOTFS/usr/sbin/agos-health-check"
+install -m 0755 build/files/agos-health "$ROOTFS/etc/init.d/agos-health"
 for size in 16 32; do
 	zcat "$ROOTFS/usr/share/consolefonts/latarcyrheb-sun$size.psfu.gz" > "$ROOTFS/usr/share/agos/console$size.psfu"
 done
@@ -144,6 +147,7 @@ plugins=keyfile
 EOF
 
 build/voice.sh
+build/control.sh
 build/ai.sh
 build/filemanager.sh
 build/browser.sh
@@ -176,7 +180,12 @@ add_svc default seatd
 add_svc default agos-stt
 add_svc default agos-voice
 add_svc default agos-llm
+add_svc default agos-journal
+add_svc default agos-broker
+add_svc default agos-tools
+add_svc default agos-trust
 add_svc default agos-agent
+add_svc default agos-health
 add_svc shutdown mount-ro
 add_svc shutdown killprocs
 if [ -e "$ROOTFS/etc/init.d/networking" ]; then
@@ -195,7 +204,7 @@ chroot "$ROOTFS" /sbin/mkinitfs -i /usr/share/agos/init -o /boot/initramfs-lts "
 # Пропавший файл mkinitfs пропускает молча, а без него система не откроет диск.
 tool_sh "zcat /work/rootfs/boot/initramfs-lts | cpio -t" > "$WORK/initramfs.txt" 2>/dev/null
 for file in cryptsetup sfdisk btrfs mkfs.btrfs setfont console16.psfu console32.psfu dm-crypt.ko.gz btrfs.ko.gz \
-	squashfs.ko.gz overlay.ko.gz usbhid.ko.gz hid-asus.ko.gz usb-storage.ko.gz vfat.ko.gz; do
+	squashfs.ko.gz overlay.ko.gz usbhid.ko.gz hid-asus.ko.gz usb-storage.ko.gz vfat.ko.gz boot.sh; do
 	grep -q "/$file\$" "$WORK/initramfs.txt" || die "в initramfs нет $file"
 done
 [ -f "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" ] || die "нет systemd-bootx64.efi"
@@ -241,25 +250,33 @@ mkdir -p "$ESP_TREE/EFI/BOOT" "$ESP_TREE/EFI/systemd" "$ESP_TREE/loader/entries"
 cp "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$ESP_TREE/EFI/BOOT/BOOTX64.EFI"
 cp "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$ESP_TREE/EFI/systemd/systemd-bootx64.efi"
 cat > "$ESP_TREE/loader/loader.conf" <<'EOF'
-default agos-a.conf
 timeout 3
 editor no
 auto-entries no
 auto-firmware no
 EOF
-# Название латиницей: в шрифте прошивки кириллицы обычно нет. Без sort-key
-# загрузчик ставит B выше A.
+# Название латиницей: в шрифте прошивки кириллицы обычно нет. Порядок задаёт
+# sort-key: A, B, безопасный режим. Запись без попыток загрузчик ставит в конец
+# и сам выбирает первую. Строки default в loader.conf быть не должно: она
+# выбирает запись и без попыток (ADR 0023).
 for slot in a b; do
 	mkdir -p "$ESP_TREE/agos-$slot"
 	cp "$ROOTFS/boot/vmlinuz-lts" "$ROOTFS/boot/initramfs-lts" "$ESP_TREE/agos-$slot/"
-	cat > "$ESP_TREE/loader/entries/agos-$slot.conf" <<EOF
+	cat > "$ESP_TREE/loader/entries/agos-$slot+1.conf" <<EOF
 title AgOS ${slot^^}
 sort-key agos-$slot
 linux /agos-$slot/vmlinuz-lts
 initrd /agos-$slot/initramfs-lts
-options agos.slot=$slot console=ttyS0,115200 console=tty0
+options agos.slot=$slot panic=10 console=ttyS0,115200 console=tty0
 EOF
 done
+cat > "$ESP_TREE/loader/entries/agos-safe.conf" <<'EOF'
+title AgOS Safe Mode
+sort-key agos-safe
+linux /agos-b/vmlinuz-lts
+initrd /agos-b/initramfs-lts
+options agos.slot=b agos.safe=1 panic=10 console=ttyS0,115200 console=tty0
+EOF
 tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader agos-a agos-b ::/"
 
 echo "agos: модели"

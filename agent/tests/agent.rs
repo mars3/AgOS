@@ -74,7 +74,7 @@ fn bench(name: &str, model: bool, health: &'static str, reply: impl Fn(&mut Unix
         }
     });
     let listener = UnixListener::bind(dir.join("agent")).unwrap();
-    let agent = Arc::new(Agent::new(peer::me().uid, dir.clone(), dir.join("llm")));
+    let agent = Arc::new(Agent::new(peer::me().uid, dir.clone(), dir.join("llm"), dir.join("broker")));
     thread::spawn(move || agent.serve(&listener));
     Bench { dir, asked }
 }
@@ -100,8 +100,20 @@ fn answer_arrives_whole() {
     assert_eq!((state.unwrap(), text.as_str()), (State::Ready, "Небо синее 🌌"));
     let sent: serde_json::Value = serde_json::from_str(&b.asked.recv().unwrap()).unwrap();
     assert_eq!(sent["messages"][1]["content"], "Почему \"небо\" синее?\nКоротко.");
-    // Инструментов у модели нет.
-    assert!(sent.get("tools").is_none());
+    assert!(sent.get("tools").is_none(), "на обычный вопрос функции не нужны");
+}
+
+#[test]
+fn functions_come_with_the_words() {
+    let offered = |q: &str| agos_agent::skills::functions(q).iter().map(|f| f["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // Модель видит только то, что разрешено просить.
+    assert_eq!(offered("Сделай потише"), ["set_volume", "set_brightness", "create_note", "undo_last_action", "system_info", "network_status", "read_journal"]);
+    for q in ["Слишком ТЁМНЫЙ экран", "Запиши: купить хлеб", "Отмени последнее действие", "Сколько места на диске?", "Интернет есть?", "Что ты сегодня делал?"] {
+        assert!(!offered(q).is_empty(), "{q}");
+    }
+    for q in ["Что мы делали вместе?", "Кто сделал первый самолёт?", "Переведи на английский: завтра я поеду к врачу.", "Как лучше запоминать дела на день?", ""] {
+        assert!(offered(q).is_empty(), "{q}");
+    }
 }
 
 #[test]
@@ -163,4 +175,116 @@ fn leaving_stops_the_model() {
     s.read_exact(&mut some).unwrap();
     drop(s);
     stopped.recv_timeout(Duration::from_secs(5)).unwrap();
+}
+
+// ---------- просьбы ----------
+
+/// Кусок потока с вызовом функции. Аргументы приходят двумя частями, как у llama-server.
+fn calls(all: &[(&str, &str)]) -> String {
+    let one = |v: serde_json::Value| format!("data: {}\n\n", serde_json::json!({"choices": [{"delta": {"tool_calls": [v]}, "finish_reason": null}]}));
+    let mut out = event("\n\n");
+    for (i, (name, args)) in all.iter().enumerate() {
+        let (a, b) = args.split_at(args.floor_char_boundary(args.len() / 2));
+        out += &one(serde_json::json!({"index": i, "id": "x", "type": "function", "function": {"name": name, "arguments": a}}));
+        out += &one(serde_json::json!({"index": i, "function": {"arguments": b}}));
+    }
+    out + "data: [DONE]\n\n"
+}
+
+/// Поддельный брокер: возвращает готовые строки и запоминает просьбы.
+fn broker(b: &Bench, lines: &'static [&'static str]) -> Receiver<serde_json::Value> {
+    let (tx, asked) = channel();
+    let l = UnixListener::bind(b.dir.join("broker")).unwrap();
+    thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut line = String::new();
+            BufReader::new(s.try_clone().unwrap()).read_line(&mut line).unwrap();
+            tx.send(serde_json::from_str(&line).unwrap()).unwrap();
+            for l in lines {
+                thread::sleep(Duration::from_millis(20));
+                s.write_all(format!("{l}\n").as_bytes()).unwrap();
+            }
+        }
+    });
+    asked
+}
+
+#[test]
+fn request_goes_to_the_broker_and_the_result_is_told_by_the_system() {
+    let b = bench("act", true, "200 OK", |s| chunked(s, &calls(&[("set_volume", r#"{"percent":"+10"}"#)]), true));
+    let asked = broker(&b, &[r#"{"waiting":{"what":"Изменить громкость","details":"Громкость: сейчас 40 %, станет 50 %"}}"#, r#"{"done":{"said":"Громкость теперь 50 %","undoable":true}}"#]);
+    let (state, text) = b.call("ask\nСделай\nгромче");
+    assert_eq!(state.unwrap(), State::Ready);
+    assert_eq!(text, "Громкость: сейчас 40 %, станет 50 %. Жду вашего ответа\nГотово. Громкость теперь 50 %. Вернуть: «отмени последнее»");
+    let a = asked.recv().unwrap();
+    assert_eq!((a["tool"].as_str(), a["object"].as_str(), a["reason"].as_str()), (Some("audio.volume"), Some("+10"), Some("Сделай громче")));
+    // Второго захода к модели нет: сочинить другой исход некому.
+    b.asked.recv().unwrap();
+    assert!(b.asked.try_recv().is_err());
+}
+
+#[test]
+fn refusal_is_told_as_refusal() {
+    let b = bench("refuse", true, "200 OK", |s| chunked(s, &calls(&[("create_note", r#"{"text":"Купить хлеб"}"#)]), true));
+    let asked = broker(&b, &[r#"{"denied":"Человек отказал"}"#]);
+    assert_eq!(b.call("ask\nЗапиши").1, "Не сделано. Человек отказал");
+    assert_eq!(asked.recv().unwrap()["text"], "Купить хлеб");
+}
+
+#[test]
+fn what_was_read_goes_back_to_the_model() {
+    let turn = Mutex::new(0);
+    let b = bench("read", true, "200 OK", move |s| {
+        let mut n = turn.lock().unwrap();
+        *n += 1;
+        let body = if *n == 1 { calls(&[("system_info", "{}")]) } else { event("Свободно 2 ГБ") + "data: [DONE]\n\n" };
+        chunked(s, &body, true);
+    });
+    let _asked = broker(&b, &[r#"{"done":{"said":"Память: 2 из 4","undoable":false}}"#]);
+    assert_eq!(b.call("ask\nСколько памяти?").1, "Свободно 2 ГБ");
+    b.asked.recv().unwrap();
+    let second: serde_json::Value = serde_json::from_str(&b.asked.recv().unwrap()).unwrap();
+    assert_eq!(second["messages"][3]["content"], "Память: 2 из 4");
+}
+
+#[test]
+fn journal_is_shown_as_it_is() {
+    let b = bench("journal", true, "200 OK", |s| chunked(s, &calls(&[("read_journal", "{}")]), true));
+    let _asked = broker(&b, &[r#"{"done":{"said":"Создать заметку: сделано","undoable":false}}"#]);
+    assert_eq!(b.call("ask\nЧто ты делал?").1, "Создать заметку: сделано");
+    b.asked.recv().unwrap();
+    assert!(b.asked.try_recv().is_err(), "модель журнал не пересказывает");
+}
+
+#[test]
+fn unknown_or_broken_calls_do_nothing() {
+    for (name, args) in [("rm", "{}"), ("set_volume", "{\"percent\":"), ("set_volume", "{}"), ("create_note", "[1]")] {
+        let body = calls(&[(name, args)]);
+        let b = bench(&format!("odd-{name}-{}", args.len()), true, "200 OK", move |s| chunked(s, &body, true));
+        let asked = broker(&b, &[]);
+        assert_eq!(b.call("ask\nСделай").1, "ИИ попросил о том, чего AgOS не понимает. Ничего не сделано");
+        assert!(asked.try_recv().is_err());
+    }
+}
+
+#[test]
+fn closing_the_answer_withdraws_the_request() {
+    let b = bench("withdraw", true, "200 OK", |s| chunked(s, &calls(&[("set_volume", r#"{"percent":30}"#)]), true));
+    let l = UnixListener::bind(b.dir.join("broker")).unwrap();
+    let mut s = UnixStream::connect(b.dir.join("agent")).unwrap();
+    s.write_all("ask\nТише".as_bytes()).unwrap();
+    s.shutdown(std::net::Shutdown::Write).unwrap();
+    let (to_agent, _) = l.accept().unwrap();
+    thread::sleep(Duration::from_millis(500));
+    assert!(!peer::gone(&to_agent), "просьба ждёт, пока ответ открыт");
+    drop(s);
+    thread::sleep(Duration::from_millis(800));
+    assert!(peer::gone(&to_agent));
+}
+
+#[test]
+fn no_broker_means_no_actions() {
+    let b = bench("nobroker", true, "200 OK", |s| chunked(s, &calls(&[("undo_last_action", "{}")]), true));
+    assert_eq!(b.call("ask\nОтмени").1, "Служба прав не отвечает. Ничего не сделано");
 }

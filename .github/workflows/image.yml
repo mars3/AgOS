@@ -61,11 +61,12 @@ jobs:
             [ -f .build/files/shots/$name.png ] && echo "снимок $name:" && base64 -w 0 .build/files/shots/$name.png && echo || true
           done
       - run: sudo make m2-check
+      - run: sudo make m3-check
       - if: always()
         run: |
           sudo cat build/out/console.log || true
           pip install -q pillow
-          for name in password listening screen answer files opened browser; do
+          for name in password listening screen answer files opened browser safe trust trust-volume; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
       - run: |
@@ -87,9 +88,13 @@ jobs:
             password.png
             listening.png
             answer.png
+            trust.png
+            trust-volume.png
             screen.png
             files.png
+            opened.png
             browser.png
+            safe.png
           retention-days: 90
       # Alpine не хранит старые версии: без этих файлов образ не собрать заново.
       - uses: actions/upload-artifact@v7
