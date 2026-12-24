@@ -36,7 +36,7 @@ fi
 # Жёсткая ссылка: QEMU видит тот же файл диска без подключения репозитория.
 ln -f "$DISK" "$TOOL/work/disk.img" || die "корень сборки должен быть на том же диске, что и образ"
 
-serial_args="-nographic"
+serial_args="-nographic -smbios type=1,product=agos-console"
 if [ "${AGOS_MONITOR:-}" = 1 ]; then
 	serial_args="-display none -serial stdio -monitor unix:/work/monitor.sock,server=on,wait=off"
 fi

@@ -103,8 +103,9 @@ for size in 16 32; do
 done
 mkdir -p "$ROOTFS/var/agos/etc-upper" "$ROOTFS/var/agos/etc-work" "$ROOTFS/var/agos/models"
 chmod 0700 "$ROOTFS/var/agos/etc-work"
-# Свой номер машина получает при первом запуске, а не общий на все образы.
-[ ! -s "$ROOTFS/etc/machine-id" ] && [ ! -s "$ROOTFS/var/lib/dbus/machine-id" ] || die "в образ попал machine-id"
+# Пакет dbus создаёт номер машины уже при установке, и он был бы общим на все
+# образы. Свой номер служба dbus сделает при первом запуске.
+rm -f "$ROOTFS/etc/machine-id" "$ROOTFS/var/lib/dbus/machine-id"
 
 cat > "$ROOTFS/etc/motd" <<'EOF'
 AgOS, пробная версия. Экран: Ctrl+Alt+F1. Выключить: poweroff

@@ -21,6 +21,11 @@ MIN_PASSWORD=8
 
 qemu=
 [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = QEMU ] && qemu=1
+# make run: экрана нет, разговор целиком идёт через последовательный порт.
+if [ -n "$qemu" ] && [ "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" = agos-console ]; then
+	exec < /dev/ttyS0 > /dev/ttyS0 2>&1
+	qemu=
+fi
 
 # В виртуальной машине экран повторяется в последовательный порт: его читает тест.
 say() {
