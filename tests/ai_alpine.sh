@@ -55,9 +55,7 @@ ls -la /run/agos-llm /run/agos
 
 ask() {
 	echo "--- $1"
-	t=$(date +%s%N)
 	as_human "agos-ask '$1'"
-	echo "    ($((($(date +%s%N) - t) / 1000000)) мс)"
 }
 answer=$(ask 'Сколько будет 2+2? Ответь одним числом.')
 echo "$answer"

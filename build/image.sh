@@ -71,7 +71,7 @@ EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M1
-VERSION=пробная 0.2
+VERSION=пробная 0.3
 ROOT_UUID=$ROOT_UUID
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF

@@ -10,7 +10,7 @@ use std::time::Duration;
 /// Ответ длиннее обрезается: на процессоре это уже около минуты.
 const MAX_ANSWER_TOKENS: u32 = 512;
 
-const SYSTEM: &str = "Ты помощник в AgOS, операционной системе на компьютере этого человека. \
+const SYSTEM: &str = "Ты помощник в AgOS. AgOS это операционная система на компьютере этого человека, не Windows. \
 Отвечай на языке вопроса, коротко и простыми словами, обычным текстом без разметки. \
 Ты работаешь прямо на компьютере, без интернета. Сейчас ты умеешь только отвечать текстом. \
 Ты не можешь открывать программы, менять настройки, ставить будильники, видеть файлы, время и погоду. \
@@ -110,7 +110,8 @@ struct Delta {
 
 /// Задаёт вопрос. Ошибка из `on_text` прекращает генерацию: сервер видит закрытый сокет.
 pub fn ask(socket: &Path, question: &str, mut on_text: impl FnMut(&str) -> io::Result<()>) -> io::Result<()> {
-    // Настройки выборки из карточки модели для режима без размышлений.
+    // Карточка модели советует температуру 1 и штраф за повторы 2. С ними сжатая 2B
+    // по-русски путает слова и факты, поэтому выборка почти без случайности (ADR 0017).
     let body = json!({
         "messages": [
             {"role": "system", "content": SYSTEM},
@@ -118,11 +119,9 @@ pub fn ask(socket: &Path, question: &str, mut on_text: impl FnMut(&str) -> io::R
         ],
         "stream": true,
         "max_tokens": MAX_ANSWER_TOKENS,
-        "temperature": 1.0,
-        "top_p": 1.0,
+        "temperature": 0.3,
+        "top_p": 0.9,
         "top_k": 20,
-        "min_p": 0.0,
-        "presence_penalty": 2.0,
         "chat_template_kwargs": {"enable_thinking": false},
     });
     let (code, mut r) = http(socket, "POST /v1/chat/completions", &body.to_string(), Duration::from_secs(120))?;
