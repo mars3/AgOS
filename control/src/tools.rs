@@ -80,6 +80,13 @@ fn output(cmd: &mut Command) -> Res<String> {
     if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).into_owned()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().into()) }
 }
 
+/// Громкость из строки amixer. Микрофон бывает в той же строке: `84 [80%] [-4.80dB] Capture [off]`.
+fn playback(line: &str) -> Option<u32> {
+    let ours = line.split("Capture").next()?;
+    let percent = ours.split('[').find_map(|p| p.split_once("%]")?.0.parse().ok())?;
+    Some(if ours.contains("[off]") { 0 } else { percent })
+}
+
 impl Tools {
     pub fn prepare(&self, job: &Job) -> Res<Reply> {
         let ready = |object: String, text: String, details: String, reversible| Ok(Reply::Ready { job: Job { tool: job.tool.clone(), object, text }, details, reversible });
@@ -113,9 +120,10 @@ impl Tools {
             "audio.volume" => {
                 let want = exact(&job.object)?;
                 let (card, control, now) = self.volume()?;
-                output(Command::new(&self.amixer).args(["-M", "-c", &card, "sset", control, &format!("{want}%"), "unmute"]))
+                // «playback»: без него amixer меняет и чувствительность микрофона.
+                output(Command::new(&self.amixer).args(["-M", "-c", &card, "sset", control, "playback", &format!("{want}%"), "unmute"]))
                     // У некоторых регуляторов нет выключателя, и amixer отказывается целиком.
-                    .or_else(|_| output(Command::new(&self.amixer).args(["-M", "-c", &card, "sset", control, &format!("{want}%")])))?;
+                    .or_else(|_| output(Command::new(&self.amixer).args(["-M", "-c", &card, "sset", control, "playback", &format!("{want}%")])))?;
                 done(format!("Громкость теперь {} %", self.volume()?.2), Some(&now.to_string()))
             }
             "display.brightness" => {
@@ -165,13 +173,13 @@ impl Tools {
     /// Карта, регулятор и громкость. Первой картой часто бывает HDMI без регулятора.
     fn volume(&self) -> Res<(String, &'static str, u32)> {
         let cards = fs::read_to_string(&self.cards).unwrap_or_default();
-        for card in cards.lines().filter_map(|l| l.trim_start().split(' ').next()).filter(|c| c.parse::<u8>().is_ok()) {
-            for control in ["Master", "Speaker", "PCM"] {
+        let cards: Vec<_> = cards.lines().filter_map(|l| l.trim_start().split(' ').next()).filter(|c| c.parse::<u8>().is_ok()).collect();
+        // Общий регулятор любой карты важнее, чем частный у первой.
+        for control in ["Master", "Speaker", "PCM"] {
+            for card in &cards {
                 let Ok(out) = output(Command::new(&self.amixer).args(["-M", "-c", card, "sget", control])) else { continue };
-                let Some(line) = out.lines().find(|l| l.contains("%]") && !l.contains("Capture")) else { continue };
-                let percent = line.split('[').find_map(|p| p.split_once("%]")?.0.parse().ok());
-                if let Some(p) = percent {
-                    return Ok((card.into(), control, if line.contains("[off]") { 0 } else { p }));
+                if let Some(now) = out.lines().find_map(playback) {
+                    return Ok(((*card).into(), control, now));
                 }
             }
         }
@@ -285,7 +293,7 @@ mod tests {
         fs::write(d.join("cards"), " 0 [HDMI           ]: HDA-Intel - HDA\n                      irq 1\n 1 [PCH            ]: HDA-Intel - HDA\n").unwrap();
         fs::write(d.join("level"), "40").unwrap();
         let mixer = format!(
-            "#!/bin/sh\n[ \"$3 $5\" = '1 Master' ] || exit 1\n[ \"$4\" = sset ] && echo \"${{6%\\%}}\" > {0}/level\necho \"  Front Left: Playback 1 [$(cat {0}/level)%] [-1dB] [on]\"\n",
+            "#!/bin/sh\n[ \"$3 $5\" = '1 Master' ] || exit 1\n[ \"$4\" = sset ] && echo \"${{7%\\%}}\" > {0}/level\necho \"  Front Left: Playback 1 [$(cat {0}/level)%] [-1dB] [on]\"\n",
             d.display()
         );
         fs::write(d.join("amixer"), mixer).unwrap();
@@ -312,6 +320,15 @@ mod tests {
         assert_eq!(target("+9999", 40, 0), Ok(100));
         assert!(target("600", 40, 0).is_err());
         assert!(target("громче", 40, 0).is_err());
+    }
+
+    #[test]
+    fn microphone_is_not_the_volume() {
+        assert_eq!(playback("  Front Left: 84 [80%] [-4.80dB] Capture [off]"), Some(80));
+        assert_eq!(playback("  Mono: Playback 87 [100%] [0.00dB] [off]"), Some(0));
+        assert_eq!(playback("  Front Left: Playback 40 [46%] [on] Capture 39 [62%] [off]"), Some(46));
+        assert_eq!(playback("  Front Left: Capture 39 [62%] [12.00dB] [on]"), None);
+        assert_eq!(playback("  Limits: -50 - 100"), None);
     }
 
     #[test]
