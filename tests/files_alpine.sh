@@ -1,18 +1,28 @@
 #!/bin/bash
-# Файловый менеджер собирается на той же Alpine, что и образ. Нужен Docker.
+# Файловый менеджер собирается на той же Alpine, что и образ, и проверяется на экране без монитора.
+# Готовая программа остаётся в .packages, её же возьмёт сборка образа. Нужен Docker.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CACHE=${AGOS_FILES_CACHE:-$PWD/.build/files}
-mkdir -p "$CACHE/cargo" "$CACHE/target"
-files/fetch.sh "$CACHE/src"
-docker run --rm -i -v "$CACHE:/cache" -v "$PWD:/agos:ro" \
-	-e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target alpine:3.25.1 sh -eu <<'IN'
-apk update -q
-apk info -s mesa-vulkan-swrast mesa-vulkan-intel mesa-vulkan-ati mesa-vulkan-nouveau shared-mime-info || true
-apk add --no-cache -q cargo git pkgconf clang lld fontconfig-dev freetype-dev libxkbcommon-dev wayland-dev libxcb-dev alsa-lib-dev
-cargo --version
-cd /cache/src
-cargo build --release --locked -p rf-app --bin rustyfiles 2>&1 | tail -n 60
-ls -l /cache/target/release/rustyfiles
-ldd /cache/target/release/rustyfiles
+READY=".packages/rustyfiles-$(files/fetch.sh --id)"
+mkdir -p "$CACHE/cargo" "$CACHE/target" "$CACHE/shots" .packages
+run() {
+	docker run --rm -i -v "$CACHE:/cache" -v "$PWD:/agos" -w /agos \
+		-e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target alpine:3.25.1 sh -eu
+}
+if [ ! -d "$READY" ]; then
+	files/fetch.sh "$CACHE/src"
+	run <<IN
+files/build /cache/src /cache/ready
+mv /cache/ready $READY
+IN
+fi
+run <<IN
+apk add --no-cache -q labwc grim wtype procps-ng mesa-vulkan-swrast vulkan-loader fontconfig freetype libxkbcommon libxcb alsa-lib shared-mime-info xkeyboard-config
+files/install $READY /
+mkdir -p /usr/share/fonts/inter
+cp shell/fonts/*.ttf /usr/share/fonts/inter/
+ls -l /usr/libexec/agos/rustyfiles
+ldd /usr/libexec/agos/rustyfiles
+tests/files_ui.sh /cache/shots
 IN

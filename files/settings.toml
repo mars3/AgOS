@@ -5,7 +5,7 @@ theme_folder = "AgOS"
 backdrop = "solid"
 menu_material = "solid"
 font = "Inter"
-animations = "off"
+animations = "on"
 run_in_background = false
 startup = "newtab"
 restore_session = false
@@ -15,7 +15,9 @@ default_row_size = 2
 show_dot_files = false
 preview_open = false
 show_libraries = false
-hidden_places = []
+# Флешек, сети и меток в 0.5 нет: на главной папки, «Мои файлы» и недавнее.
+home_hidden = ["devices", "network", "tags"]
+sidebar_hidden = ["cloud", "libraries", "network", "tags"]
 # Удаление кладёт в корзину. Мимо корзины только после вопроса.
 delete_to_bin = true
 confirm_delete = "permanentonly"

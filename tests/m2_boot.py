@@ -299,6 +299,42 @@ def assistant(vm: Machine) -> None:
     vm.monitor("screendump /work/answer.ppm")
 
 
+def file_manager(vm: Machine) -> None:
+    """Файлы человека на разделе данных, удаление кладёт в корзину и отменяется."""
+    # Русские имена папок по последовательной консоли не набираем, берём их из настроек.
+    vm.ok("echo 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos; cd; "
+          "export WAYLAND_DISPLAY=$(cd $XDG_RUNTIME_DIR && ls -d wayland-? | head -n 1)' > /tmp/env")
+    vm.ok("echo '. /tmp/env; agos-files \"$@\" > /run/user/1000/files.log 2>&1' > /tmp/files")
+    vm.run("(su -s /bin/sh agos /tmp/files &)")
+    time.sleep(20)
+    log = vm.run("cat /run/user/1000/files.log; ps -o user,rss,args | grep '[r]ustyfiles'")[1]
+    print(log)
+    assert "/usr/libexec/agos/rustyfiles" in log, "файловый менеджер не запустился"
+    where = ". /tmp/env; . .config/user-dirs.dirs; cd \"$XDG_DOCUMENTS_DIR\""
+    vm.ok(f"echo '{where}; echo {MARKER} > doc.txt; agos-files \"$PWD\"' > /tmp/doc")
+    vm.ok("su -s /bin/sh agos /tmp/doc > /dev/null 2>&1")
+    time.sleep(5)
+    vm.monitor("screendump /work/files.ppm")
+    trash = "test -f /home/agos/.local/share/Trash/files/doc.txt"
+    for _ in range(5):
+        vm.monitor("sendkey ctrl-a")
+        time.sleep(1)
+        vm.monitor("sendkey delete")
+        time.sleep(3)
+        if vm.run(trash)[0] == 0:
+            break
+    vm.ok(trash)
+    for _ in range(5):
+        vm.monitor("sendkey ctrl-z")
+        time.sleep(3)
+        if vm.run(trash)[0]:
+            break
+    vm.ok(f"echo '{where}; cat doc.txt' > /tmp/doc")
+    assert MARKER in vm.ok("su -s /bin/sh agos /tmp/doc"), "файл не вернулся из корзины"
+    vm.refused("ls -d /home/agos/.local/share/Trash/files/doc.txt")
+    vm.ok("pkill -x rustyfiles")
+
+
 def first_run() -> None:
     with Machine("первый запуск, копия A") as vm:
         vm.expect("Новый пароль:", 120)
@@ -342,6 +378,7 @@ def first_run() -> None:
         dictation(vm)
         vm.monitor("screendump /work/screen.ppm")
         assistant(vm)
+        file_manager(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")

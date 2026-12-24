@@ -27,3 +27,8 @@ libggml-cpu
 alsa-utils
 sof-firmware
 llama-server
+mesa-vulkan-intel
+mesa-vulkan-ati
+mesa-vulkan-nouveau
+mesa-vulkan-swrast
+shared-mime-info

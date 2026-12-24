@@ -142,6 +142,7 @@ EOF
 
 build/voice.sh
 build/ai.sh
+build/filemanager.sh
 
 add_svc() {
 	level="$1"

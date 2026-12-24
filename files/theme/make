@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 style=$1
 out=$2
 rm -rf "$out"
-mkdir -p "$out/icons"
+mkdir -p "$out"
 sed -n 's/^ *--agos-\([a-z-]*\): *"\{0,1\}\([^";]*\)"\{0,1\};.*/s|@\1@|\2|g/p' "$style/agos.css" > "$out/.sed"
 sed -f "$out/.sed" "$here/theme.toml" | sed '/^#/d' > "$out/theme.toml"
 rm "$out/.sed"
@@ -13,21 +13,3 @@ if grep -n '@' "$out/theme.toml"; then
 	echo "в agos.css нет этих переменных" >&2
 	exit 1
 fi
-color=$(sed -n 's/^ *--agos-accent: *\(#[0-9a-f]*\);.*/\1/p' "$style/agos.css")
-# значок из общего набора и расширения, которые он обозначает
-while read -r icon names; do
-	for name in $names; do
-		cp "$style/icons/$icon.svg" "$out/icons/$name.svg"
-	done
-done <<'LIST'
-files folder
-file file
-document txt md pdf doc docx odt rtf csv xls xlsx ods ppt pptx odp
-image png jpg jpeg gif webp bmp svg heic tif tiff
-music mp3 ogg opus flac wav m4a aac
-video mp4 mkv webm avi mov
-archive zip 7z rar tar gz xz zst bz2
-browser html htm
-LIST
-# Папка выделяется цветом, остальное цветом текста.
-sed -i "s/#[Ff]1[Ff]1[Ff]6/$color/g; s/currentColor/$color/g" "$out/icons/folder.svg"
