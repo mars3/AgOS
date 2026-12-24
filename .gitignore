@@ -1,0 +1,8 @@
+# Закрытый ключ в репозиторий не попадает. Сертификат — только agos-update.crt, с вехи M6.
+*.key
+*.pem
+id_rsa
+id_ed25519
+id_ecdsa
+__pycache__/
+*.pyc
