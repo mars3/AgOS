@@ -23,3 +23,7 @@ pref("browser.tabs.unloadOnLowMemory", true);
 // Перевод интерфейса с нашим именем: подпись Mozilla на нём уже не сходится.
 // Дополнения человека по-прежнему ставятся только с подписью.
 pref("extensions.langpacks.signatures.required", false);
+
+// Плитки новой вкладки: без рекламы и без ссылок на магазин дополнений.
+pref("browser.topsites.useRemoteSetting", false);
+pref("browser.newtabpage.activity-stream.default.sites", "https://ru.wikipedia.org/,https://www.youtube.com/,https://www.openstreetmap.org/");

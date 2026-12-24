@@ -19,6 +19,8 @@ install -m 0644 "$here/agos.js" "$app/browser/defaults/preferences/zz-agos.js"
 install -D -m 0644 "$here/gtk-3.0/gtk.css" "$root/usr/share/themes/AgOS/gtk-3.0/gtk.css"
 
 mkdir -p "$share/chrome"
+cp -r "$here/config" "$share/"
+printf '[Global]\nid=agos\nversion=1.0\nabout=На основе Mozilla Firefox ESR из Alpine Linux\n' > "$app/distribution/distribution.ini"
 install -m 0644 "$here/chrome/userChrome.css" "$here/chrome/tokens.css" "$share/chrome/"
 # @import внутри @-moz-document невозможен, а чужим сайтам наш стиль не нужен.
 {

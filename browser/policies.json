@@ -16,7 +16,6 @@
     "AIControls": {
       "Default": { "Value": "blocked", "Locked": true }
     },
-    "GenerativeAI": { "Enabled": false, "Locked": true },
     "FirefoxHome": {
       "Search": true,
       "TopSites": true,
@@ -24,7 +23,6 @@
       "Highlights": false,
       "Stories": false,
       "SponsoredStories": false,
-      "Snippets": false,
       "Locked": false
     },
     "FirefoxSuggest": { "SponsoredSuggestions": false, "ImproveSuggest": false },

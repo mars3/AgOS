@@ -21,6 +21,12 @@
   --card-box-shadow-hover: none !important;
   --table-row-background-color: var(--agos-surface) !important;
 
+  --table-background-color: var(--agos-surface) !important;
+  --table-row-background-color-alternate: var(--agos-surface-hover) !important;
+  --table-border-color: var(--agos-line) !important;
+  --table-header-background-color: var(--agos-surface-selected) !important;
+  --table-header-text-color: var(--agos-text) !important;
+
   --text-color: var(--agos-text) !important;
   --text-color-deemphasized: var(--agos-muted) !important;
   --text-color-error: var(--agos-danger) !important;
@@ -54,3 +60,6 @@
   --panel-box-shadow: none !important;
   --panel-menuitem-border-radius: 10px !important;
 }
+
+/* «О программе»: призывы от имени Mozilla под чужим именем были бы неправдой. */
+#communityDesc, #contributeDesc { display: none !important; }

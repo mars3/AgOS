@@ -15,9 +15,10 @@ import zipfile
 import zlib
 from pathlib import Path
 
-NAME = "Браузер AgOS"
+# Имя не склоняется, как и Firefox: иначе ломаются русские фразы («О Браузер AgOS»).
+NAME = "AgOS Web"
 NOTICE = (
-    "Браузер AgOS основан на открытом коде Mozilla Firefox ESR (MPL 2.0) и изменён: "
+    "AgOS Web основан на открытом коде Mozilla Firefox ESR (MPL 2.0) и изменён: "
     "другое имя, вид и настройки. Проект не связан с Mozilla. Firefox — товарный знак Mozilla Foundation."
 )
 TERMS = {
@@ -28,7 +29,6 @@ TERMS = {
     "-brand-product-name": NAME,
     "-vendor-short-name": "AgOS",
 }
-CASES = {"genitive": "Браузера", "dative": "Браузеру", "accusative": "Браузер", "instrumental": "Браузером", "prepositional": "Браузере"}
 DATE = (2026, 12, 24, 0, 0, 0)
 
 
@@ -61,32 +61,24 @@ def write_jar(path: Path, files: list[tuple[str, bytes]]) -> None:
             z.writestr(zipfile.ZipInfo(name, DATE), body)
 
 
-def brand_ftl(russian: bool) -> bytes:
-    lines = []
-    for term, value in TERMS.items():
-        if russian and value == NAME:
-            lines.append(f"{term} =\n    {{ $case ->")
-            lines += [f"        [{case}] {word} AgOS" for case, word in CASES.items()]
-            lines.append(f"       *[nominative] {NAME}\n    }}\n    .gender = masculine")
-        else:
-            lines.append(f"{term} = {value}")
-    lines.append(f"trademarkInfo = {NOTICE}")
-    return ("\n".join(lines) + "\n").encode()
+def brand_ftl() -> bytes:
+    lines = [f"{term} = {value}" for term, value in TERMS.items()]
+    return "\n".join([*lines, f"trademarkInfo = {NOTICE}", ""]).encode()
 
 
 def wordmark() -> bytes:
     return (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 80">'
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 359 80">'
         '<text x="0" y="60" font-family="Inter" font-size="60" font-weight="600" fill="context-fill #f1f1f6">'
         f"{NAME}</text></svg>"
     ).encode()
 
 
-def rebrand(name: str, body: bytes, icons: Path, russian: bool) -> bytes | None:
+def rebrand(name: str, body: bytes, icons: Path) -> bytes | None:
     """Новое содержимое файла. None: файл остаётся прежним."""
     folder, _, leaf = name.rpartition("/")
     if leaf == "brand.ftl":
-        return brand_ftl(russian)
+        return brand_ftl()
     if leaf == "brand.properties":
         return f"brandShorterName={NAME}\nbrandShortName={NAME}\nbrandFullName={NAME}\n".encode()
     if leaf == "brandings.ftl":
@@ -106,12 +98,12 @@ def rebrand(name: str, body: bytes, icons: Path, russian: bool) -> bytes | None:
     return None
 
 
-def patch(source: Path, target: Path, icons: Path, russian: bool = False) -> int:
+def patch(source: Path, target: Path, icons: Path) -> int:
     changed, files = 0, []
     for name, body in read_jar(source):
         if name.startswith("META-INF/"):
             continue
-        new = rebrand(name, body, icons, russian)
+        new = rebrand(name, body, icons)
         changed += new is not None and new != body
         files.append((name, body if new is None else new))
     write_jar(target, files)
@@ -127,7 +119,7 @@ def main() -> None:
     patch(app / "omni.ja", app / "omni.ja", icons)
     extensions = app / "browser/extensions"
     extensions.mkdir(exist_ok=True)
-    if not patch(langpack, extensions / "langpack-ru@firefox.mozilla.org.xpi", icons, russian=True):
+    if not patch(langpack, extensions / "langpack-ru@firefox.mozilla.org.xpi", icons):
         raise SystemExit("в русском пакете не нашлось имя браузера")
     for png in (app / "browser/chrome/icons/default").glob("default*.png"):
         png.write_bytes((icons / f"{png.stem.removeprefix('default')}.png").read_bytes())

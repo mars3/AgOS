@@ -33,6 +33,7 @@
   --toolbarbutton-icon-fill: var(--agos-text) !important;
   --toolbarbutton-icon-fill-attention: var(--agos-accent) !important;
 
+  --tabstrip-inner-border: none !important;
   --tab-border-radius: var(--agos-radius-field) !important;
   --tab-min-height: 36px !important;
   --tab-background-color-selected: var(--agos-surface-selected) !important;
