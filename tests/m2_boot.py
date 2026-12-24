@@ -64,12 +64,18 @@ def contains(path: Path, start: int, end: int, what: bytes) -> bool:
 
 
 def slot_digest(path: Path, start: int) -> str:
-    """Сумма первых 512 МиБ копии: вся система лежит в них."""
+    """Сумма всей копии системы. Её длина записана в заголовке squashfs."""
     with path.open("rb") as f:
         f.seek(start)
+        head = f.read(96)
+        assert head[:4] == b"hsqs", "в разделе нет squashfs"
+        left = int.from_bytes(head[40:48], "little")
+        f.seek(start)
         digest = hashlib.sha256()
-        for _ in range(128):
-            digest.update(f.read(4 * MIB))
+        while left:
+            block = f.read(min(4 * MIB, left))
+            left -= len(block)
+            digest.update(block)
         return digest.hexdigest()
 
 

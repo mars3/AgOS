@@ -44,7 +44,7 @@ jobs:
           sudo cat build/out/console.log || true
           pip install -q pillow
           for name in password screen; do
-            sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" || true
+            sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
       - run: |
           sudo chown -R "$USER" build/out
