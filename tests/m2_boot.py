@@ -278,6 +278,20 @@ def dictation(vm: Machine) -> None:
     assert "CapEff:\t0000000000000000" in status, "у распознавания остались права"
 
 
+def desktop(vm: Machine) -> None:
+    """Полоса на месте, список окон композитор отдаёт, домашний экран не закрыть."""
+    seat = "su -s /bin/sh agos -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 agos-shell {}'"
+    vm.ok("pgrep -f '^/usr/bin/agos-shell bar'")
+    screen = vm.ok("pgrep -x -f /usr/bin/agos-shell")
+    vm.ok(seat.format("home"))
+    vm.monitor("sendkey alt-f4")
+    vm.monitor("sendkey meta_l")
+    time.sleep(2)
+    assert vm.ok("pgrep -x -f /usr/bin/agos-shell") == screen, "Alt+F4 закрыл домашний экран"
+    # Упавшая полоса возвращается сама.
+    vm.ok("pkill -f '^/usr/bin/agos-shell bar'; sleep 4; pgrep -f '^/usr/bin/agos-shell bar'")
+
+
 def assistant(vm: Machine) -> None:
     """Модель грузится вместе с системой, сама, и отвечает в консоли и на экране."""
     ask = "su -s /bin/sh agos -c 'agos-ask {}'"
@@ -297,6 +311,42 @@ def assistant(vm: Machine) -> None:
     print("во время ответа на экран:", vm.run(ask.format("Ты тут?"))[1])
     time.sleep(25)
     vm.monitor("screendump /work/answer.ppm")
+
+
+def file_manager(vm: Machine) -> None:
+    """Файлы человека на разделе данных, удаление кладёт в корзину и отменяется."""
+    # Русские имена папок по последовательной консоли не набираем, берём их из настроек.
+    vm.ok("echo 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos; cd; "
+          "export WAYLAND_DISPLAY=$(cd $XDG_RUNTIME_DIR && ls -d wayland-? | head -n 1)' > /tmp/env")
+    vm.ok("echo '. /tmp/env; agos-files \"$@\" > /run/user/1000/files.log 2>&1' > /tmp/files")
+    vm.run("(su -s /bin/sh agos /tmp/files &)")
+    time.sleep(20)
+    log = vm.run("cat /run/user/1000/files.log; ps -o user,rss,args | grep '[r]ustyfiles'")[1]
+    print(log)
+    assert "/usr/libexec/agos/rustyfiles" in log, "файловый менеджер не запустился"
+    where = ". /tmp/env; . .config/user-dirs.dirs; cd \"$XDG_DOCUMENTS_DIR\""
+    vm.ok(f"echo '{where}; echo {MARKER} > doc.txt; agos-files \"$PWD\"' > /tmp/doc")
+    vm.ok("su -s /bin/sh agos /tmp/doc > /dev/null 2>&1")
+    time.sleep(5)
+    vm.monitor("screendump /work/files.ppm")
+    trash = "test -f /home/agos/.local/share/Trash/files/doc.txt"
+    for _ in range(5):
+        vm.monitor("sendkey ctrl-a")
+        time.sleep(1)
+        vm.monitor("sendkey delete")
+        time.sleep(3)
+        if vm.run(trash)[0] == 0:
+            break
+    vm.ok(trash)
+    for _ in range(5):
+        vm.monitor("sendkey ctrl-z")
+        time.sleep(3)
+        if vm.run(trash)[0]:
+            break
+    vm.ok(f"echo '{where}; cat doc.txt' > /tmp/doc")
+    assert MARKER in vm.ok("su -s /bin/sh agos /tmp/doc"), "файл не вернулся из корзины"
+    vm.refused("ls -d /home/agos/.local/share/Trash/files/doc.txt")
+    vm.ok("pkill -x rustyfiles")
 
 
 def browser(vm: Machine) -> None:
@@ -405,6 +455,8 @@ def first_run() -> None:
         dictation(vm)
         vm.monitor("screendump /work/screen.ppm")
         assistant(vm)
+        desktop(vm)
+        file_manager(vm)
         browser(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")

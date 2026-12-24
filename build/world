@@ -27,6 +27,12 @@ libggml-cpu
 alsa-utils
 sof-firmware
 llama-server
+mesa-vulkan-intel
+mesa-vulkan-ati
+mesa-vulkan-nouveau
+mesa-vulkan-swrast
+shared-mime-info
+libxkbcommon-x11
 firefox-esr
 icu-data-full
 font-liberation
