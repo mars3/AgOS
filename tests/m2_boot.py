@@ -350,7 +350,9 @@ def browser(vm: Machine) -> None:
         vm.refused(f"test -e {inside}{path}")
     vm.refused(f"touch {inside}/usr/x")
     assert "CapEff:\t0000000000000000" in vm.ok("cat /proc/$(cat /tmp/pid)/status"), "у браузера остались права"
-    filters = vm.ok("for p in $(pgrep -f isForBrowser); do grep ^Seccomp: /proc/$p/status; done").split("\n")[:-1]
+    out = vm.ok("for p in $(pgrep -f isForBrowser); do grep ^Seccomp: /proc/$p/status; done")
+    # Консоль переносит длинную команду, поэтому берутся только строки ответа.
+    filters = [line for line in out.splitlines() if line.startswith("Seccomp:")]
     assert filters and set(filters) == {"Seccomp:\t2"}, f"страницы без песочницы: {filters}"
     # Модель и диктовка живы и отвечают рядом с открытым браузером.
     code, answer = vm.run("su -s /bin/sh agos -c 'agos-ask Привет'".replace("Привет", "Hello"), 120)
