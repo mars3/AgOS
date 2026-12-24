@@ -105,23 +105,14 @@ fn answer_arrives_whole() {
 
 #[test]
 fn functions_come_with_the_words() {
-    let offered = |q: &str| agos_agent::skills::functions(q).iter().map(|f| f["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(" ");
-    for (q, names) in [
-        ("Сделай потише", "set_volume"),
-        ("Слишком ТЁМНЫЙ экран", "set_brightness"),
-        ("Запиши: купить хлеб", "create_note"),
-        ("Отмени последнее действие", "undo_last_action"),
-        ("Сколько места на диске?", "system_info"),
-        ("Интернет есть?", "network_status"),
-        ("Что ты сегодня делал?", "read_journal"),
-        ("Громкость 30 и верни яркость", "set_volume set_brightness undo_last_action"),
-        ("Что мы делали вместе?", ""),
-        ("Кто сделал первый самолёт?", ""),
-        ("Переведи на английский: завтра я поеду к врачу.", ""),
-        ("Как лучше запоминать дела на день?", ""),
-        ("", ""),
-    ] {
-        assert_eq!(offered(q), names, "{q}");
+    let offered = |q: &str| agos_agent::skills::functions(q).iter().map(|f| f["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // Модель видит только то, что разрешено просить.
+    assert_eq!(offered("Сделай потише"), ["set_volume", "set_brightness", "create_note", "undo_last_action", "system_info", "network_status", "read_journal"]);
+    for q in ["Слишком ТЁМНЫЙ экран", "Запиши: купить хлеб", "Отмени последнее действие", "Сколько места на диске?", "Интернет есть?", "Что ты сегодня делал?"] {
+        assert!(!offered(q).is_empty(), "{q}");
+    }
+    for q in ["Что мы делали вместе?", "Кто сделал первый самолёт?", "Переведи на английский: завтра я поеду к врачу.", "Как лучше запоминать дела на день?", ""] {
+        assert!(offered(q).is_empty(), "{q}");
     }
 }
 

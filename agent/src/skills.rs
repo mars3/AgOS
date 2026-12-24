@@ -18,41 +18,47 @@ const TICK: Duration = Duration::from_millis(300);
 
 ///
 /// Маленькая модель со списком функций перед глазами хуже отвечает на обычные вопросы: отказывается
-/// переводить и сокращать. Поэтому функция предлагается, только если о ней напоминает слово в вопросе.
+/// переводить и сокращать. Поэтому список идёт, только если о деле напоминает слово в вопросе.
 /// Слово ничего не разрешает: вызывает функцию модель, а решает служба прав.
 pub fn functions(question: &str) -> Vec<Value> {
-    let question = question.to_lowercase().replace('ё', "е");
-    let words: Vec<&str> = question.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    let about = |stems: &[&str]| words.iter().any(|w| stems.iter().any(|s| w.starts_with(s)));
+    if !wanted(question) {
+        return vec![];
+    }
     let f = |name: &str, about: &str, args: Value| {
         let required: Vec<_> = args.as_object().into_iter().flat_map(|a| a.keys().cloned()).collect();
         json!({"type": "function", "function": {"name": name, "description": about, "parameters": {"type": "object", "properties": args, "required": required}}})
     };
     let percent = |of: &str| json!({"percent": {"type": "string", "description": format!("{of} от 0 до 100, например 60. Сдвиг пиши со знаком: громче или ярче +20, тише или темнее -20")}});
-    let mut all = vec![];
-    if about(&["громк", "громч", "погромч", "тиш", "тих", "потиш", "звук", "приглуш", "volume", "sound", "loud", "quiet", "mute"]) {
-        all.push(f("set_volume", "Изменить громкость звука: громче, тише, потише, погромче, выключить звук", percent("Громкость")));
-    }
-    if about(&["ярк", "ярч", "поярч", "темн", "потемн", "светл", "посветл", "экран", "подсвет", "bright", "dim", "screen"]) {
-        all.push(f("set_brightness", "Изменить яркость экрана: ярче, темнее", percent("Яркость")));
-    }
-    if about(&["заметк", "запиш", "запис", "запомни", "note"]) {
-        all.push(f("create_note", "Создать заметку, записать текст для человека", json!({"text": {"type": "string", "description": "Полный текст заметки"}})));
-    }
-    if about(&["отмен", "верни", "верну", "обратно", "undo", "revert"]) {
-        all.push(f("undo_last_action", "Отменить последнее действие, вернуть как было", json!({})));
-    }
-    if about(&["памят", "диск", "мест", "батаре", "заряд", "memory", "disk", "storage", "battery"]) {
-        all.push(f("system_info", "Узнать оперативную память, место на диске, заряд батареи и время работы", json!({})));
-    }
-    if about(&["сеть", "сети", "интернет", "wifi", "wi", "вайфай", "подключ", "network", "internet"]) {
-        all.push(f("network_status", "Узнать, есть ли подключение к сети и к какой", json!({})));
-    }
+    vec![
+        f("set_volume", "Изменить громкость звука: громче, тише, потише, погромче, выключить звук", percent("Громкость")),
+        f("set_brightness", "Изменить яркость экрана: ярче, темнее", percent("Яркость")),
+        f("create_note", "Создать заметку, записать текст для человека", json!({"text": {"type": "string", "description": "Полный текст заметки"}})),
+        f("undo_last_action", "Отменить последнее действие, вернуть как было", json!({})),
+        f("system_info", "Узнать оперативную память, место на диске, заряд батареи и время работы", json!({})),
+        f("network_status", "Узнать, есть ли подключение к сети и к какой", json!({})),
+        f("read_journal", "Узнать, что ты делал на этом компьютере: список твоих действий за сегодня и раньше", json!({})),
+    ]
+}
+
+/// Начала слов, с которыми просят о том, что ИИ умеет.
+#[rustfmt::skip]
+const STEMS: &[&str] = &[
+    "громк", "громч", "погромч", "тиш", "тих", "потиш", "звук", "приглуш", "volume", "sound", "loud", "quiet", "mute",
+    "ярк", "ярч", "поярч", "темн", "потемн", "светл", "посветл", "экран", "подсвет", "bright", "dim", "screen",
+    "заметк", "запиш", "запис", "запомни", "note",
+    "отмен", "верни", "верну", "обратно", "undo", "revert",
+    "памят", "диск", "мест", "батаре", "заряд", "memory", "disk", "storage", "battery",
+    "сеть", "сети", "интернет", "wifi", "wi", "вайфай", "подключ", "network", "internet",
+    "журнал", "journal",
+];
+
+fn wanted(question: &str) -> bool {
+    let question = question.to_lowercase().replace('ё', "е");
+    let words: Vec<&str> = question.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let about = |stems: &[&str]| words.iter().any(|w| stems.iter().any(|s| w.starts_with(s)));
+    // «Что ты делал?» это вопрос к журналу, «кто сделал самолёт?» нет.
     let you = words.iter().any(|w| ["ты", "ии", "you"].contains(w));
-    if about(&["журнал", "journal"]) || you && about(&["делал", "сделал", "менял", "поменял", "изменил", "did", "done", "changed"]) {
-        all.push(f("read_journal", "Узнать, что ты делал на этом компьютере: список твоих действий за сегодня и раньше", json!({})));
-    }
-    all
+    about(STEMS) || you && about(&["делал", "сделал", "менял", "поменял", "изменил", "did", "done", "changed"])
 }
 
 /// Просьба для брокера и признак, что это только чтение.
