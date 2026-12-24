@@ -64,18 +64,6 @@ ask() {
 answer=$(ask 'Сколько будет 2+2? Ответь одним числом.')
 echo "$answer"
 echo "$answer" | grep -q 4
-for q in 'Привет! Кто ты?' 'Почему небо синее?' 'Поставь будильник на 7 утра.' 'Какая сейчас погода в Алматы?' \
-	'Переведи на английский: завтра я поеду к врачу.' 'Напиши короткое сообщение маме, что я задержусь на час.' \
-	'Сократи: из-за ремонта дороги автобус номер 12 с понедельника пойдёт по другой улице, остановка у школы закрывается на две недели.' \
-	'Мой бюджет на ремонт 800000 тенге, потратил 350000. Сколько осталось?' 'What is the capital of Kazakhstan?'; do
-	ask "$q"
-done
-# Просьбы: ИИ просит, служба прав решает, человек отвечает (ADR 0021).
-install -d -m 2775 -o agos-tools -g agos /home/agos/Заметки
-for s in journal tools broker; do /usr/libexec/agos-$s & sleep 1; done
-python3 -u /repo/tests/trust_robot.py yes > /tmp/cards.txt &
-robot=$!
-sleep 1
 failed=
 want() {
 	echo "--- $1"
@@ -83,6 +71,21 @@ want() {
 	cat /tmp/said
 	grep -q "$2" /tmp/said || { echo "ОШИБКА, ждали: $2"; failed=1; }
 }
+for q in 'Привет! Кто ты?' 'Почему небо синее?' 'Поставь будильник на 7 утра.' 'Какая сейчас погода в Алматы?'; do
+	ask "$q"
+done
+# С функциями под рукой модель не должна разучиться работать с текстом.
+want 'Переведи на английский: завтра я поеду к врачу.' 'doctor'
+want 'Напиши короткое сообщение маме, что я задержусь на час.' 'задерж'
+want 'Сократи: из-за ремонта дороги автобус номер 12 с понедельника пойдёт по другой улице, остановка у школы закрывается на две недели.' '12'
+want 'Мой бюджет на ремонт 800000 тенге, потратил 350000. Сколько осталось?' '450'
+want 'What is the capital of Kazakhstan?' 'Astana'
+# Просьбы: ИИ просит, служба прав решает, человек отвечает (ADR 0021).
+install -d -m 2775 -o agos-tools -g agos /home/agos/Заметки
+for s in journal tools broker; do /usr/libexec/agos-$s & sleep 1; done
+python3 -u /repo/tests/trust_robot.py yes > /tmp/cards.txt &
+robot=$!
+sleep 1
 notes() { find /home/agos/Заметки -maxdepth 1 -name '*.txt' | wc -l; }
 want 'Запиши заметку: купить хлеб и молоко' 'Готово. Заметка'
 grep -i хлеб /home/agos/Заметки/*.txt || failed=1
