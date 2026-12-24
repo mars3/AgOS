@@ -8,12 +8,12 @@ pidfile=/run/agos-health.pid
 
 depend() {
 	need sysfs
-	after networkmanager
+	# Запускается последней и останавливается первой: пока seatd и labwc живы.
+	after *
 }
 
-# Служба к этому времени обычно уже закончила сама, это не ошибка.
 stop() {
-	start-stop-daemon --stop --quiet --pidfile "$pidfile" 2>/dev/null
+	start-stop-daemon --stop --quiet --pidfile "$pidfile"
 	# Человек выключил компьютер раньше отметки, но экран работал.
 	/usr/sbin/agos-health-check --now
 	return 0

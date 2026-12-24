@@ -229,6 +229,7 @@ def check_entries(*names: str) -> None:
 def boot_ok(vm: Machine) -> None:
     code, _ = vm.run("for i in $(seq 90); do [ -e /run/agos-boot-ok ] && break; sleep 1; done; test -e /run/agos-boot-ok", 120)
     assert code == 0, "agos-health не отметила загрузку"
+    vm.ok("rc-service agos-health status")
 
 
 def partitions() -> str:

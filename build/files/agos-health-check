@@ -20,8 +20,16 @@ works() {
 	pidof agos-shell > /dev/null && pidof labwc > /dev/null && pidof NetworkManager > /dev/null
 }
 
+# Видно и на экране выключения, и в журнале ядра.
+complain() {
+	echo "<3>agos-health: копия $slot: $*" > /dev/kmsg
+}
+
 if [ "$1" = --now ]; then
-	works || exit 0
+	if ! works; then
+		complain "экран не работал, загрузка не засчитана"
+		exit 0
+	fi
 else
 	# Экран, который падает сразу после запуска, работающим не считается.
 	seconds=0
@@ -36,6 +44,8 @@ if set_tries "$(disk_of "${part##*/}")" "$slot" +1; then
 	touch /run/agos-boot-ok
 	logger -t agos-health "копия $slot: загрузка удачная"
 else
-	logger -t agos-health "копия $slot: не удалось записать счётчик"
-	exit 1
+	complain "не удалось записать счётчик"
 fi
+
+# Служба остаётся запущенной: завершившуюся OpenRC считает упавшей.
+[ "$1" = --now ] || while :; do sleep 3600; done
