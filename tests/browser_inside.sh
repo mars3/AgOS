@@ -30,6 +30,8 @@ check() { what=$1; shift; if "$@"; then echo "хорошо: $what"; else echo "�
 no() { ! "$@"; }
 b=/usr/bin/agos-browser
 site=http://127.0.0.1:8000
+# Клавиатура должна быть всё время, как у живого ПК: иначе первые нажатия теряются.
+wtype -s 140000 -k Shift_L &
 $b %u > /tmp/browser.log 2>&1 &
 shot 1-newtab 12
 check "окно называет себя agos-browser" sh -c 'wlrctl toplevel list | grep -q "^agos-browser: .*AgOS Web"'
@@ -43,7 +45,7 @@ check "прав администратора нет" grep -q 'CapEff:.0000000000
 check "страницы в песочнице" [ "$(for p in $(pgrep -f isForBrowser); do grep '^Seccomp:' /proc/$p/status; done | sort -u | tr -d '\t')" = Seccomp:2 ]
 timeout 20 $b $site/file.bin; shot 3-download 4
 check "файл в «Загрузках»" cmp /www/file.bin "$HOME/Загрузки/file.bin"
-go about:preferences; shot 4-preferences 5
+go 127.0.0.1:8000/typed; sleep 2; go about:preferences; shot 4-preferences 5
 check "файл из другой папки открывается" timeout 20 $b "file://$HOME/Документы/%D1%82%D0%B0%D0%B9%D0%BD%D0%B0.txt"; shot 5-file 3
 check "открыта копия" grep -rq секрет "$HOME/.local/share/agos-browser/open"
 go chrome://browser/content/aboutDialog.xhtml; shot 6-about 3
@@ -54,6 +56,7 @@ wtype -M ctrl l -m ctrl; sleep 0.5; wtype "ag"; shot a-urlbar 2; wtype -k Escape
 wtype -M ctrl o -m ctrl; shot b-filechooser 4; wtype -k Escape; sleep 1
 free -m; du -sm "$HOME/.local/share/agos-browser"
 pkill -o firefox-esr; sleep 3
+check "адрес с клавиатуры открылся" grep -q 'GET /typed ' /tmp/http.log
 check "браузер закрылся" no pgrep firefox-esr
 $b $site/ >> /tmp/browser.log 2>&1 &
 shot c-again 10

@@ -160,7 +160,7 @@ class Machine:
     def keys(self, text: str) -> None:
         """Набирает строку на клавиатуре USB и нажимает Enter."""
         for char in text:
-            self.monitor("sendkey " + {"-": "minus", " ": "spc"}.get(char, char))
+            self.monitor("sendkey " + {"-": "minus", " ": "spc", ".": "dot", "/": "slash", ":": "shift-semicolon"}.get(char, char))
             time.sleep(0.12)
         self.monitor("sendkey ret")
 
@@ -307,6 +307,7 @@ def browser(vm: Machine) -> None:
         "<!doctype html><meta charset=utf-8><title>Проверка</title><h1>Страница открылась</h1><p>AgOS, қазақша, русский, English</p>",
         encoding="utf-8",
     )
+    (site / "typed.html").write_text("<!doctype html><title>typed</title>typed")
     (site / "file.bin").write_text(MARKER + "\n")
     seen: list[str] = []
 
@@ -331,6 +332,10 @@ def browser(vm: Machine) -> None:
         wait_for("/", 90)
         time.sleep(15)
         vm.monitor("screendump /work/browser.ppm")
+        vm.monitor("sendkey ctrl-l")
+        time.sleep(1)
+        vm.keys(f"10.0.2.2:{server.server_port}/typed.html")
+        wait_for("/typed.html", 20)
         vm.ok(f"timeout 30 su -s /bin/sh agos /tmp/web {url}/file.bin")
         wait_for("/file.bin", 30)
         time.sleep(5)
