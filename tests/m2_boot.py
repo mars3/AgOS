@@ -355,9 +355,25 @@ def broken_a() -> None:
         vm.wait(30)
 
 
+def slow_stick(vm: Machine) -> None:
+    """Прошивка прочитала ядро, а сама система видит флешку только через 15 секунд."""
+    vm.expect("Linux version", 60)
+    vm.monitor("device_del stick")
+    time.sleep(15)
+    try:
+        vm.expect("[sda]", 1)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("флешка не исчезла, проверка ничего не проверяет")
+    vm.monitor("device_add usb-storage,id=stick,drive=hd,removable=on")
+
+
 def second_slot() -> None:
-    with Machine("копия B, данные на месте") as vm:
+    with Machine("копия B, медленная флешка, данные на месте") as vm:
         vm.choose_b()
+        slow_stick(vm)
+        vm.expect("[sda]", 60)
         vm.expect("Пароль:", 120)
         vm.keys("wrong-pass-3")
         vm.expect("Пароль не подошёл", 30)

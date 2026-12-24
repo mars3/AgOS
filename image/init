@@ -185,7 +185,8 @@ esac
 modprobe -a squashfs overlay btrfs dm-mod dm-crypt 2>/dev/null
 (while [ ! -e /tmp/plugged ]; do plug; sleep 1; done) &
 
-wait_named "agos-$slot" "" 40 || fail "Не найден диск с системой."
+# Флешка на настоящем ПК может появиться намного позже ядра.
+wait_named "agos-$slot" "" 60 || fail "Не найден диск с системой."
 [ "$(echo "$found" | wc -l)" = 1 ] || fail "Подключено несколько дисков AgOS. Оставьте один."
 system=$found
 disk=$(disk_of "$system")

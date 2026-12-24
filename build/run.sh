@@ -41,9 +41,9 @@ if [ "${AGOS_MONITOR:-}" = 1 ]; then
 	serial_args="-display none -serial stdio -monitor unix:/work/monitor.sock,server=on,wait=off"
 fi
 
-disk_args=(-drive if=none,id=hd,format=raw,file=/work/disk.img)
+disk_args=(-blockdev driver=file,node-name=img,filename=/work/disk.img -blockdev driver=raw,node-name=hd,file=img)
 if [ "${AGOS_USB:-}" = 1 ]; then
-	disk_args+=(-device qemu-xhci -device usb-storage,drive=hd,removable=on,bootindex=0)
+	disk_args+=(-device qemu-xhci -device usb-storage,id=stick,drive=hd,removable=on,bootindex=0)
 else
 	disk_args+=(-device virtio-blk-pci,drive=hd,bootindex=0)
 fi
