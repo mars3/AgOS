@@ -56,7 +56,7 @@ jobs:
         with:
           name: agos-image-0.4
           path: agos.img
-          retention-days: 14
+          retention-days: 90
           compression-level: 6
       - uses: actions/upload-artifact@v7
         with:
@@ -67,4 +67,12 @@ jobs:
             listening.png
             answer.png
             screen.png
-          retention-days: 14
+          retention-days: 90
+      # Alpine не хранит старые версии: без этих файлов образ не собрать заново.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agos-packages
+          path: .packages/*.apk
+          include-hidden-files: true
+          retention-days: 90
+          compression-level: 0
