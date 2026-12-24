@@ -1,0 +1,17 @@
+[package]
+name = "agos-trust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+description = "Экран доверия AgOS: система спрашивает, человек отвечает"
+
+[dependencies]
+agos-control = { path = "../control" }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "tokio", "advanced-shaping"] }
+iced_layershell = { version = "0.19", default-features = false }
+libc = "0.2"
+
+[profile.release]
+strip = true
+lto = "thin"

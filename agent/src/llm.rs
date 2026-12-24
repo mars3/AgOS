@@ -1,7 +1,7 @@
 //! Разговор с `llama-server` по HTTP через сокет Unix.
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Error, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -12,11 +12,26 @@ const MAX_ANSWER_TOKENS: u32 = 512;
 
 const SYSTEM: &str = "Ты помощник в AgOS. AgOS это операционная система на компьютере этого человека, не Windows. \
 Отвечай на языке вопроса, коротко и простыми словами, обычным текстом без разметки. \
-Ты работаешь прямо на компьютере, без интернета. Сейчас ты умеешь только отвечать текстом. \
-В AgOS пока один экран: состояние компьютера, сеть, выключение и строка для вопросов. \
-Меню «Пуск», проводника и программ в AgOS нет, не советуй их. \
-Ты не можешь открывать программы, менять настройки, ставить будильники, видеть файлы, время и погоду. \
+Ты работаешь прямо на компьютере, без интернета. \
+Меню «Пуск» и проводника в AgOS нет, не советуй их. ";
+
+/// Обычный вопрос: функций у модели нет.
+const TALK: &str = "Ты умеешь отвечать на вопросы, писать, переводить и сокращать тексты, \
+а по просьбе человека менять громкость и яркость и создавать заметки. \
+Открывать программы, ставить будильники, видеть файлы, время и погоду ты не умеешь. \
 Если просят о таком, честно скажи, что пока этого не умеешь. Если не знаешь ответа, так и скажи.";
+
+const ACT: &str = "Когда просят изменить громкость или яркость, создать заметку или отменить последнее действие, вызови функцию. \
+Когда спрашивают о памяти, месте на диске, батарее или сети, тоже вызови функцию. \
+Когда спрашивают, что ты делал или что менял, вызови read_journal: там список твоих действий. \
+На остальные вопросы отвечай сам, без функций. \
+Разрешение у человека спросит система, сам его не спрашивай. Никогда не говори, что сделал что-то, если не вызвал функцию. \
+Открывать программы, ставить будильники, видеть файлы, время и погоду ты не умеешь. \
+Если просят о таком, честно скажи, что пока этого не умеешь. Если не знаешь ответа, так и скажи.";
+
+pub fn system(functions: bool) -> Value {
+    json!({"role": "system", "content": format!("{SYSTEM}{}", if functions { ACT } else { TALK })})
+}
 
 fn bad(what: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidData, what.into())
@@ -108,24 +123,50 @@ struct Choice {
 #[derive(Default, Deserialize)]
 struct Delta {
     content: Option<String>,
+    #[serde(default)]
+    tool_calls: Vec<CallPart>,
 }
 
-/// Задаёт вопрос. Ошибка из `on_text` прекращает генерацию: сервер видит закрытый сокет.
-pub fn ask(socket: &Path, question: &str, mut on_text: impl FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+/// Вызов функции приходит кусками: сначала имя, потом аргументы по частям.
+#[derive(Deserialize)]
+struct CallPart {
+    #[serde(default)]
+    index: usize,
+    #[serde(default)]
+    function: FunctionPart,
+}
+
+#[derive(Default, Deserialize)]
+struct FunctionPart {
+    name: Option<String>,
+    arguments: Option<String>,
+}
+
+/// Просьба модели вызвать функцию. Верить ей нельзя, решает брокер.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Call {
+    pub name: String,
+    pub arguments: String,
+}
+
+/// Больше модель за один ответ просить не может, остальное отбрасывается.
+const MAX_CALLS: usize = 3;
+
+/// Задаёт вопрос и возвращает просьбы о вызовах. Ошибка из `on_text` прекращает генерацию: сервер видит закрытый сокет.
+pub fn ask(socket: &Path, messages: &[Value], tools: &[Value], mut on_text: impl FnMut(&str) -> io::Result<()>) -> io::Result<Vec<Call>> {
     // Карточка модели советует температуру 1 и штраф за повторы 2. С ними сжатая 2B
-    // по-русски путает слова и факты, поэтому выборка почти без случайности (ADR 0017).
-    let body = json!({
-        "messages": [
-            {"role": "system", "content": SYSTEM},
-            {"role": "user", "content": question},
-        ],
+    // по-русски путает слова и факты. Случайности нет совсем: одна и та же просьба
+    // не должна то вызывать функцию, то нет (ADR 0017, 0021).
+    let mut body = json!({
+        "messages": messages,
         "stream": true,
         "max_tokens": MAX_ANSWER_TOKENS,
-        "temperature": 0.3,
-        "top_p": 0.9,
-        "top_k": 20,
+        "temperature": 0,
         "chat_template_kwargs": {"enable_thinking": false},
     });
+    if !tools.is_empty() {
+        body["tools"] = tools.into();
+    }
     let (code, mut r) = http(socket, "POST /v1/chat/completions", &body.to_string(), Duration::from_secs(120))?;
     if code != 200 {
         let mut why = String::new();
@@ -133,6 +174,7 @@ pub fn ask(socket: &Path, question: &str, mut on_text: impl FnMut(&str) -> io::R
         return Err(bad(format!("llama-server ответил {code}: {why}")));
     }
     let mut line = String::new();
+    let mut calls: Vec<Call> = vec![];
     loop {
         line.clear();
         if r.read_line(&mut line)? == 0 {
@@ -140,13 +182,21 @@ pub fn ask(socket: &Path, question: &str, mut on_text: impl FnMut(&str) -> io::R
         }
         let Some(data) = line.trim_end().strip_prefix("data: ") else { continue };
         if data == "[DONE]" {
-            return Ok(());
+            return Ok(calls);
         }
         let event: Event = serde_json::from_str(data).map_err(|e| bad(format!("{e}: {data}")))?;
         for c in event.choices {
             if let Some(text) = c.delta.content.filter(|t| !t.is_empty()) {
                 // Ноль закрывает ответ в нашем протоколе, внутри текста его быть не должно.
                 on_text(&text.replace('\0', ""))?;
+            }
+            for part in c.delta.tool_calls.into_iter().filter(|p| p.index < MAX_CALLS) {
+                if calls.len() <= part.index {
+                    calls.resize_with(part.index + 1, Call::default);
+                }
+                let call = &mut calls[part.index];
+                call.name += part.function.name.as_deref().unwrap_or("");
+                call.arguments += part.function.arguments.as_deref().unwrap_or("");
             }
             if c.finish_reason.as_deref() == Some("length") {
                 on_text("…")?;

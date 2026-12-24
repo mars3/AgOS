@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# Экран доверия. Ждёт композитор, затем рисует вопросы поверх всего.
+# Закрылся сеанс: соединение рвётся, служба запускается снова.
+
+name="Экран доверия"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-trust
+respawn_delay=1
+respawn_max=0
+
+depend() {
+	need localmount
+	after agos-broker
+}

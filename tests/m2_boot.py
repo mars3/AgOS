@@ -13,6 +13,7 @@ import hashlib
 import http.server
 import os
 import queue
+import re
 import signal
 import socket
 import subprocess
@@ -164,12 +165,6 @@ class Machine:
             time.sleep(0.12)
         self.monitor("sendkey ret")
 
-    def choose_b(self) -> None:
-        self.expect("AgOS B", 60)
-        self.monitor("sendkey down")
-        time.sleep(0.5)
-        self.monitor("sendkey ret")
-
     def login(self) -> None:
         self.expect("login:", 180)
         self.send("root\n")
@@ -219,6 +214,25 @@ def check_layout(vm: Machine, system: str) -> None:
     assert not [m for m in at.values() if m[0].startswith("/dev/vd")], f"чужой диск подключён: {at}"
 
 
+def entries() -> set[str]:
+    """Записи загрузчика на диске. Счётчик попыток — часть имени файла."""
+    out = subprocess.run(
+        ["chroot", ROOT / ".build/alpine", "/usr/bin/mdir", "-b", "-i", f"/work/disk.img@@{MIB}", "::/loader/entries"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return {line.rsplit("/", 1)[1].removesuffix(".conf") for line in out.split() if line.endswith(".conf")}
+
+
+def check_entries(*names: str) -> None:
+    assert entries() == {*names, "agos-safe"}, f"записи загрузчика: {entries()}, ожидались {names}"
+
+
+def boot_ok(vm: Machine) -> None:
+    code, _ = vm.run("for i in $(seq 90); do [ -e /run/agos-boot-ok ] && break; sleep 1; done; test -e /run/agos-boot-ok", 120)
+    assert code == 0, "agos-health не отметила загрузку"
+    vm.ok("rc-service agos-health status")
+
+
 def partitions() -> str:
     return subprocess.run(["sfdisk", "-d", DISK], capture_output=True, text=True).stdout
 
@@ -246,6 +260,7 @@ def first_run_interrupted() -> None:
             time.sleep(0.1)
         os.killpg(vm.proc.pid, signal.SIGKILL)
     assert "agos-setup" in partitions(), "питание пропало слишком поздно, проверка ничего не показала"
+    check_entries("agos-a+1", "agos-b+1")
 
 
 def dictation(vm: Machine) -> None:
@@ -313,6 +328,71 @@ def assistant(vm: Machine) -> None:
     vm.monitor("screendump /work/answer.ppm")
 
 
+NOTES = "find /home/agos/Заметки -maxdepth 1 -name '*.txt'"
+
+
+def request(vm: Machine, words: str, key: str, shot: str | None = None) -> str:
+    """Человек просит, на экране появляется вопрос, человек отвечает клавишей."""
+    vm.ok("rm -f /tmp/ask")
+    vm.run(f"(su -s /bin/sh agos -c \"agos-ask '{words}'\" > /tmp/ask 2>&1 &)")
+    for _ in range(60):
+        if "Жду вашего ответа" in vm.run("cat /tmp/ask")[1]:
+            break
+        time.sleep(2)
+    else:
+        raise AssertionError("ИИ не попросил разрешения:\n" + vm.run("cat /tmp/ask; agos-log; rc-status -a")[1])
+    time.sleep(3)
+    if shot:
+        vm.monitor(f"screendump /work/{shot}.ppm")
+    # Привычный Enter ничего не решает.
+    vm.monitor("sendkey ret")
+    time.sleep(1)
+    assert vm.ok("cat /tmp/ask").rstrip().endswith("Жду вашего ответа"), "вопрос закрылся от простого Enter"
+    vm.monitor(f"sendkey {key}")
+    time.sleep(3)
+    return vm.ok("cat /tmp/ask")
+
+
+def loudness(said: str) -> int:
+    """Шаги регулятора не попадают ровно в проценты, поэтому проверка сравнивает с запасом в 1."""
+    found = re.search(r"Готово\. Громкость теперь (\d+) %", said)
+    assert found, said
+    return int(found[1])
+
+
+def rights(vm: Machine) -> None:
+    """M4: ИИ просит, служба прав решает, человек отвечает на экране доверия."""
+    for name in ("agos-journal", "agos-broker", "agos-tools", "agos-trust", "agos-agent"):
+        status = vm.ok(f"grep -E '^(Uid|CapEff)' /proc/$(pidof {name})/status; echo user $(id -u {name})")
+        uid = status.split("user ")[1].strip()
+        assert uid != "0" and f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}" in status and "CapEff:\t0000000000000000" in status, f"{name}: {status}"
+    # Ответить за человека или позвать инструмент мимо службы прав некому.
+    for who in ("agos", "agos-agent", "agos-llm"):
+        for name in ("trust", "tools"):
+            vm.refused(f"su -s /bin/sh {who} -c 'test -w /run/agos/{name}.sock'")
+    vm.refused("su -s /bin/sh agos-agent -c agos-log")
+
+    said = request(vm, "Запиши заметку: купить хлеб", "ctrl-ret", "trust")
+    assert "Готово. Заметка" in said, said
+    assert "хлеб" in vm.ok(f"cat \"$({NOTES})\"").lower(), "в заметке не то"
+    vm.ok("su -s /bin/sh agos -c 'echo more >> \"$(ls /home/agos/Заметки/*.txt)\"'")
+    said = request(vm, "Создай заметку: позвонить маме", "esc")
+    assert "Не сделано. Человек отказал" in said, said
+    # Терминал переносит длинную команду, и хвост её эха попадает в вывод. Число идёт последним.
+    assert vm.ok(f"{NOTES} | wc -l").split()[-1] == "1", "заметка появилась после отказа"
+    # Громкость на звуковой карте с настоящим регулятором.
+    vm.ok("modprobe snd-dummy; amixer -M -c Dummy sset Master 80%")
+    said = request(vm, "Сделай громкость 30 процентов", "ctrl-ret", "trust-volume")
+    assert loudness(said) in (29, 30, 31), said
+    said = request(vm, "Отмени последнее действие", "ctrl-ret")
+    assert loudness(said) in (79, 80, 81), said
+
+    journal = vm.ok("agos-log проверить; su -s /bin/sh agos -c agos-log")
+    print(journal)
+    assert "журнал цел" in journal and "human:touch" in journal, journal
+    assert "хлеб" not in journal and "маме" not in journal, "слова человека попали в журнал"
+
+
 def file_manager(vm: Machine) -> None:
     """Файлы человека на разделе данных, удаление кладёт в корзину и отменяется."""
     # Русские имена папок по последовательной консоли не набираем, берём их из настроек.
@@ -346,7 +426,21 @@ def file_manager(vm: Machine) -> None:
     vm.ok(f"echo '{where}; cat doc.txt' > /tmp/doc")
     assert MARKER in vm.ok("su -s /bin/sh agos /tmp/doc"), "файл не вернулся из корзины"
     vm.refused("ls -d /home/agos/.local/share/Trash/files/doc.txt")
+    # Enter на файле открывает его браузером: тот получает копию, сама папка ему не видна.
+    opened = "pgrep -f 'agos-browser/open/.*/doc.txt'"
+    for _ in range(4):
+        vm.monitor("sendkey ctrl-a")
+        time.sleep(1)
+        vm.monitor("sendkey ret")
+        time.sleep(8)
+        if vm.run(opened)[0] == 0:
+            break
+    vm.ok(opened)
+    time.sleep(10)
+    vm.monitor("screendump /work/opened.ppm")
+    vm.ok("pkill -o firefox-esr")
     vm.ok("pkill -x rustyfiles")
+    time.sleep(3)
 
 
 def browser(vm: Machine) -> None:
@@ -455,13 +549,16 @@ def first_run() -> None:
         dictation(vm)
         vm.monitor("screendump /work/screen.ppm")
         assistant(vm)
+        rights(vm)
         desktop(vm)
         file_manager(vm)
         browser(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")
+        boot_ok(vm)
         vm.poweroff()
+    check_entries("agos-a+1", "agos-b+1")
 
 
 def broken_a() -> None:
@@ -470,11 +567,9 @@ def broken_a() -> None:
         f.write(bytes(4 * MIB))
     with Machine("копия A испорчена") as vm:
         vm.expect("Эта копия системы повреждена", 120)
-        vm.expect("AgOS B", 5)
-        vm.expect("нажмите Enter", 5)
-        time.sleep(3)
-        vm.keys("")
+        vm.expect("запустит другую", 5)
         vm.wait(30)
+    check_entries("agos-a+0-1", "agos-b+1")
 
 
 def slow_stick(vm: Machine) -> None:
@@ -492,8 +587,7 @@ def slow_stick(vm: Machine) -> None:
 
 
 def second_slot() -> None:
-    with Machine("копия B, медленная флешка, данные на месте") as vm:
-        vm.choose_b()
+    with Machine("сама перешла на копию B, медленная флешка, данные на месте") as vm:
         slow_stick(vm)
         vm.expect("[sda]", 60)
         vm.expect("Пароль:", 120)
@@ -507,7 +601,11 @@ def second_slot() -> None:
         check_layout(vm, "/dev/sda3")
         for path in ("/home/agos/note", "/var/agos/note", "/etc/agos/note"):
             assert vm.ok(f"cat {path}") == MARKER + "\n", f"{path} потерян"
+        boot_ok(vm)
+        kept = vm.ok("agos-log проверить; agos-log | wc -l")
+        assert "журнал цел" in kept and int(kept.split()[-1]) > 5, f"журнал не пережил перезагрузку: {kept}"
         vm.poweroff()
+    check_entries("agos-a+0-1", "agos-b+1")
 
 
 def main() -> None:

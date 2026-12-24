@@ -6,6 +6,9 @@ on:
   pull_request:
     paths:
       - agent/**
+      - broker/**
+      - control/**
+      - tests/trust_robot.py
       - voice/src/peer.rs
       - build/model.sh
       - tests/ai_alpine.sh
