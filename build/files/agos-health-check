@@ -1,0 +1,39 @@
+#!/bin/sh
+# Возвращает своей копии системы попытку загрузки, когда экран работает.
+# Без этого загрузчик в следующий раз выберет другую копию (ADR 0023).
+# Полная проверка служб и перезагрузка через пять минут — веха M7.
+. /usr/share/agos/boot.sh
+
+slot=
+for word in $(cat /proc/cmdline); do
+	case "$word" in
+	agos.slot=a | agos.slot=b) slot=${word#agos.slot=} ;;
+	agos.safe=1) exit 0 ;;
+	esac
+done
+[ -n "$slot" ] || exit 1
+[ ! -e /run/agos-boot-ok ] || exit 0
+
+works() {
+	pidof agos-shell > /dev/null && pidof labwc > /dev/null && rc-service -q networkmanager status
+}
+
+if [ "$1" = --now ]; then
+	works || exit 0
+else
+	# Экран, который падает сразу после запуска, работающим не считается.
+	seconds=0
+	while [ $seconds -lt 15 ]; do
+		sleep 1
+		if works; then seconds=$((seconds + 1)); else seconds=0; fi
+	done
+fi
+
+part=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
+if set_tries "$(disk_of "${part##*/}")" "$slot" +1; then
+	touch /run/agos-boot-ok
+	logger -t agos-health "копия $slot: загрузка удачная"
+else
+	logger -t agos-health "копия $slot: не удалось записать счётчик"
+	exit 1
+fi
