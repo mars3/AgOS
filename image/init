@@ -229,6 +229,28 @@ umount /mnt
 mount_data @var /sysroot/var
 mount_data @home /sysroot/home
 mount_data @models /sysroot/var/agos/models
+
+# Модели едут на ESP и переносятся на раздел данных один раз. Список и суммы
+# берутся из копии системы. Без модели система работает, только без диктовки.
+install_model() {
+	target=/sysroot/var/agos/models/$2
+	mkdir -p /run/esp "${target%/*}" &&
+		mount -t vfat -o ro "/dev/$(named esp "$disk")" /run/esp &&
+		cp "/run/esp/models/$2" "$target.partial" &&
+		echo "$1  $target.partial" | sha256sum -c &&
+		chmod 0644 "$target.partial" &&
+		mv "$target.partial" "$target" &&
+		sync
+	installed=$?
+	umount /run/esp
+	return $installed
+}
+while read -r sum model; do
+	[ -e "/sysroot/var/agos/models/$model" ] && continue
+	say "Переношу модель диктовки."
+	install_model "$sum" "$model" > /tmp/log 2>&1 || say "Не получилось. Диктовка пока не работает."
+done < /sysroot/usr/share/agos/models.sha256
+
 etc=/sysroot/var/agos
 mount -t overlay -o "lowerdir=/sysroot/etc,upperdir=$etc/etc-upper,workdir=$etc/etc-work" overlay /sysroot/etc ||
 	fail "Не открылись настройки."

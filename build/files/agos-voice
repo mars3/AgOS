@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+# Микрофон для диктовки. Работает от имени человека, а не root.
+
+name="Диктовка"
+supervisor=supervise-daemon
+command=/usr/bin/agos-voice
+command_args="--mic /usr/libexec/agos-mic"
+command_user=agos:agos
+supervise_daemon_args="--env XDG_RUNTIME_DIR=/run/user/1000"
+respawn_delay=2
+respawn_max=5
+
+depend() {
+	need localmount
+	want agos-stt
+	after udev-settle
+}
+
+start_pre() {
+	checkpath -d -m 0755 /run/user
+	checkpath -d -m 0700 -o agos:agos /run/user/1000
+}

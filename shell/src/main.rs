@@ -1,17 +1,22 @@
-//! Первый экран AgOS: состояние компьютера, сеть, выключение.
+//! Первый экран AgOS: состояние компьютера, сеть, выключение, строка ввода с диктовкой.
 
 mod net;
 mod system;
 mod ui;
+mod voice;
 
-use iced::widget::{Space, column, container, image, row, scrollable, stack, text, text_input};
+use iced::widget::{Space, column, container, image, mouse_area, row, scrollable, stack, text, text_input};
+use iced::{Event, event};
 use iced::{Alignment, ContentFit, Element, Length, Size, Subscription, Task, Theme, time, window};
 use net::{Net, Wifi};
 use std::time::Duration;
 use system::{Machine, State, bytes, uptime};
 use ui::{ACCENT, BIG, BODY, LIGHT, Look, RED, bars, card, divider, fact, label, lock, press, ring, small, title};
 
+use voice::{Answer, Hold, Talk};
+
 const PASSWORD: &str = "password";
+const LINE: &str = "line";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Power {
@@ -36,6 +41,12 @@ enum Message {
     Do(Power),
     PowerFailed,
     Resized(Size),
+    Line(String),
+    Clear,
+    Language,
+    Press(Hold),
+    Release(Hold),
+    Voice(Answer),
 }
 
 struct App {
@@ -53,13 +64,20 @@ struct App {
     ask: Option<Power>,
     power_failed: bool,
     size: Size,
+    line: String,
+    english: bool,
+    talk: Option<Talk>,
+    listening: bool,
+    voice_note: Option<&'static str>,
     /// Меняется, когда экран нужно перерисовать целиком.
     redraw: bool,
 }
 
 /// Долгая работа идёт в отдельном потоке: экран не замирает.
 fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(T) -> Message + Send + 'static) -> Task<Message> {
-    Task::perform(async move { work() }, done)
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || tx.send(work()));
+    Task::perform(async move { rx.await.expect("фоновая работа не падает") }, done)
 }
 
 fn load_net() -> Task<Message> {
@@ -83,6 +101,11 @@ impl App {
             ask: None,
             power_failed: false,
             size: Size::new(1280.0, 800.0),
+            line: String::new(),
+            english: false,
+            talk: None,
+            listening: false,
+            voice_note: None,
             redraw: false,
         };
         let start = Task::batch([
@@ -99,13 +122,14 @@ impl App {
             time::every(Duration::from_secs(2)).map(|_| Message::Tick),
             time::every(Duration::from_secs(6)).map(|_| Message::NetTick),
             window::resize_events().map(|(_, s)| Message::Resized(s)),
+            event::listen_with(on_event),
         ])
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
         // iced перерисовывает только изменившиеся места и пропускает надписи,
         // добавленные в середину. Раз в секунду меняются лишь числа, остальное рисуем целиком.
-        if !matches!(message, Message::Tick | Message::NetTick | Message::System(_) | Message::Password(_)) {
+        if !matches!(message, Message::Tick | Message::NetTick | Message::System(_) | Message::Password(_) | Message::Line(_) | Message::Release(_)) {
             self.redraw = !self.redraw;
         }
         match message {
@@ -163,6 +187,49 @@ impl App {
                 self.power_failed = true;
             }
             Message::Resized(s) => self.size = s,
+            Message::Line(l) => self.line = l,
+            Message::Clear => {
+                self.line.clear();
+                self.voice_note = None;
+                return iced::widget::operation::focus(LINE);
+            }
+            Message::Language => self.english = !self.english,
+            // Пока разбирается прошлая фраза, новую не начинаем.
+            Message::Press(_) if self.talk.is_some() => {}
+            Message::Press(hold) => match Talk::start(hold, self.english) {
+                Ok(talk) => {
+                    let lines = talk.lines();
+                    self.talk = Some(talk);
+                    self.voice_note = None;
+                    return blocking(move || voice::next(lines), Message::Voice);
+                }
+                Err(e) => self.voice_note = Some(e),
+            },
+            Message::Release(hold) => {
+                if let Some(talk) = &mut self.talk {
+                    talk.release(hold);
+                    self.listening &= !talk.released;
+                    self.redraw = !self.redraw;
+                }
+            }
+            Message::Voice(Answer::Listening) => {
+                let Some(talk) = &self.talk else { return Task::none() };
+                self.listening = !talk.released;
+                let lines = talk.lines();
+                return blocking(move || voice::next(lines), Message::Voice);
+            }
+            Message::Voice(end) => {
+                self.talk = None;
+                self.listening = false;
+                match end {
+                    Answer::Text(t) => {
+                        voice::append(&mut self.line, &t);
+                        return Task::batch([iced::widget::operation::focus(LINE), iced::widget::operation::move_cursor_to_end(LINE)]);
+                    }
+                    Answer::Nothing(e) => self.voice_note = Some(e),
+                    _ => self.voice_note = Some("Удерживайте, пока говорите"),
+                }
+            }
         }
         Task::none()
     }
@@ -185,15 +252,48 @@ impl App {
         let right = column![self.network(), self.power()].spacing(16).width(Length::FillPortion(2));
         let content: Element<_> = if wide { row![left, right].spacing(16).into() } else { column![left, right].spacing(16).into() };
         // На большом экране карточки стоят по центру, на маленьком прокручиваются.
-        let top = if wide { ((self.size.height - 750.0) / 2.0).clamp(28.0, 160.0) } else { 28.0 };
+        let top = if wide { ((self.size.height - 880.0) / 2.0).clamp(28.0, 160.0) } else { 28.0 };
         let page = container(container(content).max_width(1360)).padding([top, 36.0]).center_x(Length::Fill);
         let layers = stack![
             image(self.background.clone()).width(Length::Fill).height(Length::Fill).content_fit(ContentFit::Fill),
-            scrollable(page).width(Length::Fill).height(Length::Fill),
+            column![scrollable(page).width(Length::Fill).height(Length::Fill), self.input()],
         ];
         // Незаметная смена фона под всем экраном и есть просьба перерисовать его.
         let under = iced::Color { a: if self.redraw { 0.002 } else { 0.001 }, ..iced::Color::BLACK };
         container(layers).style(move |_| container::background(under)).into()
+    }
+
+    /// Строка ввода внизу видна всегда, вместе с ней и знак открытого микрофона.
+    fn input(&self) -> Element<'_, Message> {
+        let field = text_input("Напишите или продиктуйте", &self.line)
+            .id(LINE)
+            .on_input(Message::Line)
+            .padding([14, 16])
+            .size(BODY)
+            .font(ui::REGULAR)
+            .style(ui::input_style);
+        let thinking = self.talk.as_ref().is_some_and(|t| t.released);
+        let talk = if self.listening { "Слушаю" } else if thinking { "Разбираю" } else { "Говорить" };
+        let mut line = row![field].spacing(8).align_y(Alignment::Center);
+        if !self.line.is_empty() {
+            line = line.push(press(label("Очистить"), Look::Glass, Some(Message::Clear)));
+        }
+        line = line
+            .push(press(label(if self.english { "English" } else { "Русский" }), Look::Glass, self.talk.is_none().then_some(Message::Language)))
+            .push(mouse_area(ui::hold(talk, self.listening)).interaction(iced::mouse::Interaction::Pointer).on_press(Message::Press(Hold::Button)));
+        let (note, color) = if self.listening {
+            ("Микрофон включён. Отпустите, когда закончите", ACCENT)
+        } else if thinking {
+            ("Микрофон выключен, превращаю речь в текст", ui::MUTED)
+        } else if let Some(e) = self.voice_note {
+            (e, RED)
+        } else if self.line.is_empty() {
+            ("Удерживайте правый Ctrl или кнопку «Говорить». Речь не покидает компьютер", ui::MUTED)
+        } else {
+            ("Выполнять команды AgOS пока не умеет, это проверка диктовки", ui::MUTED)
+        };
+        let inner = column![line, container(text(note).size(ui::SMALL).font(ui::REGULAR).color(color)).padding([0, 4])].spacing(8);
+        container(container(inner).max_width(1360)).padding([14, 36]).center_x(Length::Fill).style(|_| container::background(iced::Color { a: 0.35, ..iced::Color::BLACK })).into()
     }
 
     fn clock(&self) -> Element<'_, Message> {
@@ -355,6 +455,10 @@ impl App {
         };
         card(inner).into()
     }
+}
+
+fn on_event(event: Event, _: event::Status, _: window::Id) -> Option<Message> {
+    voice::hold(&event).map(|(hold, down)| if down { Message::Press(hold) } else { Message::Release(hold) })
 }
 
 fn thin() -> scrollable::Direction {

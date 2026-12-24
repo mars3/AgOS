@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import codecs
+import functools
 import hashlib
+import http.server
 import os
 import queue
 import signal
@@ -247,6 +249,36 @@ def first_run_interrupted() -> None:
     assert "agos-setup" in partitions(), "питание пропало слишком поздно, проверка ничего не показала"
 
 
+def dictation(vm: Machine) -> None:
+    """Речь звучит в петлевой звуковой карте, её слышит настоящий agos-mic."""
+    files = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(OUT))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), files)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        vm.ok(f"wget -q -O /tmp/speech.wav http://10.0.2.2:{server.server_port}/speech.wav")
+    finally:
+        server.shutdown()
+    vm.ok("modprobe snd-aloop && sleep 1 && cat /proc/asound/pcm")
+    # Микрофон слушает устройство 0, значит играть надо в устройство 1.
+    vm.ok("echo 'sleep 1; aplay -q -D plughw:Loopback,1 /tmp/speech.wav' > /tmp/say")
+    vm.ok("echo 'export XDG_RUNTIME_DIR=/run/user/1000; (sleep 5; echo) | agos-voice try ru' > /tmp/try")
+    _, heard = vm.run("(sh /tmp/say &); time su -s /bin/sh agos /tmp/try")
+    print(heard)
+    assert "журнал" in heard.lower(), f"речь не распознана:\n{heard}"
+
+    # Теперь как человек: правый Ctrl на клавиатуре держат пять секунд.
+    vm.run("(sh /tmp/say &)")
+    vm.monitor("sendkey ctrl_r 5000")
+    time.sleep(2)
+    assert vm.run("pidof arecord")[0] == 0, "клавиша не включила микрофон"
+    vm.monitor("screendump /work/listening.ppm")
+    time.sleep(12)
+    vm.refused("pidof arecord")
+    status = vm.ok("grep -E 'Uid|CapEff' /proc/$(pidof agos-stt)/status; ps -o user,args | grep agos-; free -m")
+    print(status)
+    assert "CapEff:\t0000000000000000" in status, "у распознавания остались права"
+
+
 def first_run() -> None:
     with Machine("первый запуск, копия A") as vm:
         vm.expect("Новый пароль:", 120)
@@ -280,8 +312,10 @@ def first_run() -> None:
         vm.refused("dd if=/dev/zero of=/dev/vda bs=512 count=1 conv=fsync")
         assert "ro" in mounts(vm)["/sys/firmware/efi/efivars"][3].split(","), "настройки прошивки открыты на запись"
 
+        vm.ok("(cd /var/agos/models && sha256sum -c /usr/share/agos/models.sha256)")
         time.sleep(20)
         print(vm.run("rc-status -a; ps -o user,args; dmesg | tail -n 40; cat /run/user/1000/desktop.log")[1])
+        dictation(vm)
         vm.monitor("screendump /work/screen.ppm")
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
@@ -320,6 +354,8 @@ def second_slot() -> None:
 def main() -> None:
     if not IMAGE.is_file():
         sys.exit("m2-boot: нет build/out/agos.img, сначала: make image")
+    if not (OUT / "speech.wav").is_file():
+        sys.exit("m2-boot: нет build/out/speech.wav, сначала: tests/speech.sh")
     CONSOLE.unlink(missing_ok=True)
     DISK.unlink(missing_ok=True)
     make_other_disk()

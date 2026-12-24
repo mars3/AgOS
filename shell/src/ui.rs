@@ -91,6 +91,19 @@ pub fn press<'a, M: Clone + 'a>(content: impl Into<Element<'a, M>>, look: Look, 
     })
 }
 
+/// Кнопка, которую держат. Обычная срабатывает только после отпускания.
+pub fn hold<'a, M: 'a>(s: &'a str, on: bool) -> Element<'a, M> {
+    container(text(s).size(BODY).font(MEDIUM).color(INK))
+        .center_x(124)
+        .padding([13, 0])
+        .style(move |_| container::Style {
+            background: Some(ACCENT.into()),
+            border: border::rounded(26).width(if on { 4 } else { 0 }).color(TEXT),
+            ..container::Style::default()
+        })
+        .into()
+}
+
 pub fn label<'a, M: 'a>(s: &'a str) -> Element<'a, M> {
     text(s).size(BODY).font(MEDIUM).into()
 }

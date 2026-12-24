@@ -22,3 +22,7 @@ cryptsetup
 btrfs-progs
 sfdisk
 kbd
+whisper.cpp-libs
+libggml-cpu
+alsa-utils
+sof-firmware

@@ -73,12 +73,12 @@ EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M2
-VERSION=пробная 0.1
+VERSION=пробная 0.3
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
 # Всё подключает image/init: корень, /etc, /var, /home и /tmp.
 EOF
-printf '%s\n' 'features="base squashfs btrfs cryptsetup ata mmc nvme scsi usb virtio agos"' > "$ROOTFS/etc/mkinitfs/mkinitfs.conf"
+printf '%s\n' 'features="base squashfs btrfs cryptsetup ata mmc nvme scsi usb vfat virtio agos"' > "$ROOTFS/etc/mkinitfs/mkinitfs.conf"
 # Последовательная консоль нужна только проверке в QEMU. На обычном ПК порта
 # может не быть, и getty перезапускался бы без конца.
 sed -i '/ttyS0::respawn/d' "$ROOTFS/etc/inittab"
@@ -139,6 +139,8 @@ auth-polkit=false
 plugins=keyfile
 EOF
 
+build/voice.sh
+
 add_svc() {
 	level="$1"
 	name="$2"
@@ -164,6 +166,8 @@ add_svc boot agos-protect-disks
 add_svc default dbus
 add_svc default networkmanager
 add_svc default seatd
+add_svc default agos-stt
+add_svc default agos-voice
 add_svc shutdown mount-ro
 add_svc shutdown killprocs
 if [ -e "$ROOTFS/etc/init.d/networking" ]; then
@@ -182,7 +186,7 @@ chroot "$ROOTFS" /sbin/mkinitfs -i /usr/share/agos/init -o /boot/initramfs-lts "
 # Пропавший файл mkinitfs пропускает молча, а без него система не откроет диск.
 tool_sh "zcat /work/rootfs/boot/initramfs-lts | cpio -t" > "$WORK/initramfs.txt" 2>/dev/null
 for file in cryptsetup sfdisk btrfs mkfs.btrfs setfont console16.psfu console32.psfu dm-crypt.ko.gz btrfs.ko.gz \
-	squashfs.ko.gz overlay.ko.gz usbhid.ko.gz usb-storage.ko.gz; do
+	squashfs.ko.gz overlay.ko.gz usbhid.ko.gz usb-storage.ko.gz vfat.ko.gz; do
 	grep -q "/$file\$" "$WORK/initramfs.txt" || die "в initramfs нет $file"
 done
 [ -f "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" ] || die "нет systemd-bootx64.efi"
@@ -246,7 +250,7 @@ initrd /agos-$slot/initramfs-lts
 options agos.slot=$slot console=ttyS0,115200 console=tty0
 EOF
 done
-tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader agos-a agos-b ::/"
+tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader agos-a agos-b models ::/"
 
 echo "agos: копия системы"
 # Одно время у всех файлов: содержимое образа не зависит от минуты сборки.

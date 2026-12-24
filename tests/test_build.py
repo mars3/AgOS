@@ -188,5 +188,26 @@ class Clean(unittest.TestCase):
         self.assertEqual(done.stdout, "")
 
 
+class Microphone(unittest.TestCase):
+    def pick(self, pcm: str, usb: str = "") -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "pcm").write_text(pcm)
+            if usb:
+                Path(tmp, usb).mkdir()
+                Path(tmp, usb, "usbid").touch()
+            run = subprocess.run([ROOT / "build/files/agos-mic"], env={"AGOS_PCM": tmp}, capture_output=True, text=True)
+            return run.stdout.strip()
+
+    def test_best_microphone(self) -> None:
+        hdmi = "00-03: HDMI 0 : HDMI 0 : playback 1\n"
+        analog = "01-00: ALC Analog : ALC Analog : playback 1 : capture 1\n"
+        dmic = "01-06: DMIC (*) :  : capture 1\n"
+        usb = "02-00: USB Audio : USB Audio : capture 1\n"
+        self.assertEqual(self.pick(hdmi), "")
+        self.assertEqual(self.pick(hdmi + analog), "1,0")
+        self.assertEqual(self.pick(hdmi + analog + dmic), "1,6")
+        self.assertEqual(self.pick(analog + dmic + usb, "card2"), "2,0")
+
+
 if __name__ == "__main__":
     unittest.main()
