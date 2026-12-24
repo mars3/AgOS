@@ -181,10 +181,10 @@ class Machine:
         self.proc.stdin.write(text.encode())
         self.proc.stdin.flush()
 
-    def run(self, command: str) -> tuple[int, str]:
+    def run(self, command: str, seconds: int = 60) -> tuple[int, str]:
         # Маркер собирается в оболочке, чтобы не поймать эхо самой команды.
         self.send(f"{command}; echo EN''D=$?=\n")
-        out = self.expect("END=", 60).replace("\r", "")
+        out = self.expect("END=", seconds).replace("\r", "")
         code = int(self.expect("=", 10))
         self.expect("# ", 10)
         return code, out.split("\n", 1)[1]
@@ -277,13 +277,34 @@ def dictation(vm: Machine) -> None:
     assert "CapEff:\t0000000000000000" in status, "у распознавания остались права"
 
 
+def assistant(vm: Machine) -> None:
+    """Модель грузится вместе с системой, сама, и отвечает в консоли и на экране."""
+    ask = "su -s /bin/sh agos -c 'agos-ask {}'"
+    for _ in range(60):
+        if vm.run(ask.format(""))[0] == 0:
+            break
+        time.sleep(2)
+    else:
+        raise AssertionError("модель не загрузилась:\n" + vm.run("tail -n 40 /var/log/agos-llm.log; free -m")[1])
+    code, answer = vm.run(ask.format("Сколько будет 2+2? Ответь одним числом."), 120)
+    assert code == 0 and "4" in answer, f"ИИ не ответил: {answer}"
+    print(vm.run("cat /proc/uptime; free -m; df -m /var; ps -o user,rss,args | grep -e llama -e agos-")[1])
+    # Как человек: продиктованная фраза ещё в строке ввода, Enter отправляет её модели.
+    time.sleep(7)
+    vm.monitor("sendkey ret")
+    time.sleep(4)
+    print("во время ответа на экран:", vm.run(ask.format("Ты тут?"))[1])
+    time.sleep(25)
+    vm.monitor("screendump /work/answer.ppm")
+
+
 def first_run() -> None:
     with Machine("первый запуск, копия A") as vm:
         vm.expect("Новый пароль:", 120)
         vm.keys(PASSWORD)
         vm.expect("Повторите пароль:", 10)
         vm.keys(PASSWORD)
-        vm.expect("Запускаю", 90)
+        vm.expect("Запускаю", 300)
         vm.expect("login:", 180)
         vm.send("root\n")
         vm.expect("Password:", 20)
@@ -315,6 +336,7 @@ def first_run() -> None:
         print(vm.run("rc-status -a; ps -o user,args; dmesg | tail -n 40; cat /run/user/1000/desktop.log")[1])
         dictation(vm)
         vm.monitor("screendump /work/screen.ppm")
+        assistant(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")

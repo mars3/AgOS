@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# ИИ-служба. Работает и без модели: тогда честно отвечает экрану, что модели нет.
+
+name="ИИ-служба"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-agent
+respawn_delay=2
+respawn_max=5
+
+depend() {
+	need localmount
+	after agos-llm
+}
+
+start_pre() {
+	checkpath -d -m 0755 /run/agos
+}

@@ -56,7 +56,7 @@ fi
 in_tool /usr/bin/qemu-system-x86_64 \
 	-machine q35,accel=kvm \
 	-cpu host \
-	-m 2048 \
+	-m 4096 \
 	-smp 2 \
 	-no-reboot \
 	$serial_args \

@@ -1,0 +1,14 @@
+{
+  "package": "agos-model",
+  "name": "Qwen3.5-2B",
+  "version": "2026.03.02",
+  "engine": "llama.cpp",
+  "file": "Qwen3.5-2B-UD-Q4_K_XL.gguf",
+  "size_bytes": 1339752704,
+  "sha256": "0af96165ea615bea39a04118d63f0b6d35908aea850ee4a51aa6151d851b8b35",
+  "source": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-UD-Q4_K_XL.gguf",
+  "license": "Apache-2.0",
+  "min_ram_mb": 3500,
+  "languages": ["ru", "en"],
+  "install_dir": "/var/agos/models/llm"
+}

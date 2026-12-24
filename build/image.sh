@@ -141,6 +141,7 @@ plugins=keyfile
 EOF
 
 build/voice.sh
+build/ai.sh
 
 add_svc() {
 	level="$1"
@@ -169,6 +170,8 @@ add_svc default networkmanager
 add_svc default seatd
 add_svc default agos-stt
 add_svc default agos-voice
+add_svc default agos-llm
+add_svc default agos-agent
 add_svc shutdown mount-ro
 add_svc shutdown killprocs
 if [ -e "$ROOTFS/etc/init.d/networking" ]; then

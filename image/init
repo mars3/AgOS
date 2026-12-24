@@ -246,9 +246,17 @@ install_model() {
 	umount /run/models
 	return $installed
 }
+told=
 while read -r sum model; do
 	[ -e "/sysroot/var/agos/models/$model" ] && continue
-	say "Переношу модель ${model%%/*}."
+	if [ "$told" != "${model%%/*}" ]; then
+		told=${model%%/*}
+		case "$told" in
+		whisper) say "Переношу модель диктовки." ;;
+		llm) say "Переношу модель ИИ. На медленной флешке это несколько минут." ;;
+		*) say "Переношу модель $told." ;;
+		esac
+	fi
 	install_model "$sum" "$model" > /tmp/log 2>&1 || say "Не получилось. Попробую снова при следующем запуске."
 done < /sysroot/usr/share/agos/models.sha256
 
