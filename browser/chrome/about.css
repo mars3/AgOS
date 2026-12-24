@@ -1,0 +1,12 @@
+/* Новая вкладка */
+:root {
+  --newtab-background-color: var(--agos-bg) !important;
+  --newtab-background-color-secondary: var(--agos-surface) !important;
+  --newtab-text-primary-color: var(--agos-text) !important;
+  --newtab-text-secondary-color: var(--agos-muted) !important;
+  --newtab-primary-action-background: var(--agos-accent) !important;
+  --newtab-border-color: var(--agos-line) !important;
+  --in-content-page-background: var(--agos-bg) !important;
+  --in-content-page-color: var(--agos-text) !important;
+}
+:root, body, button, input, select { font-family: var(--agos-font), sans-serif !important; }

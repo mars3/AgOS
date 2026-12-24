@@ -1,0 +1,46 @@
+/* Окна выбора файла и печати. Значения те же, что в style/agos.css:
+   GTK 3 не читает переменные CSS, их сверяет tests/test_browser.py. */
+@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css");
+
+@define-color agos_bg #07080d;
+@define-color agos_bar #0e0f15;
+@define-color agos_surface #181a20;
+@define-color agos_surface_hover #24262d;
+@define-color agos_surface_selected #2d2f37;
+@define-color agos_field #0b0c12;
+@define-color agos_line #2b2d34;
+@define-color agos_text #f1f1f6;
+@define-color agos_muted #b4b7c6;
+@define-color agos_accent #f5cb96;
+@define-color agos_accent_hover #ffd9a8;
+@define-color agos_on_accent #1a1408;
+
+* { font-family: "Inter"; font-size: 14px; }
+window, dialog, .background { background: @agos_bg; color: @agos_text; }
+headerbar, .titlebar, actionbar > revealer > box, toolbar, .sidebar, placessidebar list, .path-bar-box {
+  background: @agos_bar; color: @agos_text; border-color: @agos_line; box-shadow: none;
+}
+headerbar { min-height: 56px; padding: 0 12px; border-bottom: 1px solid @agos_line; }
+button {
+  background: @agos_surface; color: @agos_text; border: 1px solid @agos_line; border-radius: 26px;
+  box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; min-height: 30px; padding: 4px 16px; font-weight: 500;
+}
+button:hover { background: @agos_surface_hover; }
+button:active, button:checked { background: @agos_surface_selected; color: @agos_text; }
+button.suggested-action { background: @agos_accent; color: @agos_on_accent; border-color: transparent; }
+button.suggested-action:hover { background: @agos_accent_hover; }
+button:disabled { opacity: 0.45; }
+entry {
+  background: @agos_field; color: @agos_text; border: 1px solid @agos_line; border-radius: 14px;
+  box-shadow: none; min-height: 34px; padding: 0 12px;
+}
+entry:focus { border-color: @agos_accent; }
+treeview.view, .view, list { background: @agos_bg; color: @agos_text; }
+treeview.view header button { background: @agos_bar; border: none; border-bottom: 1px solid @agos_line; border-radius: 0; color: @agos_muted; }
+treeview.view:hover, row:hover { background: @agos_surface_hover; }
+treeview.view:selected, .view:selected, row:selected { background: @agos_surface_selected; color: @agos_text; }
+menu, .menu, popover.background { background: @agos_surface; color: @agos_text; border: 1px solid @agos_line; border-radius: 14px; box-shadow: none; }
+menuitem:hover { background: @agos_surface_hover; }
+separator { background: @agos_line; min-width: 1px; min-height: 1px; }
+scrollbar, scrollbar trough { background: transparent; border: none; }
+scrollbar slider { background: @agos_surface_selected; }
