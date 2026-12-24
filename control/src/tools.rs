@@ -197,11 +197,11 @@ impl Tools {
         let kb = |name: &str| mem.lines().find_map(|l| l.strip_prefix(name)?.trim().strip_suffix(" kB")?.parse::<u64>().ok()).unwrap_or(0);
         let gb = |kb: u64| format!("{:.1} ГБ", kb as f64 / 1_048_576.0).replace('.', ",");
         let (total, free) = (kb("MemTotal:"), kb("MemAvailable:"));
-        let mut lines = vec![format!("Память: занято {} из {}", gb(total.saturating_sub(free)), gb(total))];
+        let mut lines = vec![format!("Оперативная память: свободно {} из {}", gb(free), gb(total))];
         if let Ok(df) = output(Command::new("df").args(["-kP", "/home"]))
             && let [_, size, _, left, ..] = df.lines().nth(1).unwrap_or("").split_whitespace().collect::<Vec<_>>()[..]
         {
-            lines.push(format!("Место для файлов: свободно {} из {}", gb(left.parse().unwrap_or(0)), gb(size.parse().unwrap_or(0))));
+            lines.push(format!("Место на диске для файлов: свободно {} из {}", gb(left.parse().unwrap_or(0)), gb(size.parse().unwrap_or(0))));
         }
         for bat in fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten().map(|d| d.path()) {
             if fs::read_to_string(bat.join("type")).is_ok_and(|t| t.trim() == "Battery")

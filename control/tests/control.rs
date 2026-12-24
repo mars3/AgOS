@@ -222,5 +222,5 @@ fn rubbish_from_the_agent_does_not_stop_the_service() {
         UnixStream::connect(b.dir.join("broker.sock")).unwrap().write_all(line.as_bytes()).unwrap();
     }
     let Reply::Done { said, undoable: false } = b.agent(ask("system.info", "", "")).join().unwrap() else { panic!() };
-    assert!(said.starts_with("Память:"), "{said}");
+    assert!(said.starts_with("Оперативная память:"), "{said}");
 }
