@@ -10,5 +10,4 @@ __pycache__/
 # Сборка. В git остаётся файл блокировки, не образ и не кэш пакетов.
 .build/
 build/out/
-broker/target/
 *.img
