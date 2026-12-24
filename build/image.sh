@@ -174,7 +174,21 @@ kver=$(basename "$1")
 [ -d "$1" ] || die "нет модулей ядра"
 echo "agos: initramfs $kver"
 chroot "$ROOTFS" /sbin/depmod "$kver"
-chroot "$ROOTFS" /sbin/mkinitfs -o /boot/initramfs-lts "$kver"
+# Штатный init сдаётся, если флешка появилась не сразу. Вставляем ожидание после
+# его поиска корня; изменится init в Alpine, сборка остановится.
+init=/usr/share/mkinitfs/initramfs-init
+after='^\t\t"\$KOPT_root"$'
+[ "$(grep -cP "$after" "$ROOTFS$init")" = 1 ] || die "init из mkinitfs изменился, проверьте build/files/wait-root.sh"
+[ -e "$ROOTFS/usr/bin/timeout" ] && [ -e "$ROOTFS/sbin/findfs" ] || die "в busybox нет timeout или findfs"
+line=$(grep -nP "$after" "$ROOTFS$init" | cut -d: -f1)
+sed "${line}r build/files/wait-root.sh" "$ROOTFS$init" > "$ROOTFS/tmp/agos-init"
+chroot "$ROOTFS" /sbin/mkinitfs -i /tmp/agos-init -o /boot/initramfs-lts "$kver"
+rm "$ROOTFS/tmp/agos-init"
+# mkinitfs пропускает отсутствующее молча, а без этого нет ни флешки, ни клавиатуры.
+tool_sh "zcat /work/rootfs/boot/initramfs-lts | cpio -t" > "$WORK/initramfs.txt" 2>/dev/null
+for module in usb-storage usbhid hid-generic xhci-pci ext4; do
+	grep -q "/$module\.ko" "$WORK/initramfs.txt" || grep -q "/$module\.ko" "$1/modules.builtin" || die "в initramfs нет $module"
+done
 [ -f "$ROOTFS/boot/vmlinuz-lts" ] || die "нет vmlinuz-lts"
 [ -f "$ROOTFS/boot/initramfs-lts" ] || die "нет initramfs-lts"
 [ -f "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" ] || die "нет systemd-bootx64.efi"
@@ -225,13 +239,11 @@ default agos.conf
 timeout 1
 editor no
 EOF
-# usbdelay: столько секунд тишины mkinitfs ждёт корень. Без него сдаётся через
-# доли секунды, а флешка на настоящем ПК появляется позже. Нашлась раньше: не ждёт.
 cat > "$ESP_TREE/loader/entries/agos.conf" <<EOF
 title AgOS
 linux /vmlinuz-lts
 initrd /initramfs-lts
-options root=UUID=$ROOT_UUID rw rootfstype=ext4 modules=sd-mod,usb-storage,ext4 usbdelay=60 console=ttyS0,115200 console=tty0
+options root=UUID=$ROOT_UUID rw rootfstype=ext4 modules=sd-mod,usb-storage,ext4 console=ttyS0,115200 console=tty0
 EOF
 tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader vmlinuz-lts initramfs-lts ::/"
 
