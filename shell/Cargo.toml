@@ -1,0 +1,17 @@
+[package]
+name = "agos-shell"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[dependencies]
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "tokio", "canvas", "image-without-codecs", "advanced-shaping"] }
+
+[features]
+# Только для проверки экрана на обычном Linux без Wayland.
+x11 = ["iced/x11"]
+
+[profile.release]
+strip = true
+lto = "thin"

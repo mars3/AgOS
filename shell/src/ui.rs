@@ -1,0 +1,232 @@
+//! Вид экрана: цвета, карточки, кольца, фон.
+
+use iced::widget::{Canvas, button, canvas, column, container, row, text};
+use iced::{Alignment, Background, Color, Element, Font, Length, Padding, Point, Rectangle, Renderer, Theme, Vector, border, font, gradient, mouse};
+
+const fn rgb(hex: u32) -> Color {
+    Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+pub const TEXT: Color = rgb(0xF1F1F6);
+pub const MUTED: Color = rgb(0xB4B7C6);
+/// Единственный акцент: то, что можно нажать или что работает сейчас.
+pub const ACCENT: Color = rgb(0xF5CB96);
+pub const RED: Color = rgb(0xF28B96);
+const INK: Color = rgb(0x1A1408);
+const LINE: Color = Color { a: 0.13, ..Color::WHITE };
+
+pub const LIGHT: Font = weight(font::Weight::Light);
+pub const REGULAR: Font = weight(font::Weight::Normal);
+pub const MEDIUM: Font = weight(font::Weight::Medium);
+pub const BOLD: Font = weight(font::Weight::Semibold);
+
+const fn weight(w: font::Weight) -> Font {
+    Font { family: font::Family::Name("Inter"), weight: w, stretch: font::Stretch::Normal, style: font::Style::Normal }
+}
+
+// Три размера текста, часы отдельно.
+pub const BIG: f32 = 26.0;
+pub const BODY: f32 = 16.0;
+pub const SMALL: f32 = 14.0;
+
+pub fn title<'a, M: 'a>(s: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    text(s).size(BODY).font(BOLD).color(TEXT).into()
+}
+
+pub fn body<'a, M: 'a>(s: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    text(s).size(BODY).font(REGULAR).color(TEXT).into()
+}
+
+pub fn small<'a, M: 'a>(s: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    text(s).size(SMALL).font(REGULAR).color(MUTED).into()
+}
+
+pub fn card<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> container::Container<'a, M> {
+    container(content).padding(22).width(Length::Fill).style(|_| container::Style {
+        background: Some(Background::Gradient(
+            gradient::Linear::new(iced::Radians(2.6)).add_stop(0.0, Color { a: 0.13, ..Color::WHITE }).add_stop(1.0, Color { a: 0.06, ..Color::WHITE }).into(),
+        )),
+        border: border::rounded(24).width(1).color(LINE),
+        ..container::Style::default()
+    })
+}
+
+/// Строка «название — значение».
+pub fn fact<'a, M: 'a>(name: &'a str, value: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    row![container(small(name)).width(110), container(body(value)).width(Length::Fill)].spacing(12).align_y(Alignment::Start).into()
+}
+
+pub fn divider<'a, M: 'a>() -> Element<'a, M> {
+    container(text("")).width(Length::Fill).height(1).style(|_| container::Style { background: Some(LINE.into()), ..container::Style::default() }).into()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Look {
+    /// Главное действие.
+    Accent,
+    Glass,
+    Danger,
+    /// Строка списка.
+    Row { selected: bool },
+}
+
+pub fn press<'a, M: Clone + 'a>(content: impl Into<Element<'a, M>>, look: Look, msg: Option<M>) -> button::Button<'a, M> {
+    let padding = if let Look::Row { .. } = look { Padding::from([11, 14]) } else { Padding::from([13, 24]) };
+    button(content).padding(padding).on_press_maybe(msg).style(move |_: &Theme, status| {
+        let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let fade = if status == button::Status::Disabled { 0.45 } else { 1.0 };
+        let white = |a: f32| Color { a, ..Color::WHITE };
+        let (bg, fg, line) = match look {
+            Look::Accent => (Color { a: if hover { 1.0 } else { 0.92 } * fade, ..ACCENT }, INK, Color::TRANSPARENT),
+            Look::Danger => (Color { a: if hover { 1.0 } else { 0.92 } * fade, ..RED }, INK, Color::TRANSPARENT),
+            Look::Glass => (white(if hover { 0.16 } else { 0.08 } * fade), TEXT, LINE),
+            Look::Row { selected } => (white(if selected { 0.12 } else if hover { 0.08 } else { 0.0 }), TEXT, Color::TRANSPARENT),
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: Color { a: if let Look::Row { .. } = look { 1.0 } else { fade }, ..fg },
+            border: border::rounded(if let Look::Row { .. } = look { 14 } else { 26 }).width(1).color(line),
+            ..button::Style::default()
+        }
+    })
+}
+
+/// Кнопка, которую держат. Обычная срабатывает только после отпускания.
+pub fn hold<'a, M: 'a>(s: &'a str, on: bool) -> Element<'a, M> {
+    container(text(s).size(BODY).font(MEDIUM).color(INK))
+        .center_x(124)
+        .padding([13, 0])
+        .style(move |_| container::Style {
+            background: Some(ACCENT.into()),
+            border: border::rounded(26).width(if on { 4 } else { 0 }).color(TEXT),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+pub fn label<'a, M: 'a>(s: &'a str) -> Element<'a, M> {
+    text(s).size(BODY).font(MEDIUM).into()
+}
+
+pub fn input_style(_: &Theme, status: iced::widget::text_input::Status) -> iced::widget::text_input::Style {
+    let focused = matches!(status, iced::widget::text_input::Status::Focused { .. });
+    iced::widget::text_input::Style {
+        background: Color { a: 0.28, ..Color::BLACK }.into(),
+        border: border::rounded(14).width(1).color(if focused { ACCENT } else { LINE }),
+        icon: MUTED,
+        placeholder: MUTED,
+        value: TEXT,
+        selection: Color { a: 0.35, ..ACCENT },
+    }
+}
+
+struct Ring {
+    share: f32,
+}
+
+impl<M> canvas::Program<M> for Ring {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<canvas::Geometry> {
+        let mut f = canvas::Frame::new(renderer, bounds.size());
+        let c = f.center();
+        let r = bounds.width.min(bounds.height) / 2.0 - 4.0;
+        f.stroke(&canvas::Path::circle(c, r), canvas::Stroke::default().with_width(5.0).with_color(Color { a: 0.12, ..Color::WHITE }));
+        let share = self.share.clamp(0.0, 1.0);
+        if share > 0.004 {
+            let from = -std::f32::consts::FRAC_PI_2;
+            let arc = canvas::Path::new(|p| {
+                p.arc(canvas::path::Arc { center: c, radius: r, start_angle: iced::Radians(from), end_angle: iced::Radians(from + share * std::f32::consts::TAU) })
+            });
+            let color = if share > 0.9 { RED } else { ACCENT };
+            f.stroke(&arc, canvas::Stroke::default().with_width(5.0).with_color(color).with_line_cap(canvas::LineCap::Round));
+        }
+        vec![f.into_geometry()]
+    }
+}
+
+pub fn ring<'a, M: 'a>(name: &'a str, share: f32, note: String) -> Element<'a, M> {
+    let percent = text(format!("{:.0}%", share.clamp(0.0, 1.0) * 100.0)).size(BIG).font(LIGHT).color(TEXT);
+    let dial = iced::widget::stack![Canvas::new(Ring { share }).width(116).height(116), container(percent).center(116)];
+    card(column![title(name), dial, small(note)].spacing(14).align_x(Alignment::Center).width(Length::Fill)).into()
+}
+
+/// Уровень Wi-Fi: четыре столбика.
+struct Bars(u8);
+
+impl<M> canvas::Program<M> for Bars {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<canvas::Geometry> {
+        let mut f = canvas::Frame::new(renderer, bounds.size());
+        for i in 0..4u8 {
+            let h = 5.0 + 3.5 * i as f32;
+            let on = self.0 > [0, 30, 55, 75][i as usize];
+            let bar = canvas::Path::rounded_rectangle(Point::new(i as f32 * 5.5, bounds.height - h), iced::Size::new(3.5, h), 1.5.into());
+            f.fill(&bar, Color { a: if on { 1.0 } else { 0.25 }, ..TEXT });
+        }
+        vec![f.into_geometry()]
+    }
+}
+
+pub fn bars<'a, M: 'a>(signal: u8) -> Element<'a, M> {
+    Canvas::new(Bars(signal)).width(20).height(16).into()
+}
+
+struct Lock;
+
+impl<M> canvas::Program<M> for Lock {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<canvas::Geometry> {
+        let mut f = canvas::Frame::new(renderer, bounds.size());
+        f.translate(Vector::new(1.0, 1.0));
+        f.fill(&canvas::Path::rounded_rectangle(Point::new(0.0, 6.0), iced::Size::new(12.0, 8.5), 2.0.into()), MUTED);
+        let bow = canvas::Path::new(|p| {
+            p.move_to(Point::new(3.0, 6.5));
+            p.line_to(Point::new(3.0, 4.0));
+            p.bezier_curve_to(Point::new(3.0, 0.0), Point::new(9.0, 0.0), Point::new(9.0, 4.0));
+            p.line_to(Point::new(9.0, 6.5));
+        });
+        f.stroke(&bow, canvas::Stroke::default().with_width(1.6).with_color(MUTED));
+        vec![f.into_geometry()]
+    }
+}
+
+pub fn lock<'a, M: 'a>() -> Element<'a, M> {
+    Canvas::new(Lock).width(14).height(17).into()
+}
+
+/// Фон: тёплое и холодное пятна света на тёмном. Шум убирает полосы.
+pub fn backdrop(w: u32, h: u32) -> iced::widget::image::Handle {
+    let spots = [
+        (0.10, 0.30, 0.55, [154.0, 132.0, 80.0], 0.42),
+        (0.95, 0.42, 0.62, [46.0, 104.0, 168.0], 0.52),
+        (0.05, 0.95, 0.42, [154.0, 132.0, 80.0], 0.18),
+        (0.85, 1.00, 0.45, [46.0, 104.0, 168.0], 0.26),
+    ];
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    let mut seed = 0x9E37_79B9u32;
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+            let mut c = [7.0, 8.0, 13.0];
+            for (sx, sy, r, color, power) in spots {
+                let d = ((u - sx).powi(2) + ((v - sy) * 0.7).powi(2)).sqrt() / r;
+                let t = (1.0 - d).max(0.0);
+                let a = t * t * (3.0 - 2.0 * t) * power;
+                for i in 0..3 {
+                    c[i] += (color[i] - c[i]) * a;
+                }
+            }
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let noise = (seed & 0xFF) as f32 / 255.0;
+            px.extend(c.map(|v: f32| (v + noise) as u8));
+            px.push(255);
+        }
+    }
+    iced::widget::image::Handle::from_rgba(w, h, px)
+}
+

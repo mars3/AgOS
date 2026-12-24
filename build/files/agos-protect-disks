@@ -1,0 +1,38 @@
+#!/sbin/openrc-run
+# Пробная версия работает с флешки. Все остальные диски ядро переводит в
+# режим только для чтения, поэтому Windows не изменит даже root.
+
+description="Чужие диски только для чтения"
+
+depend() {
+	need sysfs devfs
+	after udev-settle modules
+}
+
+start() {
+	root=$(mountpoint -d /)
+	own=
+	for part in /sys/block/*/*/dev; do
+		[ "$(cat "$part" 2>/dev/null)" = "$root" ] || continue
+		own=${part%/*/dev}
+		own=${own##*/}
+	done
+	if [ -z "$own" ]; then
+		eerror "не найден диск AgOS, остальные не тронуты"
+		return 1
+	fi
+	for disk in /sys/block/*; do
+		name=${disk##*/}
+		case "$name" in "$own"|loop*|ram*|zram*|dm-*|sr*|fd*) continue ;; esac
+		for dev in "/dev/$name" "$disk/$name"*; do
+			dev=/dev/${dev##*/}
+			[ -b "$dev" ] && blockdev --setro "$dev"
+		done
+		einfo "только для чтения: $name"
+	done
+	# Настройки загрузки в прошивке ПК тоже не трогаем.
+	if mountpoint -q /sys/firmware/efi/efivars; then
+		mount -o remount,ro /sys/firmware/efi/efivars
+	fi
+	return 0
+}

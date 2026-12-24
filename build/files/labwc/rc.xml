@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <core><decoration>server</decoration></core>
+  <!-- Меню и сочетания labwc выключены: на экране одно окно. -->
+  <keyboard><keybind key="A-F24"><action name="None"/></keybind></keyboard>
+  <mouse><context name="Root"><mousebind button="Right" action="Press"><action name="None"/></mousebind></context></mouse>
+</labwc_config>

@@ -25,14 +25,54 @@ ensure_toolroot() {
 	cp /etc/resolv.conf "$tool/etc/resolv.conf"
 }
 
-bind_work() {
-	tool="$1"
-	mkdir -p "$tool/work"
-	if ! mountpoint -q "$tool/work"; then
-		mount --bind "$AGOS_ROOT" "$tool/work"
-	fi
+# Рабочая папка лежит внутри корня сборки обычным каталогом, поэтому
+# репозиторий в chroot не подключается. Прежние сборки подключали его целиком
+# и не отключали: тогда rm -rf .build стирал и репозиторий. Снимаем остаток.
+mounts_under() {
+	python3 - "$1" <<'PY'
+import os
+import re
+import sys
+
+top = os.path.realpath(sys.argv[1])
+points = []
+with open("/proc/self/mountinfo", encoding="utf-8") as f:
+    for line in f:
+        point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split(" ")[4])
+        if point == top or point.startswith(top + "/"):
+            points.append(point)
+for point in reversed(points):
+    print(point)
+PY
+}
+
+# Список читается заново после каждого umount: при общем распространении
+# подключений (обычный Ubuntu) одно снятие убирает сразу несколько.
+drop_mounts() {
+	dir="$1"
+	while point=$(mounts_under "$dir" | head -n 1) && [ -n "$point" ]; do
+		umount "$point" || die "не отключается $point, папку $dir не удалять"
+	done
+	points=$(mounts_under "$dir") || die "не читается список подключений, папку $dir не удалять"
+	[ -z "$points" ] || die "внутри $dir остались подключения, папку не удалять"
+}
+
+# Команда в корне сборки. Все подключения живут в отдельном пространстве
+# имён и исчезают вместе с командой, поэтому забыть их снять нельзя.
+# Корень подключён сам к себе: иначе скрипты пакетов apk не запускаются.
+in_tool() {
+	unshare --mount --propagation private /bin/sh -c '
+		set -e
+		tool=$1
+		shift
+		mount --bind "$tool" "$tool"
+		cd "$tool"
+		mount -t proc proc proc
+		mount --rbind /dev dev
+		exec chroot . "$@"
+	' sh "$TOOL" "$@"
 }
 
 tool_sh() {
-	chroot "$TOOL" /bin/sh -c "export PATH=/usr/sbin:/usr/bin:/sbin:/bin; $*"
+	in_tool /bin/sh -c "export PATH=/usr/sbin:/usr/bin:/sbin:/bin; $*"
 }
