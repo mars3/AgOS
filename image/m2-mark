@@ -1,0 +1,110 @@
+#!/bin/sh
+# Печатает на консоль, что слот, данные и квота на месте. Паролей здесь нет.
+
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+dmesg -n 1 2>/dev/null || true
+exec >/dev/console 2>/dev/console
+
+mount -o remount,ro / 2>/dev/null || true
+
+part_by_label() {
+	label="$1"
+	for ue in /sys/class/block/*/uevent; do
+		[ -f "$ue" ] || continue
+		name=$(sed -n 's/^PARTNAME=//p' "$ue")
+		[ "$name" = "$label" ] || continue
+		dev=$(sed -n 's/^DEVNAME=//p' "$ue")
+		[ -n "$dev" ] || continue
+		echo "/dev/$dev"
+		return 0
+	done
+	return 1
+}
+
+field() {
+	mp="$1"
+	col="$2"
+	awk -v mp="$mp" -v col="$col" '$2 == mp { print $col; exit }' /proc/mounts
+}
+
+ok=1
+say() {
+	echo "$1"
+}
+
+root_type=$(field / 3)
+root_opts=$(field / 4)
+home_src=$(field /home 1)
+home_opts=$(field /home 4)
+var_src=$(field /var 1)
+var_opts=$(field /var 4)
+models_opts=$(field /var/agos/models 4)
+etc_type=$(field /etc 3)
+
+say "AgOS M2"
+if [ "$root_type" = squashfs ] && printf '%s' "$root_opts" | grep -Eq '(^|,)ro(,|$)'; then
+	say "root_ro=yes"
+else
+	say "root_ro=no"
+	ok=0
+fi
+if [ "$etc_type" = overlay ]; then
+	say "etc_overlay=yes"
+else
+	say "etc_overlay=no"
+	ok=0
+fi
+if [ "$home_src" = /dev/mapper/agos-data ] && echo "$home_opts" | grep -q '@home'; then
+	say "home_subvol=yes"
+	say "data_mapper=yes"
+else
+	say "home_subvol=no"
+	say "data_mapper=no"
+	ok=0
+fi
+if [ "$var_src" = /dev/mapper/agos-data ] && echo "$var_opts" | grep -q '@var'; then
+	say "var_subvol=yes"
+else
+	say "var_subvol=no"
+	ok=0
+fi
+if echo "$models_opts" | grep -q '@models'; then
+	say "models_subvol=yes"
+else
+	say "models_subvol=no"
+	ok=0
+fi
+
+qgroup_out=$(btrfs qgroup show -r --raw /var/agos/models 2>&1 || true)
+if printf '%s\n' "$qgroup_out" | grep -q 12884901888; then
+	say "models_quota=12884901888"
+else
+	say "models_quota=missing"
+	printf '%s\n' "$qgroup_out"
+	ok=0
+fi
+
+modprobe -q squashfs || true
+bdev=$(part_by_label agos-b || true)
+mkdir -p /tmp/slot-b
+if [ -n "$bdev" ] && mount -t squashfs -o ro "$bdev" /tmp/slot-b 2>/dev/null; then
+	if grep -q 'MILESTONE=M2' /tmp/slot-b/etc/agos-release 2>/dev/null; then
+		say "slot_b=system"
+	else
+		say "slot_b=bad"
+		ok=0
+	fi
+	umount /tmp/slot-b
+else
+	say "slot_b=unmounted"
+	ok=0
+fi
+
+if [ "$ok" = 1 ]; then
+	say "AGOS_M2_OK"
+else
+	say "AGOS_M2_BAD"
+	echo "--- /proc/mounts ---"
+	cat /proc/mounts
+fi
+exit 0

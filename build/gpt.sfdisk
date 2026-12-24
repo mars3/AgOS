@@ -1,3 +1,5 @@
 label: gpt
-,512MiB,U,*
-,,L
+size=512MiB, type=U, bootable
+size=4GiB, type=L
+size=4GiB, type=L
+type=L

@@ -1,0 +1,251 @@
+#!/bin/busybox sh
+# Ранняя загрузка AgOS: слот squashfs только для чтения, LUKS2, подтома btrfs, overlay /etc.
+# В initramfs нет симлинков applets, пока busybox их не поставит.
+# Пароль в журнал и на экран не пишется. В образе его нет: первый запуск задаёт его сам.
+
+/bin/busybox --install -s
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /run /dev/mapper /mnt/data /newroot /run/lock /run/cryptsetup
+mount -t tmpfs -o mode=0755 tmpfs /run
+
+exec >/dev/console 2>/dev/console </dev/console
+echo "AgOS M2: initramfs"
+
+modprobe -q virtio_pci || true
+modprobe -q virtio_blk || true
+modprobe -q virtio_scsi || true
+modprobe -q dm-mod || true
+modprobe -q dm-crypt || true
+modprobe -q squashfs || true
+modprobe -q btrfs || true
+modprobe -q overlay || true
+modprobe -q aesni-intel || true
+modprobe -q nls_ascii || true
+modprobe -q nls_cp437 || true
+modprobe -q nls_iso8859-1 || true
+modprobe -q nls_utf8 || true
+modprobe -q vfat || true
+
+fail() {
+	echo "AgOS: $*"
+	echo "AgOS: загрузка остановлена"
+	sleep 2
+	reboot -f
+	sleep 5
+	poweroff -f
+	exit 1
+}
+
+disk_of() {
+	name=${1#/dev/}
+	if [ -e "/sys/class/block/$name/partition" ]; then
+		base=$(readlink -f "/sys/class/block/$name")
+		basename "$(dirname "$base")"
+	else
+		printf '%s\n' "$name"
+	fi
+}
+
+find_disks() {
+	rm -rf /run/disks
+	mkdir -p /run/disks
+	for ue in /sys/class/block/*/uevent; do
+		[ -f "$ue" ] || continue
+		dev=$(sed -n 's/^DEVNAME=//p' "$ue")
+		[ -n "$dev" ] || continue
+		case "$dev" in
+		loop*|ram*|fd*|sr*) continue ;;
+		esac
+		disk=$(disk_of "/dev/$dev")
+		label=$(sed -n 's/^PARTNAME=//p' "$ue")
+		mkdir -p "/run/disks/$disk"
+		if [ -n "$label" ]; then
+			printf '%s\n' "$dev" > "/run/disks/$disk/$label"
+		fi
+	done
+	agos_n=0
+	agos_disk=
+	for dir in /run/disks/*; do
+		[ -d "$dir" ] || continue
+		if [ -f "$dir/agos-a" ] && [ -f "$dir/agos-b" ]; then
+			agos_n=$((agos_n + 1))
+			agos_disk=$(basename "$dir")
+		fi
+	done
+}
+
+i=0
+agos_n=0
+while [ "$i" -lt 80 ]; do
+	find_disks
+	[ "$agos_n" -eq 1 ] && break
+	sleep 0.1
+	i=$((i + 1))
+done
+[ "$agos_n" -eq 1 ] || fail "дисков с копиями системы: $agos_n"
+[ -f "/run/disks/$agos_disk/agos-data" ] || fail "нет раздела agos-data"
+[ -f "/run/disks/$agos_disk/ESP" ] || fail "нет ESP"
+data=/dev/$(cat "/run/disks/$agos_disk/agos-data")
+esp=/dev/$(cat "/run/disks/$agos_disk/ESP")
+
+command -v blockdev >/dev/null 2>&1 || fail "нет blockdev"
+foreign=0
+for ue in /sys/class/block/*/uevent; do
+	[ -f "$ue" ] || continue
+	dev=$(sed -n 's/^DEVNAME=//p' "$ue")
+	[ -n "$dev" ] || continue
+	case "$dev" in
+	loop*|ram*|fd*|sr*) continue ;;
+	esac
+	disk=$(disk_of "/dev/$dev")
+	[ "$disk" = "$agos_disk" ] && continue
+	blockdev --setro "/dev/$dev" || fail "не закрыт чужой диск $dev"
+	foreign=$((foreign + 1))
+done
+echo "AGOS_FOREIGN_RO=$foreign"
+
+slot=a
+mode=normal
+vmlinuz_sha=
+initrd_sha=
+for arg in $(cat /proc/cmdline); do
+	case "$arg" in
+	agos.slot=*) slot=${arg#agos.slot=} ;;
+	agos.vmlinuz_sha256=*) vmlinuz_sha=${arg#agos.vmlinuz_sha256=} ;;
+	agos.initrd_sha256=*) initrd_sha=${arg#agos.initrd_sha256=} ;;
+	esac
+done
+
+mkdir -p /esp
+mount -t vfat -o ro "$esp" /esp || fail "монтирование ESP"
+check_hash() {
+	file="$1"
+	expect="$2"
+	[ -n "$expect" ] || fail "в командной строке нет хеша $file"
+	got=$(sha256sum "$file" | awk '{ print $1; exit }')
+	[ "$got" = "$expect" ] || fail "хеш не совпал: $file"
+}
+case "$slot" in
+a|safe) bootdir=/esp/a ;;
+b) bootdir=/esp/b ;;
+*) fail "неизвестный слот $slot" ;;
+esac
+check_hash "$bootdir/vmlinuz" "$vmlinuz_sha"
+check_hash "$bootdir/initramfs" "$initrd_sha"
+umount /esp
+
+case "$slot" in
+a) slot_label=agos-a ;;
+b) slot_label=agos-b ;;
+safe)
+	slot_label=agos-a
+	mode=safe
+	;;
+esac
+slot_dev=/dev/$(cat "/run/disks/$agos_disk/$slot_label")
+dmesg -n 1 2>/dev/null || true
+echo "AGOS_HASH_OK"
+echo "AGOS_SLOT=$slot"
+echo "AGOS_MODE=$mode"
+sleep 1
+
+fresh=0
+if ! cryptsetup isLuks "$data" >/dev/null 2>&1; then
+	fresh=1
+	echo "AGOS_ASK_NEW_PASSPHRASE"
+	printf 'AgOS: придумайте пароль раздела данных: '
+	read -rs pass
+	printf '\n'
+	echo "AGOS_ASK_CONFIRM"
+	printf 'AgOS: повторите пароль: '
+	read -rs pass2
+	printf '\n'
+	[ "$pass" = "$pass2" ] || fail "пароли не совпали"
+	unset pass2
+	[ "${#pass}" -ge 8 ] || fail "пароль короче 8 знаков"
+	printf '%s' "$pass" | cryptsetup luksFormat --type luks2 --sector-size 512 \
+		--pbkdf argon2id --pbkdf-memory 65536 --pbkdf-parallel 1 --iter-time 200 \
+		--uuid a605da7a-1111-4250-8000-0000000000d2 \
+		--batch-mode --label agos-data --key-file=- "$data" || fail "не создан раздел данных"
+	printf '%s' "$pass" | cryptsetup open --batch-mode --disable-keyring --key-file=- "$data" agos-data \
+		|| fail "раздел данных не открыт"
+else
+	echo "AGOS_ASK_PASSPHRASE"
+	ok=0
+	try=0
+	while [ "$try" -lt 3 ]; do
+		printf 'AgOS: пароль раздела данных: '
+		read -rs pass
+		printf '\n'
+		if printf '%s' "$pass" | cryptsetup open --batch-mode --disable-keyring --key-file=- "$data" agos-data; then
+			ok=1
+			break
+		fi
+		echo "AgOS: пароль не подошёл"
+		try=$((try + 1))
+	done
+	unset pass
+	[ "$ok" = 1 ] || fail "раздел данных не открыт"
+fi
+echo "AgOS M2: раздел данных открыт"
+
+if ! mount -t btrfs /dev/mapper/agos-data /mnt/data 2>/dev/null; then
+	echo "AgOS M2: первая разметка btrfs"
+	mkfs.btrfs -f -L agos-data /dev/mapper/agos-data || fail "mkfs.btrfs"
+	mount -t btrfs /dev/mapper/agos-data /mnt/data || fail "монтирование данных"
+fi
+
+if ! btrfs subvolume list /mnt/data | grep -q 'path @home$'; then
+	btrfs subvolume create /mnt/data/@home || fail "подтом @home"
+fi
+if ! btrfs subvolume list /mnt/data | grep -q 'path @var$'; then
+	btrfs subvolume create /mnt/data/@var || fail "подтом @var"
+fi
+if ! btrfs subvolume list /mnt/data | grep -q 'path @models$'; then
+	btrfs subvolume create /mnt/data/@models || fail "подтом @models"
+fi
+mkdir -p /mnt/data/@var/agos/models /mnt/data/@var/agos/etc-upper \
+	/mnt/data/@var/agos/etc-work /mnt/data/@var/agos/etc-lower \
+	/mnt/data/@home
+
+btrfs quota enable /mnt/data 2>/dev/null || true
+models_id=$(btrfs subvolume list /mnt/data | awk '/path @models$/ { print $2; exit }')
+[ -n "$models_id" ] || fail "нет номера подтома моделей"
+btrfs qgroup limit 12G "0/$models_id" /mnt/data || fail "квота моделей"
+umount /mnt/data
+
+mount -t squashfs -o ro "$slot_dev" /newroot || fail "монтирование слота"
+mkdir -p /newroot/home /newroot/var /newroot/dev /newroot/proc /newroot/sys /newroot/run /newroot/tmp
+mount -t btrfs -o subvol=@home,rw,noatime /dev/mapper/agos-data /newroot/home || fail "монтирование /home"
+mount -t btrfs -o subvol=@var,rw,noatime /dev/mapper/agos-data /newroot/var || fail "монтирование /var"
+mkdir -p /newroot/var/agos/models
+mount -t btrfs -o subvol=@models,rw,noatime /dev/mapper/agos-data /newroot/var/agos/models || fail "монтирование моделей"
+
+mkdir -p /newroot/var/agos/etc-upper /newroot/var/agos/etc-work /newroot/var/agos/etc-lower
+mount --bind /newroot/etc /newroot/var/agos/etc-lower || fail "нижний слой /etc"
+mount -t overlay overlay \
+	-o lowerdir=/newroot/var/agos/etc-lower,upperdir=/newroot/var/agos/etc-upper,workdir=/newroot/var/agos/etc-work \
+	/newroot/etc || fail "overlay /etc"
+
+if [ "$fresh" = 1 ]; then
+	digest=$(printf '%s' "$pass" | chroot /newroot /bin/busybox cryptpw -P 0 -m sha512) || fail "хеш пароля"
+	unset pass
+	awk -F: -v d="$digest" 'BEGIN{OFS=":"} $1=="root"{$2=d} {print}' /newroot/etc/shadow > /run/shadow \
+		|| fail "пароль root"
+	cat /run/shadow > /newroot/etc/shadow || fail "пароль root"
+	rm -f /run/shadow
+	unset digest
+	grep -q '^root:[$]6[$]' /newroot/etc/shadow || fail "пароль root не записан"
+fi
+
+mount -t tmpfs -o mode=0755 tmpfs /newroot/run
+mount --move /dev /newroot/dev
+mount --move /proc /newroot/proc
+mount --move /sys /newroot/sys
+echo "AgOS M2: корень только для чтения"
+exec switch_root /newroot /sbin/init
+fail "switch_root"

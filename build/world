@@ -1,4 +1,6 @@
 alpine-base
 linux-lts
-e2fsprogs
 systemd-boot
+cryptsetup
+btrfs-progs
+blkid

@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "build" / "out" / "serial.log"
-IMAGE = ROOT / "build" / "out" / "agos.img"
+IMAGE = ROOT / "build" / "out" / "agos-m1.img"
 
 
 def fail(message: str) -> None:
@@ -26,9 +26,10 @@ def fail(message: str) -> None:
 
 def main() -> None:
     if not IMAGE.is_file():
-        fail("нет build/out/agos.img")
+        fail(f"нет {IMAGE}")
     env = os.environ.copy()
     env["AGOS_BOOT_CHECK"] = "1"
+    env["AGOS_IMAGE"] = str(IMAGE)
     proc = subprocess.Popen(
         ["build/run.sh"],
         cwd=ROOT,

@@ -1,0 +1,4 @@
+/sbin/cryptsetup
+/sbin/mkfs.btrfs
+/sbin/btrfs
+/sbin/blkid

@@ -22,6 +22,9 @@ REQUIRED = [
     "docs/adr/0008-language.md",
     "docs/adr/0009-signing.md",
     "docs/adr/0010-shell-and-prototype.md",
+    "docs/adr/0011-m1-image.md",
+    "docs/adr/0012-m2-slots.md",
+    "docs/adr/0013-m3-boot-counter.md",
     "docs/architecture.md",
     "docs/threat-model.md",
     "docs/secure-boot.md",
@@ -40,6 +43,8 @@ PHRASES = {
     "docs/adr/0008-language.md": "Rust",
     "docs/adr/0009-signing.md": "BEGIN PRIVATE KEY",
     "docs/adr/0010-shell-and-prototype.md": "prototype/",
+    "docs/adr/0012-m2-slots.md": "LUKS2",
+    "docs/adr/0013-m3-boot-counter.md": "UKI",
 }
 
 PRIVATE_MARKERS = (
@@ -66,7 +71,7 @@ def main() -> None:
         if not path.is_file():
             fail(f"нет файла {rel}")
         text = path.read_text(encoding="utf-8")
-        if rel.startswith("docs/adr/000") and "Статус: принято" not in text:
+        if rel.startswith("docs/adr/00") and "Статус: принято" not in text:
             fail(f"{rel} без статуса решения")
         phrase = PHRASES.get(rel)
         if phrase and phrase not in text:
