@@ -14,8 +14,10 @@ done
 [ -n "$slot" ] || exit 1
 [ ! -e /run/agos-boot-ok ] || exit 0
 
+# Состояние службы networkmanager не годится: без сети OpenRC считает её
+# неактивной, и ноутбук без Wi‑Fi не отметил бы ни одной загрузки.
 works() {
-	pidof agos-shell > /dev/null && pidof labwc > /dev/null && rc-service -q networkmanager status
+	pidof agos-shell > /dev/null && pidof labwc > /dev/null && pidof NetworkManager > /dev/null
 }
 
 if [ "$1" = --now ]; then
