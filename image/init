@@ -298,6 +298,9 @@ mount -t tmpfs -o nosuid,nodev,mode=1777 tmp /sysroot/tmp
 
 touch /tmp/plugged
 wait
+# Дальше отвечает сама система: попытку вернёт agos-health, когда экран заработает.
+# Делается до переноса /dev, /sys и /run: счётчик ищется через них.
+[ -z "$restored" ] || set_tries "$disk" "$slot" +0-1
 for dir in dev sys run proc; do
 	mount -o move "/$dir" "/sysroot/$dir"
 done
@@ -309,7 +312,5 @@ if [ -n "$first" ]; then
 	sync
 fi
 unset password reply
-# Дальше отвечает сама система: попытку вернёт agos-health, когда экран заработает.
-[ -z "$restored" ] || set_tries "$disk" "$slot" +0-1
 chroot /sysroot /bin/dmesg -n 4
 exec switch_root /sysroot /sbin/init
