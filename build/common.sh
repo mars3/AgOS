@@ -25,12 +25,36 @@ ensure_toolroot() {
 	cp /etc/resolv.conf "$tool/etc/resolv.conf"
 }
 
-bind_work() {
-	tool="$1"
-	mkdir -p "$tool/work"
-	if ! mountpoint -q "$tool/work"; then
-		mount --bind "$AGOS_ROOT" "$tool/work"
-	fi
+# Рабочая папка лежит внутри корня сборки обычным каталогом, поэтому
+# репозиторий в chroot не подключается. Прежние сборки подключали его целиком
+# и не отключали: тогда rm -rf .build стирал и репозиторий. Снимаем остаток.
+mounts_under() {
+	python3 - "$1" <<'PY'
+import os
+import re
+import sys
+
+top = os.path.realpath(sys.argv[1])
+points = []
+with open("/proc/self/mountinfo", encoding="utf-8") as f:
+    for line in f:
+        point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split(" ")[4])
+        if point == top or point.startswith(top + "/"):
+            points.append(point)
+for point in reversed(points):
+    print(point)
+PY
+}
+
+drop_mounts() {
+	dir="$1"
+	points=$(mounts_under "$dir")
+	[ -n "$points" ] || return 0
+	while read -r point; do
+		umount "$point" || die "не отключается $point, папку $dir не удалять"
+	done <<< "$points"
+	points=$(mounts_under "$dir")
+	[ -z "$points" ] || die "внутри $dir остались подключения, папку не удалять"
 }
 
 tool_sh() {

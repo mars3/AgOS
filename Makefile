@@ -1,7 +1,7 @@
 # AgOS, этап 1. Закрыты вехи M0 и M1.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m1-check image run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: m0-check m1-check build-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
@@ -11,6 +11,17 @@ m1-check: image
 
 image:
 	build/image.sh
+
+# Перейти на свежие версии пакетов Alpine. Меняет packages.lock.
+lock:
+	build/lock.sh
+
+# Удалить сборку. Скачанные пакеты в .packages остаются.
+clean:
+	build/clean.sh
+
+build-check:
+	python3 tests/test_build.py
 
 run:
 	build/run.sh

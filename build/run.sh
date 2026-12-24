@@ -12,8 +12,10 @@ IMG="$AGOS_ROOT/build/out/agos.img"
 [ -f "$IMG" ] || die "нет $IMG, сначала: make image"
 
 TOOL="${AGOS_TOOLROOT:-$AGOS_ROOT/.build/alpine}"
+drop_mounts "$TOOL/work"
+drop_mounts "$TOOL/dev/kvm"
 ensure_toolroot "$TOOL"
-bind_work "$TOOL"
+mkdir -p "$TOOL/work"
 if [ ! -x "$TOOL/usr/bin/qemu-system-x86_64" ]; then
 	echo "agos: QEMU в корень сборки"
 	tool_sh "apk add --no-cache qemu-system-x86_64 ovmf" || true
@@ -26,22 +28,24 @@ if [ ! -e "$TOOL/dev/kvm" ]; then
 	mkdir -p "$TOOL/dev"
 	touch "$TOOL/dev/kvm"
 fi
-if ! mountpoint -q "$TOOL/dev/kvm"; then
-	mount --bind /dev/kvm "$TOOL/dev/kvm"
-fi
+trap 'umount "$TOOL/dev/kvm" 2>/dev/null || true' EXIT
+mount --bind /dev/kvm "$TOOL/dev/kvm"
 
-install -m 0644 "$TOOL/usr/share/OVMF/OVMF_VARS.fd" "$AGOS_ROOT/build/out/ovmf-vars.fd"
+install -m 0644 "$TOOL/usr/share/OVMF/OVMF_VARS.fd" "$TOOL/work/ovmf-vars.fd"
+# Жёсткая ссылка: QEMU видит тот же файл образа без подключения репозитория.
+ln -f "$IMG" "$TOOL/work/agos.img" || die "корень сборки должен быть на том же диске, что и образ"
 
 serial_args="-nographic"
 timeout_args=()
 if [ "${AGOS_BOOT_CHECK:-}" = 1 ]; then
-	rm -f "$AGOS_ROOT/build/out/serial.log"
-	serial_args="-display none -monitor none -serial file:/work/build/out/serial.log"
+	: > "$AGOS_ROOT/build/out/serial.log"
+	ln -f "$AGOS_ROOT/build/out/serial.log" "$TOOL/work/serial.log"
+	serial_args="-display none -monitor none -serial file:/work/serial.log"
 	timeout_args=(timeout 180)
 fi
 
-# Образ лежит на /work, прошивка — в корне Alpine.
-exec "${timeout_args[@]}" chroot "$TOOL" /usr/bin/qemu-system-x86_64 \
+# Образ лежит на /work, прошивка — в корне Alpine. Без exec: нужен trap.
+"${timeout_args[@]}" chroot "$TOOL" /usr/bin/qemu-system-x86_64 \
 	-machine q35,accel=kvm \
 	-cpu host \
 	-m 2048 \
@@ -49,6 +53,6 @@ exec "${timeout_args[@]}" chroot "$TOOL" /usr/bin/qemu-system-x86_64 \
 	-no-reboot \
 	$serial_args \
 	-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
-	-drive if=pflash,format=raw,file=/work/build/out/ovmf-vars.fd \
-	-drive if=none,id=hd,format=raw,file=/work/build/out/agos.img \
+	-drive if=pflash,format=raw,file=/work/ovmf-vars.fd \
+	-drive if=none,id=hd,format=raw,file=/work/agos.img \
 	-device virtio-blk-pci,drive=hd
