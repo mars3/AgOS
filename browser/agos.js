@@ -2,6 +2,11 @@
 
 // Вид берётся из /usr/share/agos/browser/chrome.
 pref("toolkit.legacyUserProfileCustomizations.stylesheets", true, locked);
+// Системные цвета меню и выделения. Светлым сайтам остаются обычные.
+pref("ui.menu.dark", "#181a20");
+pref("ui.menutext.dark", "#f1f1f6");
+pref("ui.selecteditem.dark", "#2d2f37");
+pref("ui.selecteditemtext.dark", "#f1f1f6");
 pref("browser.nova.enabled", false);
 pref("browser.tabs.inTitlebar", 1);
 pref("browser.uidensity", 0);

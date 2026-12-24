@@ -44,7 +44,7 @@ jobs:
         run: |
           sudo cat build/out/console.log || true
           pip install -q pillow
-          for name in password listening screen answer; do
+          for name in password listening screen answer browser; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
       - run: |
@@ -67,6 +67,7 @@ jobs:
             listening.png
             answer.png
             screen.png
+            browser.png
           retention-days: 90
       # Alpine не хранит старые версии: без этих файлов образ не собрать заново.
       - uses: actions/upload-artifact@v7

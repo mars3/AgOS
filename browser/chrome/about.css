@@ -14,6 +14,7 @@
 /* Настройки: реклама нового вида, предложение стать браузером по умолчанию и
    «управляется организацией». Политики здесь задаёт сама AgOS. */
 .settings-redesign-promo,
-setting-group[groupid="defaultBrowser"],
+setting-group[groupid^="defaultBrowser"],
+setting-group:has(#isNotDefaultPane),
 #policies-container-content { display: none !important; }
 table, tr, th, td { border-color: var(--agos-line) !important; }

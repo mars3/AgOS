@@ -299,6 +299,62 @@ def assistant(vm: Machine) -> None:
     vm.monitor("screendump /work/answer.ppm")
 
 
+def browser(vm: Machine) -> None:
+    """Браузер в сеансе человека рядом с моделью: страница, загрузка, границы доступа."""
+    site = OUT / "site"
+    site.mkdir(exist_ok=True)
+    (site / "index.html").write_text(
+        "<!doctype html><meta charset=utf-8><title>Проверка</title><h1>Страница открылась</h1><p>AgOS, қазақша, русский, English</p>",
+        encoding="utf-8",
+    )
+    (site / "file.bin").write_text(MARKER + "\n")
+    seen: list[str] = []
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_: object) -> None:
+            seen.append(self.path)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(site)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def wait_for(path: str, seconds: int) -> None:
+        deadline = time.time() + seconds
+        while path not in seen:
+            assert time.time() < deadline, f"браузер не запросил {path}:\n" + vm.run("cat /tmp/browser.log; dmesg | tail")[1]
+            time.sleep(1)
+
+    url = f"http://10.0.2.2:{server.server_port}"
+    session = "export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0; exec agos-browser"
+    try:
+        vm.ok(f"echo '{session} \"$@\"' > /tmp/web")
+        vm.run(f"(su -s /bin/sh agos /tmp/web {url}/ > /tmp/browser.log 2>&1 &)")
+        wait_for("/", 90)
+        time.sleep(15)
+        vm.monitor("screendump /work/browser.ppm")
+        vm.ok(f"timeout 30 su -s /bin/sh agos /tmp/web {url}/file.bin")
+        wait_for("/file.bin", 30)
+        time.sleep(5)
+    finally:
+        server.shutdown()
+    # Папка «Загрузки» единственная с этим файлом. Кириллицу в консоль не набираем.
+    assert vm.ok("cat /home/agos/*/file.bin") == MARKER + "\n", "загрузка не дошла до папки человека"
+    vm.ok("pgrep -o firefox-esr > /tmp/pid && test -d /proc/$(cat /tmp/pid)/root/usr")
+    inside = "/proc/$(cat /tmp/pid)/root"
+    for path in ("/home/agos/note", "/run/agos", "/run/seatd.sock", "/var/agos"):
+        vm.ok(f"test -e {path}")
+        vm.refused(f"test -e {inside}{path}")
+    vm.refused(f"touch {inside}/usr/x")
+    assert "CapEff:\t0000000000000000" in vm.ok("cat /proc/$(cat /tmp/pid)/status"), "у браузера остались права"
+    filters = vm.ok("for p in $(pgrep -f isForBrowser); do grep ^Seccomp: /proc/$p/status; done").split("\n")[:-1]
+    assert filters and set(filters) == {"Seccomp:\t2"}, f"страницы без песочницы: {filters}"
+    # Модель и диктовка живы и отвечают рядом с открытым браузером.
+    code, answer = vm.run("su -s /bin/sh agos -c 'agos-ask Привет'".replace("Привет", "Hello"), 120)
+    assert code == 0, f"ИИ не ответил рядом с браузером: {answer}"
+    print(vm.run("free -m; ps -o user,rss,args | grep -e firefox -e llama -e agos- | cut -c1-110; du -sm /home/agos")[1])
+    vm.refused("dmesg | grep -i 'out of memory'")
+    vm.ok("pkill -o firefox-esr")
+
+
 def first_run() -> None:
     with Machine("первый запуск, копия A") as vm:
         vm.expect("Новый пароль:", 120)
@@ -342,6 +398,7 @@ def first_run() -> None:
         dictation(vm)
         vm.monitor("screendump /work/screen.ppm")
         assistant(vm)
+        browser(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")

@@ -2,7 +2,15 @@ name: Браузер
 
 on:
   push:
-    branches: [claude/project-thread-eyyxbr]
+    branches: [main]
+  pull_request:
+    paths:
+      - browser/**
+      - style/**
+      - build/browser.py
+      - tests/*browser*
+      - .github/workflows/browser.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,7 +29,8 @@ jobs:
           persist-credentials: false
       # Ubuntu не даёт обычным программам пространства имён, а в AgOS они есть.
       - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
-      - run: tests/browser_alpine.sh
+      - run: make browser-check
+      # Снимки в журнале: base64 -d вернёт картинку.
       - if: always()
         run: |
           cd .build/browser/shots

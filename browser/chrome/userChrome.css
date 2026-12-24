@@ -24,6 +24,11 @@
   --toolbar-field-text-color-focus: var(--agos-text) !important;
   --urlbar-border-radius: var(--agos-radius-field) !important;
   --urlbar-min-height: 36px !important;
+  --urlbarview-background-color-selected: var(--agos-surface-selected) !important;
+  --urlbarview-background-color-hover: var(--agos-surface-hover) !important;
+  --urlbarview-text-color-selected: var(--agos-text) !important;
+  /* Пустая вкладка, пока страница не пришла. */
+  --tabpanel-background-color: var(--agos-bg) !important;
   --urlbar-box-background-color: var(--agos-surface) !important;
   --urlbar-box-background-color-hover: var(--agos-surface-hover) !important;
 
@@ -67,6 +72,9 @@ menupopup, panel {
 menupopup {
   appearance: none !important;
   --panel-background: var(--agos-surface) !important;
+  --panel-background-color: var(--agos-surface) !important;
+  --panel-border-color: var(--agos-line) !important;
+  --panel-border-radius: var(--agos-radius-field) !important;
   background-color: transparent !important;
 }
 menupopup > :is(menuitem, menu) {

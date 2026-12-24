@@ -61,5 +61,7 @@
   --panel-menuitem-border-radius: 10px !important;
 }
 
-/* «О программе»: призывы от имени Mozilla под чужим именем были бы неправдой. */
-#communityDesc, #contributeDesc { display: none !important; }
+/* «О программе»: призывы и условия Mozilla относятся к Firefox, а не к этой сборке.
+   Список лицензий остаётся. */
+#communityDesc, #contributeDesc,
+.bottom-link:not([href="about:license"]) { display: none !important; }

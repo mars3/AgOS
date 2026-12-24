@@ -27,3 +27,9 @@ libggml-cpu
 alsa-utils
 sof-firmware
 llama-server
+firefox-esr
+icu-data-full
+font-liberation
+gtk+3.0-lang
+adwaita-icon-theme
+bubblewrap
