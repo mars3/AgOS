@@ -18,3 +18,7 @@ mesa-gbm
 mesa-gles
 xkeyboard-config
 doas
+whisper.cpp-libs
+libggml-cpu
+alsa-utils
+sof-firmware

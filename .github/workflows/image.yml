@@ -51,13 +51,13 @@ jobs:
       # Rufus открывает такой zip сам, распаковывать не нужно.
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image
+          name: agos-image-0.2
           path: agos.img
           retention-days: 14
           compression-level: 6
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-info
+          name: agos-image-0.2-info
           path: |
             agos.sha256
             screen.png

@@ -71,7 +71,7 @@ EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M1
-VERSION=пробная 0.1
+VERSION=пробная 0.2
 ROOT_UUID=$ROOT_UUID
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
@@ -129,6 +129,8 @@ auth-polkit=false
 plugins=keyfile
 EOF
 
+build/voice.sh
+
 add_svc() {
 	level="$1"
 	name="$2"
@@ -154,6 +156,8 @@ add_svc boot agos-protect-disks
 add_svc default dbus
 add_svc default networkmanager
 add_svc default seatd
+add_svc default agos-stt
+add_svc default agos-voice
 add_svc shutdown mount-ro
 add_svc shutdown killprocs
 add_svc shutdown savecache
