@@ -6,3 +6,8 @@ id_ed25519
 id_ecdsa
 __pycache__/
 *.pyc
+
+# Сборка. В git остаётся файл блокировки, не образ и не кэш пакетов.
+.build/
+build/out/
+*.img

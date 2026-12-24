@@ -75,7 +75,11 @@ def main() -> None:
     for path in ROOT.rglob("*"):
         if not path.is_file():
             continue
+        if ".build" in path.parts or (path.parts and "out" in path.parts):
+            continue
         if path.name in SKIP_NAMES:
+            continue
+        if path.stat().st_size > 1_000_000:
             continue
         if path.suffix in {".key", ".pem"} and "PRIVATE" in path.read_text(encoding="utf-8", errors="ignore"):
             fail(f"похож на закрытый ключ: {path.relative_to(ROOT)}")

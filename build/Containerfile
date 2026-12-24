@@ -1,0 +1,5 @@
+# Корень сборки AgOS. Тот же состав, что build/image.sh поднимает из
+# официального alpine-minirootfs 3.25.1, если демона Docker нет.
+FROM alpine:3.25.1
+RUN apk add --no-cache sfdisk dosfstools e2fsprogs mtools
+WORKDIR /work

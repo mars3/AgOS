@@ -1,0 +1,4 @@
+alpine-base
+linux-lts
+e2fsprogs
+systemd-boot
