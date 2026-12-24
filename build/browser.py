@@ -84,6 +84,11 @@ def rebrand(name: str, body: bytes, icons: Path) -> bytes | None:
     if leaf == "brandings.ftl":
         return re.sub(rb"(?m)^(-(?:firefox|screenshots|translations|profiler)[\w-]* = )(.*?)Firefox", rb"\1\2AgOS", body)
     if not folder.endswith("content/branding"):
+        # Лис Mozilla живёт и за пределами branding: на страницах ошибок и в настройках.
+        if re.search(r"fox|kit[-.]", leaf) and leaf.endswith(".svg"):
+            return (icons / "icon.svg").read_bytes()
+        if re.search(r"fox|kit[-.]", leaf) and leaf.endswith(".png"):
+            return (icons / "192.png").read_bytes()
         return None
     if leaf.endswith("wordmark.svg"):
         return wordmark()

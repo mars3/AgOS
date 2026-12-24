@@ -32,7 +32,7 @@ echo 300 > /proc/self/oom_score_adj 2>/dev/null || true
 
 exec bwrap \
 	--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /sbin /sbin \
-	--ro-bind /sys /sys --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /home \
+	--ro-bind /sys /sys --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs "$home" \
 	--dev-bind-try /dev/dri /dev/dri --dev-bind-try /dev/snd /dev/snd \
 	--dev-bind-try /dev/video0 /dev/video0 --dev-bind-try /dev/video1 /dev/video1 \
 	--ro-bind-try /run/NetworkManager/resolv.conf /run/NetworkManager/resolv.conf \
