@@ -21,7 +21,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
+        id: cache
         with:
           path: |
             .build/files/cargo
@@ -29,3 +30,11 @@ jobs:
           key: files-${{ hashFiles('files/upstream', 'files/patches/*') }}
           restore-keys: files-
       - run: tests/files_alpine.sh
+      # Сборка долгая, поэтому сохраняем её, даже если проверка не прошла.
+      - uses: actions/cache/save@v5
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            .build/files/cargo
+            .build/files/target
+          key: files-${{ hashFiles('files/upstream', 'files/patches/*') }}

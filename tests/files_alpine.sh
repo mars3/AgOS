@@ -8,8 +8,7 @@ files/fetch.sh "$CACHE/src"
 docker run --rm -i -v "$CACHE:/cache" -v "$PWD:/agos:ro" \
 	-e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target alpine:3.25.1 sh -eu <<'IN'
 apk update -q
-for p in mesa-vulkan-swrast mesa-vulkan-intel mesa-vulkan-ati mesa-vulkan-nouveau mesa-vulkan-virtio udisks2 polkit polkit-noelogind ntfs-3g exfatprogs shared-mime-info xdg-user-dirs; do apk search -x "$p"; done
-apk info -s mesa-vulkan-swrast mesa-vulkan-intel mesa-vulkan-ati mesa-vulkan-nouveau udisks2 polkit-noelogind 2>/dev/null
+apk info -s mesa-vulkan-swrast mesa-vulkan-intel mesa-vulkan-ati mesa-vulkan-nouveau shared-mime-info || true
 apk add --no-cache -q cargo git pkgconf clang lld fontconfig-dev freetype-dev libxkbcommon-dev wayland-dev libxcb-dev alsa-lib-dev
 cargo --version
 cd /cache/src

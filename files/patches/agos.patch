@@ -1,0 +1,110 @@
+diff --git a/crates/rf-app/src/lib.rs b/crates/rf-app/src/lib.rs
+index 2288e4016..0cd637d18 100644
+--- a/crates/rf-app/src/lib.rs
++++ b/crates/rf-app/src/lib.rs
+@@ -680,6 +680,10 @@ fn open_main_window_handle(
+         }
+     };
+     let options = gpui::WindowOptions {
++        // AgOS: an application always fills the room under the system's bar
++        #[cfg(target_os = "linux")]
++        window_bounds: Some(WindowBounds::Maximized(bounds.get_bounds())),
++        #[cfg(not(target_os = "linux"))]
+         window_bounds: Some(bounds),
+         display_id,
+         window_min_size: Some(size(px(MAIN_WINDOW_MIN_SIZE.0), px(MAIN_WINDOW_MIN_SIZE.1))),
+diff --git a/crates/rf-app/src/linux_stubs.rs b/crates/rf-app/src/linux_stubs.rs
+index c67ba3f4e..ba7c47d0a 100644
+--- a/crates/rf-app/src/linux_stubs.rs
++++ b/crates/rf-app/src/linux_stubs.rs
+@@ -353,7 +353,7 @@ pub mod update_splash {
+ 
+ pub mod installer {
+     use gpui::*;
+-    pub const APP_ID: &str = "com.rustyfiles.linux";
++    pub const APP_ID: &str = "agos-files";
+     pub const REPO: &str = "https://github.com/gelenmedya/rustyfiles";
+     pub const DONATE: &str = "https://www.buymeacoffee.com/ozerguzel";
+     pub const IMPORTANT_MARK: &str = "<!-- rustyfiles: important -->";
+diff --git a/crates/rf-linux/src/devices.rs b/crates/rf-linux/src/devices.rs
+index c856a5e4b..28ed4832f 100644
+--- a/crates/rf-linux/src/devices.rs
++++ b/crates/rf-linux/src/devices.rs
+@@ -242,8 +242,18 @@ fn human(bytes: u64) -> String {
+     if gb >= 1000.0 { format!("{:.1} TB", gb / 1000.0) } else if gb >= 1.0 { format!("{gb:.0} GB") } else { format!("{:.0} MB", bytes as f64 / 1e6) }
+ }
+ 
+-/// The volumes as the app's drives, with their letters.
++/// AgOS: the one drive is the person's own folder on the encrypted partition. The system's partitions and the PC's disks are
++/// not theirs to open (docs/adr/0020-files.md).
+ pub fn drives() -> Vec<(Drive, Volume)> {
++    let Some(home) = dirs::home_dir() else { return Vec::new() };
++    let (free, total) = free_and_total(&home).unwrap_or_default();
++    let drive = Drive { root: home.clone(), letter: letter_of(0), label: "Мои файлы".into(), kind: DriveKind::Fixed, total, free, fs: String::new(), external: false, no_media: false };
++    vec![(drive, Volume { mount: Some(home), size: total, ..Default::default() })]
++}
++
++/// Upstream's list: every volume of the computer.
++#[allow(dead_code)]
++fn all_drives() -> Vec<(Drive, Volume)> {
+     scan()
+         .into_iter()
+         .enumerate()
+@@ -300,7 +310,7 @@ pub fn mask() -> u32 {
+     if last.0 == fingerprint && last.1 != 0 {
+         return last.1;
+     }
+-    let n = scan().len();
++    let n = drives().len();
+     let letters: u32 = (0..n).fold(0, |m, i| m | (1 << (letter_of(i) as u32 - 'A' as u32)));
+     let m = letters | ((fingerprint as u32) & 0xFC00_0000);
+     *last = (fingerprint, m);
+diff --git a/crates/rf-ui/src/title_bar.rs b/crates/rf-ui/src/title_bar.rs
+index 87ac3bef5..37b39818b 100644
+--- a/crates/rf-ui/src/title_bar.rs
++++ b/crates/rf-ui/src/title_bar.rs
+@@ -51,7 +51,8 @@ const STANDARD: WindowButtonLayout = WindowButtonLayout {
+ };
+ 
+ fn layout(window: &Window, cx: &App) -> Option<WindowButtonLayout> {
+-    if cfg!(target_os = "macos") {
++    // AgOS: the system's own bar above the window has the close button.
++    if cfg!(any(target_os = "macos", target_os = "linux")) {
+         None
+     } else if cfg!(target_os = "linux") {
+         // A server-decorated window already has a full set of buttons.
+@@ -174,7 +175,7 @@ impl RenderOnce for TitleBar {
+         } else {
+             drag
+         };
+-        #[cfg(any(target_os = "linux", target_os = "macos"))]
++        #[cfg(target_os = "macos")]
+         let mut bar = movable(bar, window, cx);
+         bar = bar.child(drag.child(self.content));
+         if let Some(layout) = layout {
+@@ -186,7 +187,7 @@ impl RenderOnce for TitleBar {
+ 
+ // Only client-managed moves need a remembered press. A child that took the
+ // press must keep its click even if the pointer travels a few pixels.
+-#[cfg(any(target_os = "linux", target_os = "macos"))]
++#[cfg(target_os = "macos")]
+ fn movable(drag: Stateful<Div>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+     struct Press {
+         armed: bool,
+diff --git a/crates/rf-ui/src/tokens.rs b/crates/rf-ui/src/tokens.rs
+index c7e083d5d..7f2e9a22c 100644
+--- a/crates/rf-ui/src/tokens.rs
++++ b/crates/rf-ui/src/tokens.rs
+@@ -5,9 +5,9 @@ use gpui::{Pixels, Styled, px};
+ pub mod radius {
+     use gpui::{Pixels, px};
+ 
+-    pub const SMALL: Pixels = px(6.);
+-    pub const MEDIUM: Pixels = px(8.);
+-    pub const LARGE: Pixels = px(12.);
++    pub const SMALL: Pixels = px(10.);
++    pub const MEDIUM: Pixels = px(14.);
++    pub const LARGE: Pixels = px(24.);
+     pub const PILL: Pixels = px(9999.);
+ }
+ 
