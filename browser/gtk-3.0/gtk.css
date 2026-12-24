@@ -38,9 +38,10 @@ entry:focus { border-color: @agos_accent; }
 treeview.view, .view, list { background: @agos_bg; color: @agos_text; }
 treeview.view header button { background: @agos_bar; border: none; border-bottom: 1px solid @agos_line; border-radius: 0; color: @agos_muted; }
 treeview.view:hover, row:hover { background: @agos_surface_hover; }
-treeview.view:selected, .view:selected, row:selected { background: @agos_surface_selected; color: @agos_text; }
+treeview.view:selected, treeview.view:selected:focus, .view:selected, .view:selected:focus, row:selected,
+entry selection, .view text selection, selection { background: @agos_surface_selected; color: @agos_text; }
 menu, .menu, popover.background { background: @agos_surface; color: @agos_text; border: 1px solid @agos_line; border-radius: 14px; box-shadow: none; }
-menuitem:hover { background: @agos_surface_hover; }
+menuitem:hover, menuitem:selected { background: @agos_surface_hover; }
 separator { background: @agos_line; min-width: 1px; min-height: 1px; }
 scrollbar, scrollbar trough { background: transparent; border: none; }
 scrollbar slider { background: @agos_surface_selected; }

@@ -16,3 +16,4 @@
 .settings-redesign-promo,
 setting-group[groupid="defaultBrowser"],
 #policies-container-content { display: none !important; }
+table, tr, th, td { border-color: var(--agos-line) !important; }

@@ -1,6 +1,7 @@
 # Выполняется внутри контейнера Alpine, см. tests/browser_alpine.sh
 apk add --no-cache -q firefox-esr icu-data-full font-liberation gtk+3.0-lang adwaita-icon-theme bubblewrap dbus \
 	labwc mesa-dri-gallium mesa-egl mesa-gles grim wtype python3 rsvg-convert procps-ng wlrctl
+python3 /repo/tests/look.py
 mkdir -p /work /usr/share/agos /usr/share/fonts/inter
 cp /repo/shell/fonts/*.ttf /usr/share/fonts/inter/; fc-cache
 cp -r /repo/style /usr/share/agos/style
@@ -35,7 +36,7 @@ shot 2-site 5
 ps -o pid,user,rss,oom,args 2>/dev/null || ps aux
 pid=$(pgrep -o firefox-esr); echo "дом браузера:"; ls -A "/proc/$pid/root/home/agos" "/proc/$pid/root/run/user/1000" "/proc/$pid/root/run"
 grep -E 'Uid|CapEff' "/proc/$pid/status"; grep -h '^Seccomp:' $(pgrep -f isForBrowser | sed 's|.*|/proc/&/status|') | sort | uniq -c
-go http://127.0.0.1:8000/file.bin; shot 3-download 4; cat /tmp/http.log; ls -la "$HOME/Загрузки"
+timeout 20 $b http://127.0.0.1:8000/file.bin; shot 3-download 4; cat /tmp/http.log; ls -la "$HOME/Загрузки"
 go about:preferences; shot 4-preferences 5
 go about:policies#errors; shot 5-policies 3; wtype -k Tab -k Tab -k End; shot 5-policies 1
 go about:support; shot 6-support 4
@@ -44,7 +45,7 @@ timeout 20 $b "file://$HOME/Документы/%D1%82%D0%B0%D0%B9%D0%BD%D0%B0.tx
 go chrome://browser/content/aboutDialog.xhtml; shot 8-about 3
 go http://127.0.0.1:1/; shot 9-error 3
 wtype -M shift -k F10 -m shift; shot b-context 2; wtype -k Escape
-wtype -M alt -P f -p f -m alt; shot c-menu 2; wtype -k Escape
+wlrctl pointer move -5000 -5000; wlrctl pointer move 1248 68; wlrctl pointer click; shot c-menu 2; wtype -k Escape; timeout 20 $b http://127.0.0.1:8000/; shot e-site 3
 go "как"; wtype -M ctrl l -m ctrl; sleep 0.5; wtype "про"; shot d-urlbar 2; wtype -k Escape -k Escape
 wtype -M ctrl o -m ctrl; shot a-filechooser 4; wtype -k Escape; sleep 1
 wlrctl toplevel list
