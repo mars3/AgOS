@@ -38,12 +38,16 @@ jobs:
             cat packages.lock
             exit 1
           fi
+      - run: tests/speech.sh
       - run: sudo make m1-check
       - run: sudo make usb-check
       - if: always()
         run: |
           sudo cat build/out/serial.log || true
-          sudo cp .build/alpine/work/screen.ppm . && pip install -q pillow && python3 -c "from PIL import Image; Image.open('screen.ppm').save('screen.png')" && base64 -w 0 screen.png || true
+          pip install -q pillow
+          for name in listening screen; do
+            sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
+          done
       - run: |
           sudo chown -R "$USER" build/out
           mv build/out/agos.img .
@@ -60,5 +64,6 @@ jobs:
           name: agos-image-0.2-info
           path: |
             agos.sha256
+            listening.png
             screen.png
           retention-days: 14

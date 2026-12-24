@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import codecs
+import functools
 import hashlib
+import http.server
 import os
 import queue
 import signal
@@ -77,12 +79,13 @@ class Machine:
         self.expect("# ", 10)
         return code, out.split("\n", 1)[1]
 
-    def screenshot(self) -> None:
-        """Снимок экрана через монитор QEMU: Ctrl-A C переключает туда и обратно."""
+    def monitor(self, *commands: str) -> None:
+        """Команды монитора QEMU: Ctrl-A C переключает туда и обратно."""
         self.send("\x01c")
         self.expect("(qemu)", 10)
-        self.send("screendump /work/screen.ppm\n")
-        self.expect("(qemu)", 20)
+        for command in commands:
+            self.send(command + "\n")
+            self.expect("(qemu)", 20)
         self.send("\x01c\n")
         self.expect("# ", 10)
 
@@ -90,6 +93,36 @@ class Machine:
         if self.proc.poll() is None:
             os.killpg(self.proc.pid, signal.SIGTERM)
             self.proc.wait(timeout=15)
+
+
+def dictation(vm: Machine) -> None:
+    """Речь звучит в петлевой звуковой карте, её слышит настоящий agos-mic."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(OUT)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert vm.run(f"wget -q -O /tmp/speech.wav http://10.0.2.2:{server.server_port}/speech.wav")[0] == 0, "речь не скачалась"
+    finally:
+        server.shutdown()
+    assert vm.run("modprobe snd-aloop && sleep 1 && cat /proc/asound/pcm")[0] == 0, "нет петлевой карты"
+    # Микрофон слушает устройство 0, значит играть надо в устройство 1.
+    vm.run("echo 'sleep 1; aplay -q -D plughw:Loopback,1 /tmp/speech.wav' > /tmp/say")
+    vm.run("echo 'export XDG_RUNTIME_DIR=/run/user/1000; (sleep 5; echo) | agos-voice try ru' > /tmp/try")
+    _, heard = vm.run("(sh /tmp/say &); time su -s /bin/sh agos /tmp/try")
+    print(heard)
+    assert "журнал" in heard.lower(), f"речь не распознана:\n{heard}"
+
+    # Теперь как человек: правый Ctrl на клавиатуре держат пять секунд.
+    vm.run("(sh /tmp/say &)")
+    vm.monitor("sendkey ctrl_r 5000")
+    time.sleep(2)
+    assert vm.run("pidof arecord")[0] == 0, "клавиша не включила микрофон"
+    vm.monitor("screendump /work/listening.ppm")
+    time.sleep(12)
+    assert vm.run("pidof arecord")[0], "микрофон остался включён"
+    vm.monitor("screendump /work/screen.ppm")
+    status = vm.run("grep -E 'Uid|CapEff' /proc/$(pidof agos-stt)/status; ps -o user,args | grep agos-; free -m")[1]
+    print(status)
+    assert "CapEff:\t0000000000000000" in status, "у распознавания остались права"
 
 
 def main() -> None:
@@ -109,10 +142,10 @@ def main() -> None:
         assert "efivars efivarfs ro," in mounts, "настройки прошивки открыты на запись"
         time.sleep(20)
         print(vm.run("rc-status -a; ps -o user,args; su -s /bin/sh agos -c 'nmcli device; nmcli -t general'; cat /run/user/1000/desktop.log; ls /run/user/1000")[1])
-        vm.screenshot()
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         assert vm.run("pidof agos-shell labwc")[0] == 0, "экран не запущен"
         assert vm.run("test -e /run/user/1000/no-gpu")[0], "экран запустился не с первого раза"
+        dictation(vm)
         vm.send("poweroff\n")
         vm.proc.wait(timeout=60)
     except (AssertionError, subprocess.TimeoutExpired) as e:
