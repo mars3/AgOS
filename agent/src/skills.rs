@@ -23,8 +23,8 @@ pub fn functions() -> Value {
     };
     let percent = |of: &str| json!({"percent": {"type": "string", "description": format!("{of} от 0 до 100, например 60. Сдвиг пиши со знаком: громче или ярче +20, тише или темнее -20")}});
     json!([
-        f("set_volume", "Изменить громкость звука", percent("Громкость")),
-        f("set_brightness", "Изменить яркость экрана", percent("Яркость")),
+        f("set_volume", "Изменить громкость звука: громче, тише, потише, погромче, выключить звук", percent("Громкость")),
+        f("set_brightness", "Изменить яркость экрана: ярче, темнее", percent("Яркость")),
         f("create_note", "Создать заметку, записать текст для человека", json!({"text": {"type": "string", "description": "Полный текст заметки"}})),
         f("undo_last_action", "Отменить последнее действие, вернуть как было", json!({})),
         f("system_info", "Узнать оперативную память, место на диске, заряд батареи и время работы", json!({})),
@@ -108,6 +108,8 @@ pub fn ask(broker: &Path, call: &Call, question: &str, human: &mut UnixStream) -
                 writeln!(human, "{about}. Жду вашего ответа")?;
                 continue;
             }
+            // Свои дела модель пересказывает неверно («сегодня ничего не делал»), журнал человек видит как есть.
+            Ok(Reply::Done { said, .. }) if request.tool == "journal.read" => End::Said(said),
             Ok(Reply::Done { said, .. }) if read => End::Read(said),
             Ok(Reply::Done { said, undoable }) => End::Said(format!("Готово. {said}{}", if undoable { ". Вернуть: «отмени последнее»" } else { "" })),
             Ok(Reply::Denied(why)) => End::Said(format!("Не сделано. {why}")),

@@ -238,6 +238,15 @@ fn what_was_read_goes_back_to_the_model() {
 }
 
 #[test]
+fn journal_is_shown_as_it_is() {
+    let b = bench("journal", true, "200 OK", |s| chunked(s, &calls(&[("read_journal", "{}")]), true));
+    let _asked = broker(&b, &[r#"{"done":{"said":"Создать заметку: сделано","undoable":false}}"#]);
+    assert_eq!(b.call("ask\nЧто ты делал?").1, "Создать заметку: сделано");
+    b.asked.recv().unwrap();
+    assert!(b.asked.try_recv().is_err(), "модель журнал не пересказывает");
+}
+
+#[test]
 fn unknown_or_broken_calls_do_nothing() {
     for (name, args) in [("rm", "{}"), ("set_volume", "{\"percent\":"), ("set_volume", "{}"), ("create_note", "[1]")] {
         let body = calls(&[(name, args)]);

@@ -148,15 +148,14 @@ const MAX_CALLS: usize = 3;
 /// Задаёт вопрос и возвращает просьбы о вызовах. Ошибка из `on_text` прекращает генерацию: сервер видит закрытый сокет.
 pub fn ask(socket: &Path, messages: &[Value], tools: &Value, mut on_text: impl FnMut(&str) -> io::Result<()>) -> io::Result<Vec<Call>> {
     // Карточка модели советует температуру 1 и штраф за повторы 2. С ними сжатая 2B
-    // по-русски путает слова и факты, поэтому выборка почти без случайности (ADR 0017).
+    // по-русски путает слова и факты. Случайности нет совсем: одна и та же просьба
+    // не должна то вызывать функцию, то нет (ADR 0017, 0021).
     let body = json!({
         "messages": messages,
         "tools": tools,
         "stream": true,
         "max_tokens": MAX_ANSWER_TOKENS,
-        "temperature": 0.3,
-        "top_p": 0.9,
-        "top_k": 20,
+        "temperature": 0,
         "chat_template_kwargs": {"enable_thinking": false},
     });
     let (code, mut r) = http(socket, "POST /v1/chat/completions", &body.to_string(), Duration::from_secs(120))?;
