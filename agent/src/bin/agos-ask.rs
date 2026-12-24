@@ -10,7 +10,7 @@ fn main() {
     let request = if question.is_empty() { "status\n".to_string() } else { format!("ask\n{question}") };
     let shown = call(Path::new(AGENT_SOCKET), &request, |text| {
         print!("{text}");
-        let _ = std::io::stdout().flush();
+        std::io::stdout().flush().is_ok()
     });
     let code = match shown {
         Ok(State::Ready) if question.is_empty() => {

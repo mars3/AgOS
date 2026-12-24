@@ -74,8 +74,9 @@ pub fn read_request(r: &mut impl Read) -> io::Result<Request> {
     }
 }
 
-/// Сторона экрана. `on_text` получает ответ кусками, границы символов соблюдены.
-pub fn call(socket: &Path, request: &str, mut on_text: impl FnMut(&str)) -> io::Result<State> {
+/// Сторона экрана. `on_text` получает ответ кусками, границы символов соблюдены,
+/// и возвращает `false`, когда дальше слушать не нужно.
+pub fn call(socket: &Path, request: &str, mut on_text: impl FnMut(&str) -> bool) -> io::Result<State> {
     let mut stream = UnixStream::connect(socket)?;
     stream.write_all(request.as_bytes())?;
     stream.shutdown(Shutdown::Write)?;
@@ -107,8 +108,9 @@ pub fn call(socket: &Path, request: &str, mut on_text: impl FnMut(&str)) -> io::
         let rest = kept.split_off(whole);
         if let Ok(text) = std::str::from_utf8(&kept)
             && !text.is_empty()
+            && !on_text(text)
         {
-            on_text(text);
+            return Ok(State::Ready);
         }
         kept = rest;
         if done {

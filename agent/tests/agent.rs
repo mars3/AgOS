@@ -82,7 +82,10 @@ fn bench(name: &str, model: bool, health: &'static str, reply: impl Fn(&mut Unix
 impl Bench {
     fn call(&self, request: &str) -> (std::io::Result<State>, String) {
         let mut text = String::new();
-        let state = call(&self.dir.join("agent"), request, |t| text += t);
+        let state = call(&self.dir.join("agent"), request, |t| {
+            text += t;
+            true
+        });
         (state, text)
     }
 }
@@ -134,7 +137,7 @@ fn second_question_waits_its_turn_but_status_answers() {
         chunked(s, &(event("Да") + "data: [DONE]\n\n"), true);
     });
     let path = b.dir.join("agent");
-    let first = thread::spawn(move || call(&path, "ask\nПервый", |_| {}));
+    let first = thread::spawn(move || call(&path, "ask\nПервый", |_| true));
     b.asked.recv().unwrap();
     assert_eq!(b.call("ask\nВторой").0.unwrap(), State::Busy);
     assert_eq!(b.call("status").0.unwrap(), State::Ready);

@@ -157,6 +157,14 @@ def main() -> None:
         code, answer = vm.run(ask.format("Сколько будет 2+2? Ответь одним числом."), 120)
         assert code == 0 and "4" in answer, f"ИИ не ответил: {answer}"
         print(vm.run("cat /proc/uptime; free -m; df -m /; ps -o user,rss,args | grep -e llama -e agos-")[1])
+        # Как человек: продиктованная фраза ещё в строке ввода, Enter отправляет её модели.
+        time.sleep(7)
+        vm.monitor("sendkey ret")
+        time.sleep(4)
+        busy = vm.run(ask.format("Ты тут?"), 60)[1]
+        print("во время ответа на экран:", busy)
+        time.sleep(25)
+        vm.monitor("screendump /work/answer.ppm")
         vm.send("poweroff\n")
         vm.proc.wait(timeout=60)
     except (AssertionError, subprocess.TimeoutExpired) as e:
