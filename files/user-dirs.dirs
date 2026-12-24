@@ -1,0 +1,5 @@
+XDG_DOCUMENTS_DIR="$HOME/Документы"
+XDG_DOWNLOAD_DIR="$HOME/Загрузки"
+XDG_PICTURES_DIR="$HOME/Изображения"
+XDG_MUSIC_DIR="$HOME/Музыка"
+XDG_VIDEOS_DIR="$HOME/Видео"

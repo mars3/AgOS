@@ -67,14 +67,14 @@ cp "$TOOL/etc/apk/keys/"*.pub "$ROOTFS/etc/apk/keys/"
 cp build/repositories "$ROOTFS/etc/apk/repositories"
 printf '%s\n' agos > "$ROOTFS/etc/hostname"
 cat > "$ROOTFS/etc/issue" <<'EOF'
-AgOS M2
+AgOS
 Kernel \r on \m (\l)
 
 EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M2
-VERSION=пробная 0.4
+VERSION=пробная 0.5
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
 # Всё подключает image/init: корень, /etc, /var, /home и /tmp.
@@ -145,6 +145,8 @@ EOF
 
 build/voice.sh
 build/ai.sh
+build/filemanager.sh
+build/browser.sh
 
 add_svc() {
 	level="$1"
