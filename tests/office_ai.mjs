@@ -7,7 +7,7 @@ import { registerHooks } from 'node:module'
 // В программе эти файлы собирает vite, поэтому пути в них без окончания.
 registerHooks({ resolve: (path, context, next) => next(path.startsWith('./agos-') ? `${path}.ts` : path, context) })
 const src = '../apps/genoffice/add/packages/agent-core/src'
-const { intentOf, language, named, ownStep, toHtml } = await import(`${src}/agos-own.ts`)
+const { intentOf, language, named, ownStep, spoiled, toHtml } = await import(`${src}/agos-own.ts`)
 const { formula } = await import(`${src}/agos-sheet.ts`)
 
 const tools = (...names) => names.map((name) => ({ name, description: '', inputSchema: {} }))
@@ -85,6 +85,8 @@ assert(step.read('{"text":"Ра').text.startsWith('Не получилось'))
 assert.deepEqual(open(DOCS, 'Удали последний абзац', docs()).calls, [{ name: 'apply_ops', input: { ops: [{ op: 'deleteBlocks', target: { blockIndexes: [3] } }] } }])
 step = open(DOCS, 'Сделай тон мягче', docs())
 assert.deepEqual(step.read('{"changes":[{"n":1,"text":"Раз"},{"n":2,"text":"Два"}]}').calls.map((c) => [c.input.startBlockIndex, c.input.html]), [[2, '<p>Два</p>'], [1, '<p>Раз</p>']])
+for (const [was, now, want] of [['120 поставок', '125 deliveries', true], ['200 000 тенге', '200,000 tenge', false], ['два дня', '2 days', false], ['5 дней', 'five days', false], ['0,5 %', '0.5%', false]])
+  assert.equal(spoiled(was, now), want, was)
 // Модель вернула текст как был: спрашиваем иначе и только о том, что осталось, а потом говорим прямо.
 for (const [ask, want] of [['Переведи на английский', 'English'], ['Переведи с английского на казахский', 'Kazakh'], ['Translate to German', 'German'], ['Переведи', undefined]])
   assert.equal(language(ask)?.name, want, ask)
@@ -147,9 +149,9 @@ const cases = [
   [DOCS, 'Переведи заголовок на английский', docs(), (s, c) => { only(0)(s, c); say(/warehouse/i)(s) }],
   [DOCS, 'Переведи последний абзац на английский', docs(), (s, c) => { only(3)(s, c); say(/driver/i)(s) }],
   [DOCS, 'Переведи последний абзац на английский', docs(), (s, c) => { only(3)(s, c); say(/driver/i)(s) }, '{"text":"Предлагаем нанять ещё одного водителя."}'],
-  [DOCS, 'Переведи на английский', docs(), (_, c) => { assert.equal(c.length, 4); for (const x of c) assert.doesNotMatch(x.input.html, /[а-яё]/i) }, '{"changes":[{"n":2,"text":"This month the warehouse took in 120 deliveries."}]}'],
+  [DOCS, 'Переведи на английский', docs(), (_, c) => { assert.equal(c.length, 4); for (const x of c) assert.doesNotMatch(x.input.html, /[а-яё]/i); assert.match(c[2].input.html, /120/) }, '{"changes":[{"n":2,"text":"This month the warehouse took in 120 deliveries."}]}'],
   [DOCS, 'Переведи заголовок на английский', docs(), (s, c) => { only(0)(s, c); say(/warehouse/i)(s) }, '{"text":"Отчёт о работе склада"}'],
-  [DOCS, 'Переведи на английский', docs(), (_, c) => { assert.equal(c.length, 4); for (const x of c) assert.doesNotMatch(x.input.html, /[а-яё]/i) }],
+  [DOCS, 'Переведи на английский', docs(), (_, c) => { assert.equal(c.length, 4); for (const x of c) assert.doesNotMatch(x.input.html, /[а-яё]/i); assert.match(c[2].input.html, /120/) }],
   [DOCS, 'Допиши в конец абзац с благодарностью сотрудникам', docs(), (s, c) => { only(3)(s, c); say(/благодар|спасибо/i)(c[0].input.html); assert(!c[0].input.html.includes('120 поставок')) }],
   [DOCS, 'Удали абзац про Алматы', docs(), only(2)],
   [DOCS, 'Исправь ошибки', docs([['p', 'Мы палучили ваше писмо и ответем завтра.']]), say(/получили ваше письмо и ответим завтра/i)],

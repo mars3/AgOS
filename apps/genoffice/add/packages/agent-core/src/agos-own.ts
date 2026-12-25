@@ -261,7 +261,13 @@ export function language(ask: string): { name: string; foreign: boolean } | unde
 
 const letters = (s: string, re: RegExp) => s.match(re)?.length ?? 0
 const cyrillic = (s: string) => letters(s, /[а-яёәғқңөұүһі]/gi)
-const SAME = 'Не получилось: своя модель вернула тот же текст. Попросите другими словами или выберите подключённый ИИ.'
+/** Число пропало, а вместо него появилось другое: 120 поставок стали 125. «Два дня» и «2 days» можно. */
+export function spoiled(was: string, now: string): boolean {
+  const numbers = (s: string) => s.replace(/(\d)[.,\s](?=\d{3}(?!\d))/g, '$1').match(/\d+/g) ?? []
+  const [a, b] = [numbers(was), numbers(now)]
+  return a.some((n) => !b.includes(n)) && b.some((n) => !a.includes(n))
+}
+const SAME = 'Не получилось: своя модель не справилась с этим текстом, он остался как был. Попросите другими словами или выберите подключённый ИИ.'
 
 interface Change {
   n: number
@@ -317,6 +323,7 @@ function rewrite(
         const was = old[n - 1]
         if (was === undefined || text.replace(/^[«"]([^»"]*)[»"]$/, '$1').trim() === was.trim()) continue
         if (to?.foreign && cyrillic(was) && cyrillic(text) > letters(text, /\p{L}/gu) / 2) continue
+        if (to && spoiled(was, text)) continue
         got.set(n, text)
       }
       const rest = left(got).length
