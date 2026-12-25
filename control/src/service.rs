@@ -22,6 +22,10 @@ pub struct Ask {
     pub reason: String,
     /// Имя внешнего агента (ADR 0027). Пусто у своего ИИ.
     pub by: String,
+    /// Человек разрешил подключённым агентам мелкое и команды без вопроса (ADR 0030).
+    /// Программы через MCP и команда `agos` этого поля не ставят.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trusted: bool,
 }
 
 /// Всё, о чём может просить внешний агент. Его слова пришли из интернета, поэтому новые
@@ -217,7 +221,7 @@ impl Service {
             }
         }
         request.object = plan.job.object.clone();
-        let facts = Facts { own: ask.by.is_empty(), reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
+        let facts = Facts { own: ask.by.is_empty(), trusted: ask.trusted && !ask.by.is_empty(), reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
         let decision = self.lock().broker.submit(Actor::Agent, request, facts, clock::now());
         let decision = match decision {
             Ok(Decision::Ask(q)) => {

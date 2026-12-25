@@ -62,10 +62,12 @@ impl Cloud {
         }
         let mut body = vec![0; len];
         r.read_exact(&mut body)?;
-        let known = serde_json::from_slice::<Model>(&body).is_ok_and(|m| self.agents().iter().any(|a| a.model == m.model));
-        if !known {
+        let model = serde_json::from_slice::<Model>(&body).map(|m| m.model).ok();
+        let Some(model) = model.filter(|m| self.agents().iter().any(|a| a.model == *m)) else {
             return reply(&mut s, "404 Not Found", "{}");
-        }
+        };
+        // Записывается, как бы ни кончился ответ: сервис берёт деньги и за оборванный.
+        let mut meter = self.spent.meter(model);
         let Ok(mut out) = self.magpie.dial() else { return reply(&mut s, "503 Service Unavailable", "{}") };
         out.set_read_timeout(Some(Duration::from_millis(300)))?;
         write!(out, "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {len}\r\n\r\n")?;
@@ -76,6 +78,7 @@ impl Cloud {
                 Ok(0) => return Ok(()),
                 Ok(n) => {
                     quiet = Duration::ZERO;
+                    meter.hear(&buf[..n]);
                     s.write_all(&buf[..n])?;
                 }
                 // Человек закрыл ответ: разрываем и с сервисом, чтобы он не тратил деньги дальше.

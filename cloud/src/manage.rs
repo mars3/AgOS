@@ -1,6 +1,7 @@
 //! Просьбы человека: подключить, выбрать модель, отключить.
 
 use crate::magpie::Magpie;
+use crate::spent::Ledger;
 use crate::store::{Server, Store, free_link, host_of};
 use crate::wire::{self as talk, Agent, Ask, Reply};
 use crate::{mcp, vendors};
@@ -16,12 +17,14 @@ pub struct Cloud {
     /// Менять подключения можно по одному: magpie правит один файл.
     changing: Mutex<()>,
     pub magpie: Magpie,
+    pub spent: Ledger,
 }
 
 impl Cloud {
     pub fn new(dir: PathBuf, program: PathBuf) -> io::Result<Arc<Cloud>> {
         let store = Store::open(&dir)?;
-        let cloud = Cloud { store: Mutex::new(store), changing: Mutex::new(()), magpie: Magpie::new(program, dir) };
+        let spent = Ledger::open(&dir);
+        let cloud = Cloud { store: Mutex::new(store), changing: Mutex::new(()), magpie: Magpie::new(program, dir), spent };
         cloud.sweep()?;
         Ok(Arc::new(cloud))
     }
@@ -77,9 +80,12 @@ impl Cloud {
         if ask == Ask::Servers {
             return Ok(self.shown());
         }
+        if ask == Ask::Spent {
+            return Ok(Reply::Spent(self.spent.sum(self.agents().into_iter().map(|a| a.model))));
+        }
         let Ok(_one) = self.changing.try_lock() else { return Ok(Reply::Error("Подождите, прошлое изменение ещё не закончено".into())) };
         match ask {
-            Ask::Agents | Ask::Servers => {}
+            Ask::Agents | Ask::Servers | Ask::Spent => {}
             Ask::Connect { vendor, key } => {
                 let Some(v) = vendors::find(&vendor) else { return Ok(Reply::Error("Такого сервиса AgOS не знает".into())) };
                 // Ключ, введённый заново, заменяет ключ без агентов. Ключ с агентами сначала отключают.

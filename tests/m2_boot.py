@@ -499,8 +499,30 @@ def agents(vm: Machine) -> None:
     vm.keys("hello")
     time.sleep(20)
     vm.monitor("screendump /work/agents.ppm")
-    vm.ok("pgrep -x agos-agents")
+    # Второй вызов главного агента с клавиатуры попадает в то же окно.
+    vm.monitor("sendkey meta_l-shift-ctrl-a")
+    time.sleep(5)
+    assert vm.ok("pgrep -x agos-agents | wc -l").split()[-1] == "1", "клавиши открыли второе окно агентов"
     vm.ok("pkill -x agos-agents")
+    time.sleep(1)
+    vm.monitor("sendkey meta_l-shift-ctrl-a")
+    time.sleep(5)
+    vm.ok("pkill -x agos-agents")
+
+    # Настоящий сбой: ядро отдаёт его agos-crash, на полосе и в панели видно, что упало (ADR 0030).
+    vm.ok("su -s /bin/sh agos -c 'sleep 60 & kill -SEGV $!; wait $!; true'; sleep 3")
+    found = vm.ok("cat /run/agos/crashes/*.json")
+    assert '"program":"busybox"' in found and '"signal":11' in found and "0x" in found, found
+    vm.refused("su -s /bin/sh nobody -c 'ls /run/agos/crashes'")
+    vm.refused("find /home /var /tmp /run -type f -name '*core*' -mmin -2 | grep .")
+    vm.monitor("sendkey meta_l-ctrl-x")
+    time.sleep(6)
+    vm.ok("pgrep -f 'agos-shell agents'")
+    vm.monitor("screendump /work/panel.ppm")
+    vm.monitor("sendkey meta_l-ctrl-x")
+    time.sleep(3)
+    vm.refused("pgrep -f '^agos-shell agents'")
+    vm.refused("pidof arecord")
 
 
 def browser(vm: Machine) -> None:

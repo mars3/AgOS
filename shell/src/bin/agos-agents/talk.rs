@@ -1,8 +1,5 @@
 //! Разговоры с агентами: через `agos-agent`, а подключения через `agos-cloud`.
 
-#[path = "../../../../cloud/src/wire.rs"]
-#[allow(dead_code)]
-pub mod cloud;
 #[path = "../../../../cloud/src/vendors.rs"]
 #[allow(dead_code)]
 pub mod vendors;
@@ -10,23 +7,18 @@ pub mod vendors;
 #[allow(dead_code)]
 mod wire;
 
-use cloud::{Agent, Ask, Reply};
+use agos_shell::agents::rules::{self, Skill};
+pub use agos_shell::agents::{OWN, cloud, manage};
+use cloud::Agent;
 use iced::Task;
 use iced::futures::channel::mpsc;
 use iced::task::Handle;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
 pub use wire::MAX_QUESTION;
 use wire::State;
 
 const LOCAL_AI: &str = "/run/agos/agent.sock";
 const OUTSIDE: &str = "/run/agos/outside.sock";
-const MANAGE: &str = "/run/agos/cloud.sock";
-
-/// Свой ИИ этого компьютера среди собеседников.
-pub const OWN: &str = "own";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bot {
@@ -48,23 +40,6 @@ impl Bot {
 impl From<&Agent> for Bot {
     fn from(a: &Agent) -> Bot {
         Bot { id: a.id.clone(), name: a.name.clone(), note: a.model_name().into() }
-    }
-}
-
-/// Просьба к службе подключений. Проверка ключа идёт через интернет, поэтому ждём долго.
-pub fn manage(ask: &Ask) -> Result<Reply, String> {
-    let talk = || -> std::io::Result<Reply> {
-        let mut s = UnixStream::connect(MANAGE)?;
-        s.set_read_timeout(Some(Duration::from_secs(90)))?;
-        writeln!(s, "{}", serde_json::to_string(ask)?)?;
-        let mut line = String::new();
-        BufReader::new(s).read_line(&mut line)?;
-        Ok(serde_json::from_str(&line)?)
-    };
-    match talk() {
-        Ok(Reply::Error(why)) => Err(why),
-        Ok(reply) => Ok(reply),
-        Err(_) => Err("Служба внешних ИИ не отвечает".into()),
     }
 }
 
@@ -156,6 +131,9 @@ struct Outside<'a> {
     question: &'a str,
     turns: Vec<(&'a str, String)>,
     act: bool,
+    trusted: bool,
+    rules: &'a str,
+    skills: &'a [Skill],
 }
 
 /// Прошлый разговор именно этого агента. Чужих ответов он не видит.
@@ -184,11 +162,14 @@ fn explain(state: State) -> &'static str {
 pub fn ask(rounds: &[Round], question: &str, bots: Vec<Bot>) -> (Round, Vec<Task<(usize, Piece)>>) {
     let act = bots.len() == 1;
     let mut tasks = vec![];
+    let (rules, trusted) = (rules::rules(), rules::trusted());
+    // Без функций навык прочитать нечем.
+    let skills = if act { rules::skills() } else { vec![] };
     let answers = bots.into_iter().enumerate().map(|(i, bot)| {
         let (socket, request) = if bot.is_own() {
             (LOCAL_AI, format!("ask\n{question}"))
         } else {
-            let ask = Outside { agent: &bot.id, question, turns: turns(rounds, &bot.id), act };
+            let ask = Outside { agent: &bot.id, question, turns: turns(rounds, &bot.id), act, trusted, rules: &rules, skills: &skills };
             (OUTSIDE, format!("ask\n{}", serde_json::to_string(&ask).expect("строки всегда JSON")))
         };
         let (tx, rx) = mpsc::unbounded();

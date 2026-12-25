@@ -15,6 +15,7 @@ pub mod model;
 pub mod openai;
 pub mod search;
 pub mod outside;
+pub mod rules;
 pub mod service;
 pub mod settings;
 pub mod skills;

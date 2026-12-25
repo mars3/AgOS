@@ -76,7 +76,28 @@ want "$(as_human 'agos агенты')" 'Первый  mocky/one'
 want "$(as_human 'agos спроси -a второй Привет')" 'Я two. Вы спросили: Привет'
 want "$(as_human 'agos система')" 'память'
 want "$(as_human 'echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}" | agos mcp')" '"name":"set_volume"'
+# Главный агент, общие правила, навыки и мелкие дела без вопроса (ADR 0030).
+as_human 'mkdir -p ~/.agents ~/.config/agos; echo "Всегда отвечай хокку" > ~/.agents/AGENTS.md; echo 2 > ~/.config/agos/agent'
+want "$(as_human 'agos спроси Привет')" 'Я two. Вы спросили: Привет'
+tail -n 1 $log | grep -q 'Всегда отвечай хокку' || fail "правила до агента не дошли"
+tail -n 1 $log | grep -q 'agos-crash' || fail "навыки до агента не дошли"
+want "$(as_human 'agos спроси Разбери сбой')" 'Разбор сбоя'
+cards=$(wc -l < /tmp/cards.txt)
+want "$(as_human 'agos спроси Создай заметку полить кактус')" 'Готово. Заметка'
+want "$(as_human 'agos спроси Выполни команду')" 'Мне пришло: Код ошибки'
+[ "$(wc -l < /tmp/cards.txt)" = "$cards" ] || fail "доверенный агент спросил о мелком"
+want "$(as_human 'agos спроси Узнай погоду')" 'Алматы: ясно'
+[ "$(wc -l < /tmp/cards.txt)" -gt "$cards" ] || fail "чужой сервер позвали без вопроса"
+as_human 'echo always > ~/.config/agos/agents-ask'
+cards=$(wc -l < /tmp/cards.txt)
+want "$(as_human 'agos спроси Выполни команду')" 'Мне пришло: Код ошибки'
+[ "$(wc -l < /tmp/cards.txt)" -gt "$cards" ] || fail "запрет в «Агентах» не подействовал"
+as_human 'rm -r ~/.agents ~/.config/agos/agent ~/.config/agos/agents-ask'
 as_human 'agos чушь' 2>/dev/null && fail "незнакомая команда принята"
+
+echo "--- расход"
+want "$(client 'manage "\"spent\""')" '"model":"mocky/two","today":'
+[ "$(stat -c %a $data/spent.json)" = 600 ] || fail "расход виден всем"
 
 echo "--- журнал"
 as_human agos-log > /tmp/journal.txt

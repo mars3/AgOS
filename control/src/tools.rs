@@ -122,7 +122,10 @@ impl Tools {
                 let text = tidy(&job.text)?;
                 let [y, mo, d, h, m, s] = clock::parts(clock::now());
                 // Имя не из слов ИИ: оно попадёт в журнал, а содержанию заметки там не место.
-                let name = format!("Заметка {y:04}-{mo:02}-{d:02} {h:02}-{m:02}-{s:02}.txt");
+                let time = format!("Заметка {y:04}-{mo:02}-{d:02} {h:02}-{m:02}-{s:02}");
+                // Без вопроса агент успевает записать несколько заметок в одну секунду.
+                let mut names = std::iter::once(format!("{time}.txt")).chain((2..100).map(|n| format!("{time} ({n}).txt")));
+                let name = names.find(|n| !self.notes.join(n).exists()).ok_or("Слишком много заметок сразу")?;
                 let details = format!("Файл «{name}» в папке «Заметки»");
                 ready(self.notes.join(name).to_string_lossy().into_owned(), text, details, true)
             }
@@ -547,6 +550,8 @@ mod tests {
         t.run(&j).unwrap();
         assert_eq!(fs::read_to_string(&j.object).unwrap(), "Купить хлеб\nи молоко\n");
         assert!(t.run(&j).is_err(), "готовый файл не перезаписывается");
+        let Ok(Reply::Ready { job: next, .. }) = t.prepare(&job("notes.create", "", "Вторая сразу")) else { panic!() };
+        assert_ne!(next.object, j.object);
         t.run(&job("files.delete", &j.object, "")).unwrap();
         assert!(!Path::new(&j.object).exists());
         assert_eq!(fs::read_dir(t.notes.join(".Корзина")).unwrap().count(), 1);

@@ -84,6 +84,11 @@ fn act(wanted: impl Fn(&Window) -> bool, act: impl Fn(&Entry, &WlSeat)) -> bool 
     desk.connection.flush().is_ok()
 }
 
+/// Показать окно программы из процесса, у которого своего списка окон нет.
+pub fn raise(app: &str) -> bool {
+    command(app)
+}
+
 /// Для клавиш labwc: `agos-shell home` и `agos-shell close`.
 pub fn command(name: &str) -> bool {
     let mut lists = watch();
@@ -92,6 +97,7 @@ pub fn command(name: &str) -> bool {
     while !done && std::time::Instant::now() < until {
         done = match lists.try_recv() {
             Ok(_) if name == "home" => show(|w| w.app == HOME),
+            Ok(_) if name != "close" => show(|w| w.app == name),
             // Клавиша закрывает то окно, которое видно. Домашний экран закрыть нельзя.
             Ok(list) => list.iter().any(|w| w.active && (w.app == HOME || close(|o| o.id == w.id))),
             Err(_) => {

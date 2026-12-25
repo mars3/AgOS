@@ -96,7 +96,7 @@ jobs:
         run: |
           sudo cat build/out/console.log || true
           pip install -q pillow
-          for name in password listening screen answer files opened agents browser player office safe trust trust-volume voice scrolled alarm press; do
+          for name in password listening screen answer files opened agents panel browser player office safe trust trust-volume voice scrolled alarm press; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
       - run: |
@@ -124,6 +124,7 @@ jobs:
             files.png
             opened.png
             agents.png
+            panel.png
             browser.png
             player.png
             office.png

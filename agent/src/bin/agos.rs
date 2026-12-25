@@ -2,6 +2,7 @@
 //!
 //! Действия идут той же дорогой, что у программ через MCP: своих прав у команды нет.
 
+use agos_agent::rules;
 use agos_agent::outside::{Ask, FAILED, LOCAL, LOCAL_END};
 use agos_agent::wire::{State, call};
 use agos_agent::{MCP_SOCKET, OUTSIDE_SOCKET};
@@ -22,11 +23,12 @@ agos отмени              отменить последнее действ�
 agos система             память, диск, батарея
 agos сеть                подключение к сети
 agos агенты              подключённые внешние ИИ
-agos спроси [-a ИМЯ] ВОПРОС
+agos спроси [-a ИМЯ] ВОПРОС   без имени отвечает главный агент
 agos mcp                 сервер MCP через stdin и stdout, для программ с поддержкой MCP
 
 Те же команды по-английски: volume, brightness, note, undo, info, network, agents, ask.
-Изменения AgOS сначала показывает на экране и ждёт вашего «да».";
+Изменения по этим командам AgOS сначала показывает на экране и ждёт вашего «да».
+Подключённый агент мелкое делает сам, если вы не запретили это в «Агентах».";
 
 /// Слово команды, имя инструмента и его аргумент.
 fn tool(word: &str) -> Option<(&'static str, Option<&'static str>)> {
@@ -68,9 +70,11 @@ fn ask(mut words: &[String]) -> io::Result<(bool, String)> {
     }
     let all = agents()?;
     let names = all.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+    let main = rules::main_agent();
     let agent = match (&wanted, all.as_slice()) {
         (_, []) => return Ok((false, "Внешние ИИ не подключены. Подключить: программа «Агенты»".into())),
         (None, [one]) => one,
+        (None, all) if all.iter().any(|a| Some(&a.id) == main.as_ref()) => all.iter().find(|a| Some(&a.id) == main.as_ref()).expect("только что нашли"),
         (None, _) => return Ok((false, format!("Кого спросить? agos спроси -a ИМЯ ВОПРОС. Подключены: {names}"))),
         (Some(w), all) => match all.iter().find(|a| a.name.to_lowercase() == *w) {
             Some(a) => a,
@@ -81,7 +85,7 @@ fn ask(mut words: &[String]) -> io::Result<(bool, String)> {
     if question.trim().is_empty() {
         return Ok((false, "Вопрос пустой".into()));
     }
-    let request = serde_json::to_string(&Ask { agent: agent.id.clone(), question, act: true, ..Ask::default() })?;
+    let request = serde_json::to_string(&Ask { agent: agent.id.clone(), question, act: true, trusted: rules::trusted(), rules: rules::rules(), skills: rules::skills(), ..Ask::default() })?;
     let mut good = true;
     let state = call(Path::new(OUTSIDE_SOCKET), &format!("ask\n{request}"), |text| {
         good &= !text.contains(FAILED);

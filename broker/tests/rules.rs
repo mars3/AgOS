@@ -468,6 +468,19 @@ fn own_agent_does_small_things_alone() {
     q(b.submit(Actor::Agent, bare("browser.open", "x"), paid, NOW).unwrap());
 }
 
+/// Решение Марса, ADR 0030: подключённый агент сам делает мелкое и команды в своей папке, больше ничего.
+#[test]
+fn trusted_agent_gets_small_things_and_commands() {
+    let trusted = || Facts { trusted: true, text: "x".into(), ..Default::default() };
+    let mut b = broker();
+    for t in TOOLS.iter().filter(|t| t.level > 0 && t.need == Need::Nothing && !matches!(t.name, "journal.undo" | "case.create")) {
+        let d = b.submit(Actor::Agent, bare(t.name, "x"), trusted(), NOW).unwrap();
+        assert_eq!(matches!(d, Decision::Allowed { .. }), t.small || t.name == "cli.run", "{}", t.name);
+    }
+    q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, ..trusted() }, NOW).unwrap());
+    q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, own: true, ..trusted() }, NOW).unwrap());
+}
+
 #[test]
 fn undo_is_small_only_after_a_small_thing() {
     let mut b = broker();

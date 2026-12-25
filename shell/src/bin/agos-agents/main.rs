@@ -1,15 +1,20 @@
 //! «Агенты»: подключить внешние ИИ и спросить сразу нескольких (ADR 0027).
+//! Сюда же ведут панель на полосе и сочетания клавиш (ADR 0030): `agos-agents ask main`, `crash`, `game`, `rules`.
 //! Ответы стоят рядом. Идея одного вопроса многим взята у ChatALL, код свой.
 
 mod connect;
+mod rules;
 mod servers;
 mod talk;
 
+use agos_shell::agents::{self, Show};
+use agos_shell::windows;
 use agos_shell::ui::{self, ACCENT, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, card, divider, icon, label, press, small, title};
 use connect::Connect;
+use rules::Rules;
 use servers::Servers;
 use iced::widget::{Space, checkbox, column, container, operation, row, scrollable, text, text_input};
-use iced::{Alignment, Color, Element, Length, Size, Task, border, window};
+use iced::{Alignment, Color, Element, Length, Size, Subscription, Task, border, window};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use talk::cloud::{Agent, Ask, MAX_AGENTS, Reply};
@@ -32,6 +37,13 @@ struct App {
     talk: usize,
     connect: Option<Connect>,
     servers: Option<Servers>,
+    rules: Option<Rules>,
+    /// Кого зовёт сочетание клавиш.
+    main: String,
+    /// Сведения о сбое: уйдут вместе с вопросом, человек их видит.
+    attached: Option<String>,
+    /// Просьба пришла раньше списка агентов.
+    wanted: Option<Show>,
     redraw: bool,
 }
 
@@ -54,6 +66,11 @@ enum Message {
     Connecting(connect::Message),
     Servers,
     Serving(servers::Message),
+    Rules,
+    Ruling(rules::Message),
+    Main(String),
+    Show(Show),
+    Detach,
 }
 
 /// Долгая работа идёт в отдельном потоке: окно не замирает.
@@ -89,7 +106,7 @@ fn columns(answers: usize) -> usize {
 }
 
 impl App {
-    fn new() -> (App, Task<Message>) {
+    fn new(show: Show) -> (App, Task<Message>) {
         let app = App {
             agents: vec![],
             trouble: None,
@@ -100,6 +117,10 @@ impl App {
             talk: 0,
             connect: None,
             servers: None,
+            rules: None,
+            main: agents::main_agent(&[]),
+            attached: None,
+            wanted: Some(show),
             redraw: false,
         };
         (app, Task::batch([manage(Ask::Agents).map(Message::Agents), operation::focus(LINE)]))
@@ -136,7 +157,10 @@ impl App {
                 }
                 self.chosen.retain(|id| id == OWN || all.iter().any(|a| a.id == *id));
                 remember(&self.chosen);
-                (self.agents, self.trouble) = (all, None);
+                (self.main, self.agents, self.trouble) = (agents::main_agent(&all), all, None);
+                if let Some(show) = self.wanted.take() {
+                    return self.show(show);
+                }
                 return operation::focus(LINE);
             }
             Message::Agents(Ok(_)) => {}
@@ -155,7 +179,10 @@ impl App {
                 if !self.ready() {
                     return Task::none();
                 }
-                let question = std::mem::take(&mut self.line).trim().to_string();
+                let mut question = std::mem::take(&mut self.line).trim().to_string();
+                if let Some(facts) = self.attached.take() {
+                    question = format!("{question}\n\n{facts}");
+                }
                 let (round, tasks) = talk::ask(&self.rounds, &question, self.asked());
                 self.rounds.push(round);
                 let (talk, round) = (self.talk, self.rounds.len() - 1);
@@ -180,12 +207,31 @@ impl App {
             }
             Message::Hide(round, answer) => self.rounds[round].answers[answer].hidden = true,
             Message::ShowAll(round) => self.rounds[round].answers.iter_mut().for_each(|a| a.hidden = false),
-            Message::Connect => (self.connect, self.servers) = (Some(Connect::default()), None),
+            Message::Connect => (self.connect, self.servers, self.rules) = (Some(Connect::default()), None, None),
             Message::Servers => {
                 let (page, task) = Servers::new();
-                (self.servers, self.connect) = (Some(page), None);
+                (self.servers, self.connect, self.rules) = (Some(page), None, None);
                 return task.map(Message::Serving);
             }
+            Message::Rules => (self.rules, self.connect, self.servers) = (Some(Rules::new()), None, None),
+            Message::Ruling(m) => {
+                if self.rules.as_mut().is_some_and(|r| !r.update(m)) {
+                    self.rules = None;
+                    return operation::focus(LINE);
+                }
+            }
+            Message::Main(id) => {
+                if let Err(e) = agents::rules::set_main_agent(&id) {
+                    self.trouble = Some(format!("Не записалось: {e}"));
+                }
+                self.main = agents::main_agent(&self.agents);
+            }
+            Message::Show(show) => {
+                // Список мог измениться, а мог ещё и не прийти.
+                self.wanted = Some(show);
+                return manage(Ask::Agents).map(Message::Agents);
+            }
+            Message::Detach => self.attached = None,
             Message::Serving(m) => {
                 let Some(s) = &mut self.servers else { return Task::none() };
                 return match s.update(m) {
@@ -211,10 +257,40 @@ impl App {
         Task::none()
     }
 
+    /// Просьба снаружи: полоса, клавиши, вторая копия программы.
+    fn show(&mut self, show: Show) -> Task<Message> {
+        if show == Show::Window {
+            return operation::focus(LINE);
+        }
+        (self.connect, self.servers, self.rules) = (None, None, None);
+        let id = match &show {
+            Show::Connect => return self.update(Message::Connect),
+            Show::Rules => return self.update(Message::Rules),
+            // Маленькой модели компьютера это не по силам.
+            Show::Crash(_) | Show::Game if self.agents.is_empty() => return self.update(Message::Connect),
+            Show::Crash(_) | Show::Game if self.main == OWN => self.agents[0].id.clone(),
+            Show::Ask(id) if self.bots().iter().any(|b| b.id == *id) => id.clone(),
+            _ => self.main.clone(),
+        };
+        self.chosen = BTreeSet::from([id]);
+        remember(&self.chosen);
+        match show {
+            Show::Crash(id) => {
+                if let Some(c) = agents::crash(&id) {
+                    (self.line, self.attached) = (format!("Почему упала программа {}?", c.program), Some(c.question()));
+                }
+            }
+            Show::Game => (self.line, self.attached) = ("Сделай игру: ".into(), None),
+            _ => {}
+        }
+        Task::batch([operation::focus(LINE), operation::move_cursor_to_end(LINE)])
+    }
+
     fn view(&self) -> Element<'_, Message> {
-        let main: Element<_> = match (&self.connect, &self.servers) {
-            (Some(c), _) => c.view(&self.agents).map(Message::Connecting),
-            (_, Some(s)) => s.view().map(Message::Serving),
+        let main: Element<_> = match (&self.connect, &self.servers, &self.rules) {
+            (Some(c), ..) => c.view(&self.agents).map(Message::Connecting),
+            (_, Some(s), _) => s.view().map(Message::Serving),
+            (.., Some(r)) => r.view().map(Message::Ruling),
             _ => column![self.page(), self.input()].into(),
         };
         // Незаметная смена фона и есть просьба перерисовать окно целиком.
@@ -233,16 +309,18 @@ impl App {
         let more = self.connect.is_none() && self.trouble.is_none() && self.agents.len() < MAX_AGENTS;
         let add = row![icon("plus", 20.0, TEXT), label("Подключить ИИ")].spacing(10).align_y(Alignment::Center);
         let tools = row![icon("cable", 20.0, TEXT), label("Серверы MCP")].spacing(10).align_y(Alignment::Center);
+        let shared = row![icon("document", 20.0, TEXT), label("Правила и навыки")].spacing(10).align_y(Alignment::Center);
         let fresh = row![icon("reload", 20.0, TEXT), label("Новый разговор")].spacing(10).align_y(Alignment::Center);
         let side = column![
             scrollable(list).height(Length::Fill),
             press(add, Look::Glass, more.then_some(Message::Connect)).width(Length::Fill),
             press(tools, Look::Glass, (self.servers.is_none() && self.trouble.is_none()).then_some(Message::Servers)).width(Length::Fill),
+            press(shared, Look::Glass, self.rules.is_none().then_some(Message::Rules)).width(Length::Fill),
             press(fresh, Look::Glass, (!self.rounds.is_empty()).then_some(Message::New)).width(Length::Fill),
         ];
         container(side.spacing(10))
             .padding(14)
-            .width(292)
+            .width(312)
             .height(Length::Fill)
             .style(|_| container::Style { background: Some(ui::BAR.into()), border: border::width(1).color(ui::EDGE), ..container::Style::default() })
             .into()
@@ -266,9 +344,11 @@ impl App {
         let words = column![text(bot.name).size(BODY).font(ui::MEDIUM).color(TEXT), text(bot.note).size(SMALL).color(MUTED).wrapping(text::Wrapping::None)].spacing(2);
         let choose = press(row![mark, container(words).width(Length::Fill).clip(true)].spacing(12).align_y(Alignment::Center), Look::Row { selected: on }, Some(Message::Choose(bot.id, !on)))
             .width(Length::Fill);
-        let mut line = row![choose].align_y(Alignment::Center);
+        let main = self.main == id;
+        let star = press(icon("star", 18.0, if main { ACCENT } else { MUTED }), Look::Row { selected: false }, Some(Message::Main(id.clone()))).padding([13, 8]);
+        let mut line = row![choose, star].align_y(Alignment::Center);
         if !own {
-            line = line.push(tool("trash", MUTED, Message::AskRemove(Some(id))));
+            line = line.push(press(icon("trash", 18.0, MUTED), Look::Row { selected: false }, Some(Message::AskRemove(Some(id)))).padding([13, 8]));
         }
         line.into()
     }
@@ -327,10 +407,20 @@ impl App {
         } else if out.is_empty() {
             text("Вопрос не покинет этот компьютер").color(MUTED)
         } else {
-            let more = if asked.len() == 1 { ". Может попросить о действии или команде, решать вам" } else { "" };
+            let more = match asked.len() {
+                1 if agents::rules::trusted() => ". Мелкие дела и команды в своей папке сделает сам",
+                1 => ". Может попросить о действии или команде, решать вам",
+                _ => "",
+            };
             text(format!("Вопрос и прошлые ответы уйдут в интернет: {}{more}", out.join(", "))).color(MUTED)
         };
-        let input = column![row![field, button].spacing(12).align_y(Alignment::Center), note.size(SMALL)].spacing(8);
+        let mut input = column![].spacing(8);
+        if let Some(facts) = &self.attached {
+            let off = press(icon("close", 18.0, MUTED), Look::Row { selected: false }, Some(Message::Detach)).padding(12);
+            let words = column![text("Уйдёт вместе с вопросом").size(SMALL).font(ui::MEDIUM).color(ACCENT), text(facts).size(SMALL).color(MUTED)].spacing(6);
+            input = input.push(card(row![container(words).width(Length::Fill), off]).padding([12, 16]));
+        }
+        let input = input.push(row![field, button].spacing(12).align_y(Alignment::Center)).push(note.size(SMALL));
         column![divider(), container(input).padding([14, 24])].into()
     }
 }
@@ -372,7 +462,7 @@ fn tool<'a>(name: &str, color: Color, message: Message) -> Element<'a, Message> 
     press(icon(name, 18.0, color), Look::Row { selected: false }, Some(message)).padding(13).into()
 }
 
-fn mark(_: &iced::Theme, status: checkbox::Status) -> checkbox::Style {
+pub fn mark(_: &iced::Theme, status: checkbox::Status) -> checkbox::Style {
     let on = matches!(status, checkbox::Status::Active { is_checked: true } | checkbox::Status::Hovered { is_checked: true } | checkbox::Status::Disabled { is_checked: true });
     checkbox::Style {
         background: if on { ACCENT } else { Color::TRANSPARENT }.into(),
@@ -386,9 +476,26 @@ fn thin() -> scrollable::Direction {
     scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(6).scroller_width(6))
 }
 
+/// Просьбы от второй копии программы.
+fn outside() -> iced::futures::channel::mpsc::UnboundedReceiver<Show> {
+    let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+    std::thread::spawn(move || agents::listen(|show| tx.unbounded_send(show).is_ok()));
+    rx
+}
+
 fn main() -> iced::Result {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let Some(show) = Show::from_words(&words) else {
+        eprintln!("agos-agents [ask [АГЕНТ] | connect | rules | crash НОМЕР | game]");
+        std::process::exit(2);
+    };
+    if show.send() {
+        windows::raise(agents::WINDOW);
+        return Ok(());
+    }
     let platform = window::settings::PlatformSpecific { application_id: "agos-agents".into(), ..Default::default() };
-    let app = iced::application(App::new, App::update, App::view)
+    let app = iced::application(move || App::new(show.clone()), App::update, App::view)
+        .subscription(|_: &App| Subscription::run(outside).map(Message::Show))
         .title("Агенты")
         .theme(|_: &App| ui::theme())
         .default_font(ui::REGULAR)

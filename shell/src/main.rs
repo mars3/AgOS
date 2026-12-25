@@ -6,6 +6,7 @@ mod bar;
 mod desk;
 mod hands;
 mod net;
+mod panel;
 mod sound;
 mod system;
 mod voice;
@@ -705,8 +706,13 @@ fn thin() -> scrollable::Direction {
 fn main() -> iced::Result {
     match std::env::args().nth(1).as_deref() {
         None => {}
-        Some(part @ ("bar" | "assist")) => {
-            if let Err(e) = if part == "bar" { bar::run() } else { assist::run() } {
+        Some(part @ ("bar" | "assist" | "agents")) => {
+            let end = match part {
+                "bar" => bar::run(),
+                "agents" => panel::run(),
+                _ => assist::run(),
+            };
+            if let Err(e) = end {
                 eprintln!("{part}: {e}");
                 std::process::exit(1);
             }
@@ -715,7 +721,11 @@ fn main() -> iced::Result {
         // Клавишу уже обслужил домашний экран.
         Some("talk") if std::env::args().nth(2).as_deref() == Some("key") && voice::ours() => return Ok(()),
         Some("talk") => std::process::exit(if assist::call() { 0 } else { 1 }),
-        Some(name) => std::process::exit(if windows::command(name) { 0 } else { 1 }),
+        Some(name @ ("home" | "close")) => std::process::exit(if windows::command(name) { 0 } else { 1 }),
+        Some(name) => {
+            eprintln!("agos-shell: не знаю «{name}»");
+            std::process::exit(2);
+        }
     }
     voice::forget();
     keep("bar");
