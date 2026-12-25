@@ -1,8 +1,11 @@
 //! Домашний экран AgOS: приложения, состояние компьютера, сеть, выключение, строка ввода с диктовкой, ответ ИИ.
 
 mod ai;
+mod assist;
 mod bar;
+mod desk;
 mod net;
+mod sound;
 mod system;
 mod voice;
 
@@ -259,7 +262,7 @@ impl App {
                     return Task::none();
                 }
                 self.opening = Some(i);
-                return blocking(move || apps::run(&app), move |ok| Message::Ended(i, ok));
+                return blocking(move || apps::run(&app, None), move |ok| Message::Ended(i, ok));
             }
             Message::Ended(i, ok) => {
                 // Вторая копия могла передать просьбу первой и сразу закончиться.
@@ -409,7 +412,7 @@ impl App {
             let ready = self.opening != Some(i);
             press(row![ui::icon(&app.icon, 32.0, ACCENT), words].spacing(16).align_y(Alignment::Center), Look::Tile, ready.then_some(Message::Open(i))).width(Length::Fill).into()
         };
-        let tiles: Vec<Element<_>> = self.apps.iter().enumerate().map(tile).collect();
+        let tiles: Vec<Element<_>> = self.apps.iter().enumerate().filter(|(_, a)| !a.hidden).map(tile).collect();
         let mut rows = column![].spacing(16);
         let mut tiles = tiles.into_iter().peekable();
         while tiles.peek().is_some() {
@@ -590,16 +593,18 @@ fn thin() -> scrollable::Direction {
 fn main() -> iced::Result {
     match std::env::args().nth(1).as_deref() {
         None => {}
-        Some("bar") => {
-            if let Err(e) = bar::run() {
-                eprintln!("полоса: {e}");
+        Some(part @ ("bar" | "assist")) => {
+            if let Err(e) = if part == "bar" { bar::run() } else { assist::run() } {
+                eprintln!("{part}: {e}");
                 std::process::exit(1);
             }
             return Ok(());
         }
+        Some("talk") => std::process::exit(if assist::call() { 0 } else { 1 }),
         Some(name) => std::process::exit(if windows::command(name) { 0 } else { 1 }),
     }
-    keep_bar();
+    keep("bar");
+    keep("assist");
     let app = iced::application(App::new, App::update, App::view)
         .subscription(App::subscription)
         .title("AgOS")
@@ -613,12 +618,12 @@ fn platform() -> window::settings::PlatformSpecific {
     window::settings::PlatformSpecific { application_id: windows::HOME.into(), ..Default::default() }
 }
 
-/// Полоса живёт отдельным процессом. Упала: через секунду появится снова.
-fn keep_bar() {
+/// Полоса и голосовая панель живут отдельными процессами. Упали: через секунду появятся снова.
+fn keep(part: &'static str) {
     let Ok(me) = std::env::current_exe() else { return };
     std::thread::spawn(move || {
         loop {
-            let _ = std::process::Command::new(&me).arg("bar").status();
+            let _ = std::process::Command::new(&me).arg(part).status();
             std::thread::sleep(Duration::from_secs(1));
         }
     });

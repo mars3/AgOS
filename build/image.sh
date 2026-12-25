@@ -182,6 +182,7 @@ add_svc default agos-voice
 add_svc default agos-llm
 add_svc default agos-journal
 add_svc default agos-broker
+add_svc default agos-keys
 add_svc default agos-tools
 add_svc default agos-trust
 add_svc default agos-agent

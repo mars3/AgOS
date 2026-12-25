@@ -3,7 +3,10 @@
 //! Слушает только брокер. `prepare` честно говорит, что произойдёт, и ничего не меняет,
 //! `run` выполняет и сообщает, как это отменить.
 
-use crate::{clock, peer, wire};
+use crate::alarms::{self, Book};
+use crate::apps::{self, App};
+use crate::desk::Desk;
+use crate::{clock, keys, peer, wire};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{BufReader, Result, Write};
@@ -11,6 +14,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::journal::Undo;
@@ -50,6 +54,10 @@ pub struct Tools {
     pub cards: PathBuf,
     pub amixer: PathBuf,
     pub notes: PathBuf,
+    pub apps: PathBuf,
+    pub keys: PathBuf,
+    pub desk: Desk,
+    pub alarms: Book,
 }
 
 impl Default for Tools {
@@ -59,6 +67,10 @@ impl Default for Tools {
             cards: "/proc/asound/cards".into(),
             amixer: "/usr/bin/amixer".into(),
             notes: "/home/agos/Заметки".into(),
+            apps: "/usr/share/applications".into(),
+            keys: crate::KEYS_SOCKET.into(),
+            desk: Desk::default(),
+            alarms: Book { path: "/var/agos/alarms/alarms.json".into(), one: Mutex::new(()) },
         }
     }
 }
@@ -109,7 +121,33 @@ impl Tools {
                 let details = format!("Файл «{name}» в папке «Заметки»");
                 ready(self.notes.join(name).to_string_lossy().into_owned(), text, details, true)
             }
-            "system.info" | "network.status" => ready(String::new(), String::new(), String::new(), false),
+            "app.open" => ready(self.app(&job.object)?.id, String::new(), String::new(), false),
+            "app.close" => {
+                let (window, name) = if job.object.trim().is_empty() { self.front()? } else { self.app(&job.object).map(|a| (a.window, a.name))? };
+                ready(window, String::new(), format!("Закрыть «{name}». Несохранённое может пропасть"), false)
+            }
+            "window.switch" if matches!(job.object.as_str(), "home" | "next") => ready(job.object.clone(), String::new(), String::new(), false),
+            "window.navigate" => {
+                step(&job.object)?;
+                ready(job.object.clone(), String::new(), String::new(), false)
+            }
+            "browser.open" => {
+                let (host, url) = address(&job.object)?;
+                // В журнал идёт только имя сайта: в полном адресе бывают личные слова.
+                ready(host.clone(), url, format!("Сайт {host} откроется в браузере"), false)
+            }
+            "alarm.set" => {
+                let now = clock::now();
+                let (at, every) = alarms::plan(&job.object, now)?;
+                let quiet = if self.volume().is_ok_and(|v| v.2 == 0) { ". Звук сейчас выключен, его не будет слышно" } else { "" };
+                let text = if job.text.trim().is_empty() { String::new() } else { tidy(&job.text)?.replace('\n', " ") };
+                ready(alarms::exact(at, every), text, format!("Зазвонит {}, если компьютер включён{quiet}", alarms::when(at, every, now)), true)
+            }
+            "alarm.cancel" => {
+                let (ids, lines) = self.alarms.choose(&job.object, clock::now())?;
+                ready(ids, String::new(), format!("Не зазвонит: {lines}"), true)
+            }
+            "alarm.list" | "system.info" | "network.status" => ready(String::new(), String::new(), String::new(), false),
             _ => Err("Этого AgOS пока не умеет".into()),
         }
     }
@@ -154,9 +192,76 @@ impl Tools {
                 fs::rename(&path, to).map_err(|e| format!("Заметка не убрана: {e}"))?;
                 done("Заметка убрана в папку «.Корзина»".into(), None)
             }
+            "app.open" => {
+                let app = self.app(&job.object)?;
+                self.desk.call(&["open", &app.id])?;
+                done(format!("Открыто: {}", app.name), None)
+            }
+            "app.close" => {
+                self.desk.call(&["close", &job.object])?;
+                done("Закрыто".into(), None)
+            }
+            "window.switch" => done(self.desk.call(&["show", &job.object])?, None),
+            "window.navigate" => {
+                let (name, times, said) = step(&job.object)?;
+                // На домашнем экране листать нечего, а клавиши ушли бы в строку ввода.
+                self.front().map_err(|_| "Сначала откройте приложение")?;
+                for _ in 0..times {
+                    keys::tap(&self.keys, name)?;
+                }
+                done(said.into(), None)
+            }
+            "browser.open" => {
+                let (host, url) = address(&job.text)?;
+                if host != job.object {
+                    return Err("Неверное задание".into());
+                }
+                self.desk.call(&["open", "agos-browser", &url])?;
+                done(format!("Сайт {host} открыт"), None)
+            }
+            "alarm.set" => {
+                let (id, said) = self.alarms.set(&job.object, &job.text, clock::now())?;
+                let undo = (!id.is_empty()).then(|| Undo { tool: "alarm.cancel".into(), object: id });
+                Ok(Reply::Done { said: format!("Зазвонит {said}"), undo })
+            }
+            "alarm.cancel" => {
+                self.alarms.cancel(&job.object)?;
+                Ok(Reply::Done { said: "Будильник убран".into(), undo: Some(Undo { tool: "alarm.set".into(), object: format!("#{}", job.object) }) })
+            }
+            "alarm.list" => done(self.alarms.list(clock::now()), None),
             "system.info" => done(self.info(), None),
             "network.status" => done(network()?, None),
             _ => Err("Этого AgOS пока не умеет".into()),
+        }
+    }
+
+    fn app(&self, said: &str) -> Res<App> {
+        let all = apps::from(&self.apps);
+        apps::named(&all, said).cloned().ok_or_else(|| {
+            let names: Vec<_> = all.iter().map(|a| a.name.as_str()).collect();
+            format!("Такого приложения нет. Есть: {}", names.join(", "))
+        })
+    }
+
+    /// Окно, которое сейчас видит человек: его `app_id` и название.
+    fn front(&self) -> Res<(String, String)> {
+        let window = self.desk.call(&["active"])?;
+        if window.is_empty() {
+            return Err("Открытых приложений нет".into());
+        }
+        let name = apps::from(&self.apps).into_iter().find(|a| a.window == window).map_or_else(|| window.clone(), |a| a.name);
+        Ok((window, name))
+    }
+
+    /// Раз в секунду смотрит, не пора ли звонить.
+    pub fn watch_alarms(&self) {
+        loop {
+            self.alarms.ring(clock::now(), |a, late| {
+                let [_, _, _, h, m, _] = clock::parts(a.at);
+                let card = self.volume().map_or(String::new(), |v| v.0);
+                self.desk.call(&["ring", &format!("{h:02}:{m:02}"), if late { "late" } else { "now" }, &card, &a.text]).is_ok()
+            });
+            std::thread::sleep(Duration::from_secs(1));
         }
     }
 
@@ -223,6 +328,38 @@ impl Tools {
         lines.push(format!("Включён: {} ч {} мин", up / 60, up % 60));
         lines.join("\n")
     }
+}
+
+/// `down` или `down 3`: движение, сколько раз и слова для человека.
+fn step(object: &str) -> Res<(&'static str, u32, &'static str)> {
+    let (name, times) = object.split_once(' ').unwrap_or((object, "1"));
+    let found = keys::find(name).ok_or("Так двигаться AgOS не умеет")?;
+    let times = times.parse().ok().filter(|n| (1..=10).contains(n)).ok_or("Можно от 1 до 10 раз")?;
+    Ok((found.0, times, found.2))
+}
+
+/// Имя сайта и полный адрес. Только https и обычный сайт: без пароля в адресе, без портов и IP.
+fn address(said: &str) -> Res<(String, String)> {
+    let no = || "Это не похоже на адрес сайта".to_string();
+    let s = said.trim();
+    let s = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).unwrap_or(s);
+    let (host, rest) = s.split_at(s.find(['/', '?', '#']).unwrap_or(s.len()));
+    let host = host.trim_end_matches('.').to_lowercase();
+    let labels: Vec<&str> = host.split('.').collect();
+    // Буквы двух азбук в одном слове: так подделывают знакомые адреса.
+    let label = |l: &str| {
+        !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-')
+            && (l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || l.chars().all(|c| matches!(c, 'а'..='я' | 'ё' | '0'..='9' | '-')))
+    };
+    let zone = labels.last().is_some_and(|l| l.chars().count() >= 2 && l.chars().all(char::is_alphabetic) || l.starts_with("xn--"));
+    if labels.len() < 2 || host.len() > 253 || !zone || !labels.iter().all(|l| label(l)) {
+        return Err(no());
+    }
+    if s.len() > 2000 || rest.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>' | '\\' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')) {
+        return Err(no());
+    }
+    let url = format!("https://{host}{}{rest}", if rest.starts_with('/') { "" } else { "/" });
+    Ok((host, url))
 }
 
 fn number(path: &Path) -> Res<u64> {
@@ -298,7 +435,8 @@ mod tests {
         );
         fs::write(d.join("amixer"), mixer).unwrap();
         fs::set_permissions(d.join("amixer"), fs::Permissions::from_mode(0o755)).unwrap();
-        Tools { backlight: d.join("light"), cards: d.join("cards"), amixer: d.join("amixer"), notes: d.join("Заметки") }
+        let alarms = Book { path: d.join("alarms.json"), one: Mutex::new(()) };
+        Tools { backlight: d.join("light"), cards: d.join("cards"), amixer: d.join("amixer"), notes: d.join("Заметки"), alarms, ..Tools::default() }
     }
     fn job(tool: &str, object: &str, text: &str) -> Job {
         Job { tool: tool.into(), object: object.into(), text: text.into() }
@@ -354,6 +492,34 @@ mod tests {
         assert!(!Path::new(&j.object).exists());
         assert_eq!(fs::read_dir(t.notes.join(".Корзина")).unwrap().count(), 1);
         assert!(t.prepare(&job("notes.create", "", " \n")).is_err());
+    }
+
+    #[test]
+    fn addresses() {
+        let url = |s: &str| address(s).map(|a| a.1);
+        assert_eq!(url("youtube.com").unwrap(), "https://youtube.com/");
+        assert_eq!(url("http://ru.wikipedia.org/wiki/Казахстан?a=1").unwrap(), "https://ru.wikipedia.org/wiki/Казахстан?a=1");
+        assert_eq!(url("почта.рф").unwrap(), "https://почта.рф/");
+        for bad in ["", "браузер", "file:///etc/passwd", "javascript:alert(1)", "about:config", "a@evil.com", "youtube.com:8080", "127.0.0.1", "[::1]", "yоutube.com", "-x.com", "--new.com", "a..b", "x.com/ y", "localhost"] {
+            assert!(url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn alarm_is_set_shown_and_undone() {
+        let t = bench("alarm");
+        let Ok(Reply::Ready { job: j, details, reversible: true }) = t.prepare(&job("alarm.set", "in 600", "чай\u{202e}")) else { panic!() };
+        assert!(details.starts_with("Зазвонит ") && !details.contains("выключен,"), "{details}");
+        assert_eq!(j.text, "чай");
+        let Ok(Reply::Done { undo: Some(u), .. }) = t.run(&j) else { panic!() };
+        assert_eq!((u.tool.as_str(), u.object.as_str()), ("alarm.cancel", "1"));
+        let Ok(Reply::Ready { job: j, .. }) = t.prepare(&job("alarm.cancel", "", "")) else { panic!() };
+        let Ok(Reply::Done { undo: Some(u), .. }) = t.run(&j) else { panic!() };
+        t.run(&job(&u.tool, &u.object, "")).unwrap();
+        let Ok(Reply::Done { said, .. }) = t.run(&job("alarm.list", "", "")) else { panic!() };
+        assert!(said.contains("чай"), "{said}");
+        // Возврат по номеру это дело службы прав, а не просьба ИИ.
+        assert!(t.prepare(&job("alarm.set", "#1", "")).is_err());
     }
 
     #[test]

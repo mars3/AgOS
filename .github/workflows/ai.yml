@@ -8,6 +8,7 @@ on:
       - agent/**
       - broker/**
       - control/**
+      - shell/src/apps.rs
       - tests/trust_robot.py
       - voice/src/peer.rs
       - build/model.sh

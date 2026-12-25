@@ -1,0 +1,291 @@
+//! Голос поверх приложений: `agos-shell assist`. Панель под полосой слушает, выполняет и показывает ответ.
+//!
+//! Super+Пробел или микрофон на полосе включают запись, второе нажатие её заканчивает, и просьба
+//! сразу уходит ИИ. Клавиатуру панель себе не берёт: человек продолжает печатать в приложении.
+//! Здесь же звонит будильник, а `desk.rs` открывает программы по просьбе службы инструментов.
+
+use crate::ai::{self, Piece};
+use crate::desk::{self, Ring};
+use crate::sound::Bell;
+use crate::voice::{self, Answer, Hold};
+use crate::blocking;
+use agos_shell::ui::{self, ACCENT, Look, MUTED, RED, TEXT, label, press, small};
+use agos_shell::windows;
+use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use iced::widget::{Space, column, container, row, scrollable, text};
+use iced::{Alignment, Color, Element, Length, Padding, Subscription, Task, border, time, window};
+use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption};
+use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
+use iced_layershell::{daemon, to_layer_message};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const SIZE: (u32, u32) = (480, 236);
+/// Короткий ответ сам уходит с экрана, длинный ждёт, пока его прочтут.
+const STAY: Duration = Duration::from_secs(7);
+const SHORT: usize = 160;
+const SNOOZE: Duration = Duration::from_secs(600);
+
+fn socket() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("agos-assist.sock"))
+}
+
+/// Нажали клавишу или микрофон на полосе. Само подключение и есть просьба.
+pub fn call() -> bool {
+    socket().is_some_and(|p| UnixStream::connect(p).is_ok())
+}
+
+#[to_layer_message(multi)]
+#[derive(Clone, Debug)]
+enum Message {
+    Call,
+    Voice(Answer),
+    Ai(Piece),
+    Cancel,
+    Close,
+    Ring(Ring),
+    Silence,
+    Later,
+    Tick,
+}
+
+#[derive(Default)]
+enum Stage {
+    #[default]
+    Idle,
+    /// Микрофон открыт или речь ещё разбирается.
+    Listening(voice::Talk),
+    Answering(ai::Talk),
+    Failed(&'static str),
+}
+
+#[derive(Default)]
+struct Assist {
+    stage: Stage,
+    panel: Option<window::Id>,
+    until: Option<Instant>,
+    ring: Option<(Ring, Option<Bell>)>,
+    bell: Option<window::Id>,
+    later: Vec<(Instant, Ring)>,
+}
+
+/// Просьбы снаружи: клавиша и звонки.
+fn outside() -> UnboundedReceiver<Message> {
+    let (tx, rx) = unbounded();
+    let rings = tx.clone();
+    desk::serve(move |r| rings.unbounded_send(Message::Ring(r)).is_ok());
+    std::thread::spawn(move || {
+        let Some(path) = socket() else { return };
+        let _ = std::fs::remove_file(&path);
+        let Ok(l) = UnixListener::bind(path) else { return };
+        while l.accept().is_ok() && tx.unbounded_send(Message::Call).is_ok() {}
+    });
+    rx
+}
+
+fn surface(layer: Layer) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some(SIZE),
+        layer,
+        anchor: Anchor::Top | Anchor::Right,
+        exclusive_zone: Some(0),
+        margin: Some((12, 16, 0, 0)),
+        keyboard_interactivity: KeyboardInteractivity::None,
+        output_option: OutputOption::Active,
+        events_transparent: false,
+        namespace: Some("agos-assist".into()),
+    }
+}
+
+/// Показывает поверхность, если её ещё нет.
+fn show(place: &mut Option<window::Id>, layer: Layer) -> Task<Message> {
+    if place.is_some() {
+        return Task::none();
+    }
+    let id = window::Id::unique();
+    *place = Some(id);
+    Task::done(Message::NewLayerShell { settings: surface(layer), id })
+}
+
+fn hide(place: &mut Option<window::Id>) -> Task<Message> {
+    place.take().map_or_else(Task::none, |id| Task::done(Message::RemoveWindow(id)))
+}
+
+impl Assist {
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Call => {
+                self.until = None;
+                if let Stage::Listening(talk) = &mut self.stage {
+                    talk.release(Hold::Button);
+                    return Task::none();
+                }
+                // Прежний ответ больше не нужен: соединение закрывается, модель замолкает.
+                self.stage = match voice::Talk::start(Hold::Button, false) {
+                    Ok(talk) => Stage::Listening(talk),
+                    Err(e) => Stage::Failed(e),
+                };
+                let panel = show(&mut self.panel, Layer::Top);
+                return Task::batch([panel, self.listen()]);
+            }
+            Message::Voice(answer) => {
+                let Stage::Listening(_) = self.stage else { return Task::none() };
+                match answer {
+                    Answer::Listening => return self.listen(),
+                    Answer::Text(t) => {
+                        let (talk, answer) = ai::Talk::start(t);
+                        self.stage = Stage::Answering(talk);
+                        return answer.map(Message::Ai);
+                    }
+                    Answer::Nothing(e) => {
+                        self.stage = Stage::Failed(e);
+                        self.until = Some(Instant::now() + STAY);
+                    }
+                    Answer::Cancelled => return self.close(),
+                }
+            }
+            Message::Ai(piece) => {
+                let Stage::Answering(talk) = &mut self.stage else { return Task::none() };
+                talk.hear(piece);
+                if !talk.running() && talk.error.is_none() && talk.answer.chars().count() <= SHORT {
+                    self.until = Some(Instant::now() + STAY);
+                }
+            }
+            Message::Cancel => {
+                if let Stage::Listening(talk) = &mut self.stage {
+                    talk.cancel();
+                }
+                return self.close();
+            }
+            Message::Close => return self.close(),
+            Message::Ring(ring) => {
+                // Опоздавший будильник молчит: человек только что включил компьютер.
+                let bell = (!ring.late).then(|| Bell::start(&ring.card));
+                self.ring = Some((ring, bell));
+                return show(&mut self.bell, Layer::Overlay);
+            }
+            Message::Silence => {
+                self.ring = None;
+                return hide(&mut self.bell);
+            }
+            Message::Later => {
+                if let Some((ring, _)) = self.ring.take() {
+                    self.later.push((Instant::now() + SNOOZE, ring));
+                }
+                return hide(&mut self.bell);
+            }
+            Message::Tick => {
+                if self.until.is_some_and(|t| t <= Instant::now()) {
+                    return self.close();
+                }
+                if let Some(i) = self.later.iter().position(|l| l.0 <= Instant::now()) {
+                    let ring = self.later.remove(i).1;
+                    return Task::done(Message::Ring(ring));
+                }
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    fn listen(&self) -> Task<Message> {
+        let Stage::Listening(talk) = &self.stage else { return Task::none() };
+        let lines = talk.lines();
+        blocking(move || voice::next(lines), Message::Voice)
+    }
+
+    fn close(&mut self) -> Task<Message> {
+        self.stage = Stage::Idle;
+        self.until = None;
+        hide(&mut self.panel)
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        let mut all = vec![Subscription::run(outside)];
+        if self.until.is_some() || !self.later.is_empty() {
+            all.push(time::every(Duration::from_millis(500)).map(|_| Message::Tick));
+        }
+        Subscription::batch(all)
+    }
+
+    fn view(&self, id: window::Id) -> Element<'_, Message> {
+        if Some(id) == self.bell { self.alarm() } else { self.panel() }
+    }
+
+    fn panel(&self) -> Element<'_, Message> {
+        let line = |s: &'static str, color| text(s).size(ui::BODY).font(ui::MEDIUM).color(color);
+        let glass = |name, message| press(label(name), Look::Glass, Some(message));
+        match &self.stage {
+            Stage::Idle => Space::new().into(),
+            Stage::Listening(talk) if !talk.released => frame(
+                head("mic", line("Слушаю", ACCENT)),
+                column![
+                    ui::body("Например: «Открой браузер», «Поставь будильник на 7 утра», «Прокрути вниз»."),
+                    small("Микрофон включён. Закончили говорить: Super+Пробел ещё раз."),
+                ]
+                .spacing(8)
+                .into(),
+                row![press(label("Готово"), Look::Accent, Some(Message::Call)), glass("Отмена", Message::Cancel)].spacing(8).into(),
+            ),
+            Stage::Listening(_) => frame(head("mic", line("Разбираю речь", MUTED)), small("Микрофон выключен."), glass("Отмена", Message::Cancel).into()),
+            Stage::Answering(talk) => {
+                let said = if let Some(e) = talk.error {
+                    text(e).size(ui::BODY).font(ui::REGULAR).color(RED).into()
+                } else if talk.answer.is_empty() {
+                    small("Думаю")
+                } else {
+                    ui::body(talk.answer.as_str())
+                };
+                let said = scrollable(container(said).padding(Padding::ZERO.right(14)).width(Length::Fill)).height(Length::Fill).anchor_bottom();
+                frame(head("mic", text(talk.question.as_str()).size(ui::SMALL).font(ui::REGULAR).color(MUTED)), said.into(), glass(if talk.running() { "Остановить" } else { "Закрыть" }, Message::Close).into())
+            }
+            Stage::Failed(e) => frame(head("mic", line("Не получилось", TEXT)), text(*e).size(ui::BODY).font(ui::REGULAR).color(RED).into(), glass("Закрыть", Message::Close).into()),
+        }
+    }
+
+    fn alarm(&self) -> Element<'_, Message> {
+        let Some((ring, _)) = &self.ring else { return Space::new().into() };
+        let title = if ring.late { "Будильник пропущен: компьютер был выключен" } else { "Будильник" };
+        let mut body = column![text(ring.time.as_str()).size(44).font(ui::LIGHT).color(TEXT)].spacing(4);
+        if !ring.text.is_empty() {
+            body = body.push(ui::body(ring.text.as_str()));
+        }
+        let mut buttons = row![press(label(if ring.late { "Понятно" } else { "Выключить" }), Look::Accent, Some(Message::Silence))].spacing(8);
+        if !ring.late {
+            buttons = buttons.push(press(label("Через 10 минут"), Look::Glass, Some(Message::Later)));
+        }
+        frame(text(title).size(ui::SMALL).font(ui::MEDIUM).color(ACCENT).into(), body.into(), buttons.into())
+    }
+}
+
+fn head<'a>(icon: &str, words: iced::widget::Text<'a>) -> Element<'a, Message> {
+    row![ui::icon(icon, ui::ICON, ACCENT), container(words).max_height(40).clip(true)].spacing(10).align_y(Alignment::Center).into()
+}
+
+fn frame<'a>(head: Element<'a, Message>, body: Element<'a, Message>, buttons: Element<'a, Message>) -> Element<'a, Message> {
+    let inner = column![head, container(body).height(Length::Fill), buttons].spacing(12);
+    container(inner)
+        .padding(20)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|_| container::Style { background: Some(ui::SURFACE.into()), border: border::rounded(24).width(1).color(ui::EDGE), ..container::Style::default() })
+        .into()
+}
+
+pub fn run() -> Result<(), iced_layershell::Error> {
+    // Список окон нужен `desk.rs`. Сами события здесь не важны.
+    drop(windows::watch());
+    daemon(Assist::default, || "agos-assist".to_string(), Assist::update, Assist::view)
+        .subscription(Assist::subscription)
+        .theme(|_: &Assist, _| ui::theme())
+        .style(|_, _| iced::theme::Style { background_color: Color::TRANSPARENT, text_color: TEXT })
+        .settings(Settings {
+            id: Some("agos-assist".into()),
+            fonts: ui::FONTS.into_iter().map(Into::into).collect(),
+            default_font: ui::REGULAR,
+            layer_settings: LayerShellSettings { start_mode: StartMode::Background, ..LayerShellSettings::default() },
+            ..Settings::default()
+        })
+        .run()
+}

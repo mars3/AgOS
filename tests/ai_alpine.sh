@@ -16,6 +16,7 @@ docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt secco
 apk add --no-cache -q cargo llama-server libggml-cpu python3
 apk list -I 2>/dev/null | grep -E '^(llama|libggml)'
 cp -r /repo/agent /repo/voice /repo/broker /repo/control /tmp/
+install -D -m 0644 /repo/shell/src/apps.rs /tmp/shell/src/apps.rs
 (cd /tmp/control && cargo build --release --locked)
 cd /tmp/agent
 cargo build --release --locked

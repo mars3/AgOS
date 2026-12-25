@@ -57,6 +57,13 @@ pub const TOOLS: &[Tool] = &[
     text("notes.create", "Создать заметку", 1, Nothing),
     t("reminders.create", "Создать напоминание", 1, Nothing),
     t("alarm.set", "Поставить будильник", 1, Nothing),
+    t("alarm.list", "Посмотреть будильники", 0, Nothing),
+    t("alarm.cancel", "Убрать будильник", 1, Nothing),
+    // Меняют только то, что видно на экране, как и смена сцены: вопроса не требуют (ADR 0024).
+    t("app.open", "Открыть приложение", 0, Nothing),
+    t("window.switch", "Переключить окно", 0, Nothing),
+    t("window.navigate", "Листать и переходить внутри окна", 0, Nothing),
+    t("app.close", "Закрыть приложение", 1, Nothing),
     t("feed.list", "Показать новое в «Потоке»", 0, Nothing),
     t("feed.read_aloud", "Прочитать материал вслух", 0, Nothing),
     t("feed.add_source", "Добавить источник в «Поток»", 1, Nothing),

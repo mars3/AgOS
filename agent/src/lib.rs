@@ -7,6 +7,7 @@
 //! Сама модель ничего не делает. Просьбу о действии `agos-agent` передаёт брокеру прав,
 //! тот решает по правилам и спрашивает человека (ADR 0021).
 
+pub mod instant;
 pub mod llm;
 pub mod model;
 pub mod service;

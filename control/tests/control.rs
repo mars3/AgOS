@@ -26,7 +26,7 @@ fn bench(name: &str, patience: u64) -> Bench {
     fs::write(dir.join("light/panel/brightness"), "70").unwrap();
     fs::write(dir.join("light/panel/max_brightness"), "100").unwrap();
     let me = peer::me().uid;
-    let tools = Tools { backlight: dir.join("light"), cards: dir.join("none"), amixer: dir.join("none"), notes: dir.join("Заметки") };
+    let tools = Tools { backlight: dir.join("light"), cards: dir.join("none"), amixer: dir.join("none"), notes: dir.join("Заметки"), apps: dir.join("apps"), ..Tools::default() };
     let listen = |n: &str| UnixListener::bind(dir.join(n)).unwrap();
     let (j, t, a, h) = (listen("journal.sock"), listen("tools.sock"), listen("broker.sock"), listen("trust.sock"));
     let store = Store::open(&dir.join("journal")).unwrap();

@@ -19,20 +19,21 @@ for part in broker control trust; do
 	cp -r "$part/Cargo.toml" "$part/Cargo.lock" "$part/src" "$TOOL/$part/"
 done
 install -D -m 0644 voice/src/peer.rs "$TOOL/voice/src/peer.rs"
+install -D -m 0644 shell/src/apps.rs "$TOOL/shell/src/apps.rs"
 mkdir -p "$TOOL/shell/fonts"
 cp shell/fonts/*.ttf "$TOOL/shell/fonts/"
 for part in control trust; do
 	tool_sh "cd /$part && CARGO_HOME=/shell/cargo cargo build --release --locked"
 done
 
-for name in agos-journal agos-broker agos-tools; do
+for name in agos-journal agos-broker agos-tools agos-keys; do
 	install -D -m 0755 "$TOOL/control/target/release/$name" "$ROOTFS/usr/libexec/$name"
 done
 install -m 0755 "$TOOL/control/target/release/agos-log" "$ROOTFS/usr/bin/agos-log"
 install -m 0755 "$TOOL/trust/target/release/agos-trust" "$ROOTFS/usr/libexec/agos-trust"
 install -m 0755 control/openrc/agos-* "$ROOTFS/etc/init.d/"
 
-for name in agos-journal agos-broker agos-trust; do
+for name in agos-journal agos-broker agos-trust agos-keys; do
 	chroot "$ROOTFS" /usr/sbin/addgroup -S "$name"
 	chroot "$ROOTFS" /usr/sbin/adduser -S -D -H -h /var/empty -s /sbin/nologin -G "$name" "$name"
 done

@@ -7,13 +7,19 @@ const DIR: &str = "/usr/share/applications";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
+    /// Имя файла без `.desktop`.
+    pub id: String,
     pub name: String,
     pub note: String,
     pub exec: Vec<String>,
     /// `app_id` окна.
     pub window: String,
     pub icon: String,
-    order: u32,
+    /// Как ещё человек может назвать программу.
+    pub words: Vec<String>,
+    /// Без плитки на домашнем экране: программе нужен файл. Полоса и ИИ её знают.
+    pub hidden: bool,
+    pub order: u32,
 }
 
 pub fn load() -> Vec<App> {
@@ -21,13 +27,13 @@ pub fn load() -> Vec<App> {
     from(Path::new(&std::env::var("AGOS_APPS").unwrap_or_else(|_| DIR.into())))
 }
 
-fn from(dir: &Path) -> Vec<App> {
+pub fn from(dir: &Path) -> Vec<App> {
     let mut apps: Vec<App> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|f| f.file_name().to_str().is_some_and(|n| n.starts_with("agos-") && n.ends_with(".desktop")))
-        .filter_map(|f| parse(&std::fs::read_to_string(f.path()).ok()?))
+        .filter_map(|f| Some(App { id: f.path().file_stem()?.to_str()?.into(), ..parse(&std::fs::read_to_string(f.path()).ok()?)? }))
         .collect();
     apps.sort_by(|a, b| (a.order, &a.name).cmp(&(b.order, &b.name)));
     apps
@@ -51,7 +57,9 @@ fn parse(text: &str) -> Option<App> {
             "StartupWMClass" => app.window = value.into(),
             "X-AgOS-Icon" => app.icon = value.into(),
             "X-AgOS-Order" => app.order = value.parse().unwrap_or(100),
-            "NoDisplay" | "Hidden" if value == "true" => return None,
+            "Keywords" => app.words = value.split(';').map(str::trim).filter(|w| !w.is_empty()).map(Into::into).collect(),
+            "NoDisplay" => app.hidden = value == "true",
+            "Hidden" if value == "true" => return None,
             _ => {}
         }
     }
@@ -59,8 +67,32 @@ fn parse(text: &str) -> Option<App> {
 }
 
 /// Запускает и ждёт конца. `false`: программа не запустилась или завершилась с ошибкой.
-pub fn run(app: &App) -> bool {
-    Command::new(&app.exec[0]).args(&app.exec[1..]).stdin(Stdio::null()).status().is_ok_and(|s| s.success())
+pub fn run(app: &App, what: Option<&str>) -> bool {
+    Command::new(&app.exec[0]).args(&app.exec[1..]).args(what).stdin(Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+fn plain(s: &str) -> Vec<String> {
+    s.to_lowercase().replace('ё', "е").split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(Into::into).collect()
+}
+
+/// Одно слово в разных падежах: «проигрыватель» и «проигрывателя», «файлы» и «файлов».
+fn same(a: &str, b: &str) -> bool {
+    let (long, short) = (a.chars().count().max(b.chars().count()), a.chars().count().min(b.chars().count()));
+    let common = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    a == b || short >= 4 && common + 2 >= short && common >= 4 && long - common <= 3 || short == 4 && common == 3 && long <= 5
+}
+
+/// Программа, которую человек назвал словами. Все его слова должны подойти.
+pub fn named<'a>(apps: &'a [App], said: &str) -> Option<&'a App> {
+    let said = plain(said);
+    if said.is_empty() {
+        return None;
+    }
+    let all = |names: &[String]| said.iter().all(|w| names.iter().any(|n| same(n, w)));
+    let exact = |a: &&App| plain(&a.name) == said || a.words.iter().any(|w| plain(w) == said) || a.id.strip_prefix("agos-") == Some(&said.join("-"));
+    apps.iter().find(exact).or_else(|| apps.iter().find(|a| all(&plain(&a.name)))).or_else(|| {
+        apps.iter().find(|a| all(&a.words.iter().flat_map(|w| plain(w)).collect::<Vec<_>>()))
+    })
 }
 
 #[cfg(test)]
@@ -78,8 +110,30 @@ mod tests {
 
     #[test]
     fn hidden_or_incomplete_is_skipped() {
-        assert_eq!(parse(&FILES.replace("Type=", "NoDisplay=true\nType=")), None);
+        assert_eq!(parse(&FILES.replace("Type=", "Hidden=true\nType=")), None);
+        assert!(parse(&FILES.replace("Type=", "NoDisplay=true\nType=")).unwrap().hidden);
         assert_eq!(parse(&FILES.replace("StartupWMClass=files\n", "")), None);
+    }
+
+    #[test]
+    fn people_call_programs_in_their_own_words() {
+        let app = |id: &str, name: &str, words: &[&str]| App { id: id.into(), name: name.into(), words: words.iter().map(|w| w.to_string()).collect(), ..App::default() };
+        let apps = [
+            app("agos-browser", "Браузер", &["интернет", "веб", "firefox"]),
+            app("agos-files", "Файлы", &["файловый менеджер", "папки", "проводник"]),
+            app("agos-player", "Проигрыватель", &["плеер", "видео", "музыка"]),
+            app("agos-editor", "Редактор", &["текст", "блокнот", "текстовый редактор"]),
+        ];
+        let find = |said| named(&apps, said).map(|a| a.id.as_str());
+        for (said, id) in [
+            ("браузер", "browser"), ("Браузера", "browser"), ("файлы", "files"), ("файлов", "files"), ("файловый менеджер", "files"), ("папку", "files"),
+            ("плеер", "player"), ("проигрывателя", "player"), ("музыку", "player"), ("текстовый редактор", "editor"), ("блокнот", "editor"), ("firefox", "browser"), ("browser", "browser"),
+        ] {
+            assert_eq!(find(said), Some(format!("agos-{id}").as_str()), "{said}");
+        }
+        for said in ["", "календарь", "окно", "файл с отчётом", "бра", "браузер и музыку", "тест"] {
+            assert_eq!(find(said), None, "{said}");
+        }
     }
 
     #[test]
