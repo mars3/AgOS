@@ -3,7 +3,7 @@ apk add --no-cache -q $(grep -E '^(firefox-esr|icu-data-full|font-|gtk\+|adwaita
 	dbus labwc mesa-dri-gallium mesa-egl mesa-gles grim wtype wlrctl python3 gcc musl-dev rsvg-convert procps-ng ffmpeg
 mkdir -p /work /usr/share/fonts/inter
 cp /repo/shell/fonts/*.ttf /usr/share/fonts/inter/; fc-cache
-cp /out/ru.xpi /work/
+cp /out/ru.xpi /out/darkreader.tgz /work/
 for s in 16 22 24 32 48 64 128 192 256 384; do rsvg-convert -w $s -h $s /repo/browser/icon.svg -o /work/$s.png; done
 gcc -shared -fPIC -O2 -Wall -Werror -o /work/typing.so /repo/browser/typing.c
 /repo/browser/install.sh / /work

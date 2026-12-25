@@ -49,6 +49,13 @@ chmod 700 "$profile" "$run/agos-browser"
 [ -e "$profile/xulstore.json" ] ||
 	echo '{"chrome://browser/content/browser.xhtml":{"main-window":{"sizemode":"maximized"}}}' > "$profile/xulstore.json"
 
+# Система обновилась, а версия Firefox могла остаться прежней: тогда он сам не
+# заметит новых встроенных частей. Этот список он соберёт заново.
+if ! cmp -s "$share/build" "$profile/agos-build"; then
+	rm -rf "$profile/addonStartup.json.lz4" "$profile/startupCache"
+	cp "$share/build" "$profile/agos-build"
+fi
+
 # По этой шине второй запуск находит первый. Кроме браузера, на ней никого нет.
 bus=$run/agos-browser/bus
 if ! DBUS_SESSION_BUS_ADDRESS=unix:path=$bus dbus-send --session --dest=org.freedesktop.DBus / org.freedesktop.DBus.Peer.Ping 2>/dev/null; then
