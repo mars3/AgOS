@@ -9,7 +9,7 @@ mkdir -p "$CACHE"/{cargo,target,ready,go}
 docker run --rm -i --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
 	-v "$PWD:/repo:ro" -v "$CACHE:/cache" -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target -e GOPATH=/cache/go -e GOCACHE=/cache/go/build \
 	alpine:3.25.1 sh -eu <<'IN'
-apk add --no-cache -q bubblewrap cargo go python3 curl util-linux-misc procps-ng
+apk add --no-cache -q bubblewrap cargo go linux-headers python3 curl util-linux-misc procps-ng
 [ -x /cache/ready/magpie ] || /repo/cloud/build /cache/src /cache/ready
 ls -l /cache/ready/magpie
 for part in control cloud agent; do cargo build --release --locked --manifest-path /repo/$part/Cargo.toml; done

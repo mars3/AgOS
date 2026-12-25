@@ -30,6 +30,8 @@ echo "agos: внешние ИИ"
 mkdir -p "$TOOL/cloud"
 rm -rf "$TOOL/cloud/src"
 cp -r cloud/Cargo.toml cloud/Cargo.lock cloud/src "$TOOL/cloud/"
+# Криптография для https (aws-lc) собирается из C и берёт linux/random.h.
+tool_sh "apk add --no-cache linux-headers"
 tool_sh "cd /cloud && CARGO_HOME=/shell/cargo cargo build --release --locked"
 install -D -m 0755 "$READY/magpie" "$ROOTFS/usr/libexec/agos/magpie"
 install -D -m 0644 -t "$ROOTFS/usr/share/licenses/magpie" "$READY/LICENSE.txt" "$READY/THIRD_PARTY_NOTICES.txt"
