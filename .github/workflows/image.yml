@@ -111,7 +111,6 @@ jobs:
             safe.png
             voice.png
             scrolled.png
-           .png
             alarm.png
             press.png
           retention-days: 90
