@@ -36,7 +36,8 @@ fn http(at: &Path, get: String, post: &'static str) -> Receiver<Value> {
                 }
             }
             if head.starts_with("GET ") {
-                write!(s, "HTTP/1.1 200 OK\r\n\r\n{get}").unwrap();
+                // Проверка «модель жива?» закрывает связь сразу после первой строки ответа.
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\n\r\n{get}").as_bytes());
                 continue;
             }
             let mut body = vec![0; len];
