@@ -98,6 +98,9 @@ step = open(DOCS, 'Переведи на английский', docs()).read('{"
 assert(step.messages[0].text.startsWith('Text:\n[2] В этом') && step.messages[0].text.includes('[4] Предлагаем') && !step.messages[0].text.includes('[3]'))
 assert.deepEqual(step.read('{"changes":[{"n":2,"text":"a"},{"n":4,"text":"b"}]}').calls.map((c) => c.input.startBlockIndex), [3, 2, 1, 0])
 assert(step.read('{"changes":[{"n":2,"text":"a"}]}').note)
+// Остался один кусок: о нём спрашиваем отдельно, соседние не трогаем.
+step = open(DOCS, 'Переведи на английский', docs()).read('{"changes":[{"n":1,"text":"Report"},{"n":2,"text":"125"},{"n":3,"text":"Late"},{"n":4,"text":"Driver"}]}')
+assert.deepEqual(step.read('{"English":"120, 15"}').calls.map((c) => c.input.html), ['<p>Driver</p>', '<p>Late</p>', '<p>120, 15</p>', '<h1>Report</h1>'])
 assert.equal(open(DOCS, 'Исправь ошибки', docs()).read('{"changes":[{"n":4,"text":"Предлагаем нанять ещё одного водителя."}]}').text, 'Менять здесь нечего.')
 step = open(DOCS, 'Сделай официальнее', picked)
 assert.deepEqual(step.read('{"text":"задержка <2 дня"}').calls, [{ name: 'replace_selection', input: { html: 'задержка &lt;2 дня' } }])

@@ -263,7 +263,7 @@ const letters = (s: string, re: RegExp) => s.match(re)?.length ?? 0
 const cyrillic = (s: string) => letters(s, /[а-яёәғқңөұүһі]/gi)
 /** Число пропало, а вместо него появилось другое: 120 поставок стали 125. «Два дня» и «2 days» можно. */
 export function spoiled(was: string, now: string): boolean {
-  const numbers = (s: string) => s.replace(/(\d)[.,\s](?=\d{3}(?!\d))/g, '$1').match(/\d+/g) ?? []
+  const numbers = (s: string): string[] => s.replace(/(\d)[.,\s](?=\d{3}(?!\d))/g, '$1').match(/\d+/g) ?? []
   const [a, b] = [numbers(was), numbers(now)]
   return a.some((n) => !b.includes(n)) && b.some((n) => !a.includes(n))
 }
@@ -293,35 +293,39 @@ function rewrite(
   const left = (got: Got) => old.flatMap((t, i) => (!got.has(i + 1) && (all ? cyrillic(t) : /\p{L}/u.test(t)) ? [i + 1] : []))
   const again = (got: Got): OwnStep => {
     const rest = left(got)
-    const body = single ? old[0]! : rest.map((n) => `[${n}] ${old[n - 1]}`).join('\n')
-    const form = single ? 'text: только новый текст, без пояснений.' : 'n: номер куска в квадратных скобках, text: его новый текст целиком, без номера и пояснений.'
+    const one = rest.length === 1
+    const body = one ? old[rest[0]! - 1]! : rest.map((n) => `[${n}] ${old[n - 1]}`).join('\n')
+    const form = one ? 'text: только новый текст, без пояснений.' : 'n: номер куска в квадратных скобках, text: его новый текст целиком, без номера и пояснений.'
     const nudge = to
       ? // Просьба целиком по-английски: русские пояснения модель принимает за текст и переводит их.
-        { system: `You are a translator. Reply with the ${to.name} translation.`, text: single ? `How do you say this in ${to.name}: "${body}"` : `Text:\n${body}\n\nTranslate this text into ${to.name}.` }
+        { system: `You are a translator. Reply with the ${to.name} translation.`, text: one ? `How do you say this in ${to.name}: "${body}"` : `Text:\n${body}\n\nTranslate this text into ${to.name}.` }
       : { system: `${editor(ask)} Исходный текст не подходит, его нужно изменить по просьбе. ${form}`, text: `Текст:\n${body}\n\nПросьба: ${ask}` }
-    return step(nudge.system, [{ role: 'user', text: nudge.text }], got)
+    return step(nudge.system, [{ role: 'user', text: nudge.text }], rest, got)
   }
-  // Во второй раз язык назван и в самом ответе: {"English": "…"}.
-  const key = (before?: Got) => (before && to ? to.name : 'text')
-  const step = (system: string, messages: AgentMessage[], before?: Got): OwnStep => ({
+  /** `where`: о каких кусках вопрос. Один кусок модель отдаёт просто текстом, иначе она делит его на части. */
+  const step = (system: string, messages: AgentMessage[], where: number[], before?: Got): OwnStep => {
+    const one = before ? where.length === 1 : single
+    // Во второй раз язык назван и в самом ответе: {"English": "…"}.
+    const key = before && to ? to.name : 'text'
+    return {
     kind: 'ask',
     system,
     messages,
-    schema: single
-      ? line({ [key(before)]: TEXT })
-      : line({ changes: list(line({ n: { type: 'integer', minimum: 1, maximum: old.length }, text: TEXT }), old.length) }),
+    schema: one
+      ? line({ [key]: TEXT })
+      : line({ changes: list(line({ n: before ? { type: 'integer', enum: where } : { type: 'integer', minimum: 1, maximum: old.length }, text: TEXT }), where.length) }),
     read: (reply) => {
       const got: Got = new Map(before)
       let changes: Change[] = []
       try {
         const v = JSON.parse(reply) as Record<string, string> & { changes: Change[] }
-        changes = single ? [{ n: 1, text: v[key(before)]! }] : v.changes
+        changes = one ? [{ n: where[0]!, text: v[key]! }] : v.changes
       } catch {
         if (!got.size) return LONG
       }
       for (const { n, text } of changes) {
         const was = old[n - 1]
-        if (was === undefined || text.replace(/^[«"]([^»"]*)[»"]$/, '$1').trim() === was.trim()) continue
+        if (was === undefined || !where.includes(n) || text.replace(/^[«"]([^»"]*)[»"]$/, '$1').trim() === was.trim()) continue
         if (to?.foreign && cyrillic(was) && cyrillic(text) > letters(text, /\p{L}/gu) / 2) continue
         if (to && spoiled(was, text)) continue
         got.set(n, text)
@@ -332,11 +336,13 @@ function rewrite(
       const calls = apply([...got].map(([n, text]) => ({ n, text })))
       return all && rest ? { kind: 'call', calls, note: 'Своя модель перевела не всё, часть текста осталась как была. ' } : { kind: 'call', calls }
     },
-  })
+    }
+  }
+  const every = old.map((_, i) => i + 1)
   // Короткий кусок с просьбой по-русски модель часто возвращает без перевода.
   if (single && to)
-    return step('You are a translator.', [{ role: 'user', text: `Translate into ${to.name}: "${old[0]}"` }])
-  return step(first.system, first.messages)
+    return step('You are a translator.', [{ role: 'user', text: `Translate into ${to.name}: "${old[0]}"` }], every)
+  return step(first.system, first.messages, every)
 }
 
 /** Маленькой модели «короче» и «исправь» нужно пояснить. */
