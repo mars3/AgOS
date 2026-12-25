@@ -83,14 +83,16 @@ impl Agent {
             Plan::Asked(query) => return self.search(s, question, &query, settings.short)?.map_or(Ok(()), |why| s.write_all(format!("Не получилось найти. {why}").as_bytes())),
             Plan::Fresh(query) if settings.web => match self.search(s, question, &query, settings.short)? {
                 None => return Ok(()),
+                Some(why) if search::daily(question) => return write!(s, "{why}. {}", search::NOT_FROM_MEMORY),
                 Some(why) => writeln!(s, "{why}. Отвечаю по памяти, сведения могли устареть.\n")?,
             },
+            Plan::Fresh(_) if search::daily(question) => return write!(s, "Поиск в интернете выключен в настройках ответов. {}", search::NOT_FROM_MEMORY),
             _ => {}
         }
         let mut messages = vec![llm::system(!functions.is_empty(), settings.short), json!({"role": "user", "content": question})];
         for _ in 0..ROUNDS {
             let mut wrote = false;
-            let calls = llm::ask(&self.llm, &messages, &functions, |text| {
+            let calls = llm::ask(&self.llm, &messages, &functions, llm::Length::Usual, |text| {
                 // Перед вызовом функции модель любит вставить пустые строки.
                 let text = if wrote { text } else { text.trim_start() };
                 wrote |= !text.is_empty();
@@ -138,7 +140,7 @@ impl Agent {
         };
         let mut wrote = false;
         // Функций нет, и вызовы, если модель их всё же придумает, никуда не идут.
-        llm::ask(&self.llm, &search::messages(question, &sources, short), &[], |text| {
+        llm::ask(&self.llm, &search::messages(question, &sources, short), &[], if short { llm::Length::Paragraph } else { llm::Length::Web }, |text| {
             let text = if wrote { text } else { text.trim_start() };
             wrote |= !text.is_empty();
             s.write_all(text.as_bytes())

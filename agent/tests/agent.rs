@@ -307,6 +307,7 @@ fn search_answers_with_sources_and_without_functions() {
     assert!(asked.try_recv().is_err(), "страница не может ничего попросить");
     let sent: serde_json::Value = serde_json::from_str(&b.asked.recv().unwrap()).unwrap();
     assert!(sent.get("tools").is_none());
+    assert_eq!(sent["stop"][0], "\n\n");
     assert!(sent["messages"][1]["content"].as_str().unwrap().contains("[1] Банк\n1 USD = 512,4"));
 }
 
@@ -315,7 +316,10 @@ fn without_internet_it_says_so() {
     let b = bench("offline", true, "200 OK", |s| chunked(s, &(event("Не знаю") + "data: [DONE]\n\n"), true));
     let _asked = broker(&b, &[r#"{"failed":"Нет подключения к интернету"}"#]);
     let fresh = b.call("ask\nКакая сейчас погода в Алматы?").1;
-    assert_eq!(fresh, "Ищу в интернете: Какая сейчас погода в Алматы\n\nНет подключения к интернету. Отвечаю по памяти, сведения могли устареть.\n\nНе знаю");
+    assert_eq!(fresh, "Ищу в интернете: Какая сейчас погода в Алматы\n\nНет подключения к интернету. По памяти такое не скажу: оно меняется каждый день");
+    assert!(b.asked.try_recv().is_err(), "погоду модель не выдумывает");
+    let slow = b.call("ask\nКто президент Франции?").1;
+    assert!(slow.ends_with("Нет подключения к интернету. Отвечаю по памяти, сведения могли устареть.\n\nНе знаю"), "{slow}");
     b.asked.recv().unwrap();
     assert!(b.call("find\nПочему небо синее?").1.ends_with("\n\nНе получилось найти. Нет подключения к интернету"));
     assert!(b.asked.try_recv().is_err());
@@ -328,13 +332,14 @@ fn settings_change_answers() {
     let system = || serde_json::from_str::<serde_json::Value>(&b.asked.recv().unwrap()).unwrap()["messages"][0]["content"].as_str().unwrap().to_string();
     assert_eq!(b.call("settings\n").1, "short=1 web=1");
     assert_eq!(b.call("ask\nПочему небо синее?").1, "Ответ");
-    assert!(system().contains("Стиль ответа"));
+    assert!(system().contains("Отвечай очень коротко"));
     assert_eq!(b.call("set\nshort=0").1, "short=0 web=1");
     assert_eq!(b.call("set\nweb=0").1, "short=0 web=0");
     assert!(b.call("set\nroot=1").0.is_err());
     // Поиск выключен: свежий вопрос остаётся на компьютере, прямая просьба получает честный отказ.
-    assert_eq!(b.call("ask\nКакая сейчас погода?").1, "Ответ");
-    assert!(!system().contains("Стиль ответа"));
+    assert!(b.call("ask\nКакая сейчас погода?").1.starts_with("Поиск в интернете выключен"));
+    assert_eq!(b.call("ask\nКто президент Франции?").1, "Ответ");
+    assert!(!system().contains("Отвечай очень коротко"));
     assert_eq!(b.call("find\nПогода").1, "Поиск в интернете выключен в настройках ответов");
     assert!(asked.try_recv().is_err());
     let none = bench("settings-none", false, "200 OK", |_| {});

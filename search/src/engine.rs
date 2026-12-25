@@ -75,7 +75,7 @@ pub fn wikipedia(query: &str) -> String {
     let lang = if query.contains(|c: char| ('\u{400}'..='\u{4ff}').contains(&c)) { "ru" } else { "en" };
     format!(
         "https://{lang}.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrlimit=3\
-        &prop=extracts%7Cinfo&inprop=url&exintro=1&explaintext=1&exchars=700&exlimit=3&gsrsearch={}",
+        &prop=extracts%7Cinfo&inprop=url&exintro=1&explaintext=1&exchars=500&exlimit=3&gsrsearch={}",
         encode(query)
     )
 }

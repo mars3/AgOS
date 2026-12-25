@@ -3,7 +3,7 @@
 /// Больше текста со страницы не разбираем: дальше обычно комментарии и подвал.
 const MAX_TEXT: usize = 300_000;
 /// Длина одной выдержки в знаках. Модель на процессоре читает медленно.
-pub const EXCERPT: usize = 700;
+pub const EXCERPT: usize = 500;
 
 /// Внутри этих элементов нет текста для человека.
 const SKIP: &[&str] = &["script", "style", "noscript", "svg", "template", "iframe", "nav", "footer", "form", "select", "head"];
