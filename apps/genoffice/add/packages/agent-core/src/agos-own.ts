@@ -290,7 +290,8 @@ function rewrite(
     const body = single ? old[0]! : rest.map((n) => `[${n}] ${old[n - 1]}`).join('\n')
     const form = single ? 'text: только новый текст, без пояснений.' : 'n: номер куска в квадратных скобках, text: его новый текст целиком, без номера и пояснений.'
     const nudge = to
-      ? { system: `Translate the text into ${to.name}. Write every "text" only in ${to.name}. ${form}`, text: body }
+      ? // Просьба целиком по-английски: русские пояснения модель принимает за текст и переводит их.
+        { system: `You are a translator. Reply with the ${to.name} translation.`, text: `Text:\n${body}\n\nTranslate this text into ${to.name}.` }
       : { system: `${editor(ask)} Исходный текст не подходит, его нужно изменить по просьбе. ${form}`, text: `Текст:\n${body}\n\nПросьба: ${ask}` }
     return step(nudge.system, [{ role: 'user', text: nudge.text }], got)
   }
@@ -312,7 +313,7 @@ function rewrite(
       }
       for (const { n, text } of changes) {
         const was = old[n - 1]
-        if (was === undefined || text.replace(/^«([^»]*)»$/, '$1').trim() === was.trim()) continue
+        if (was === undefined || text.replace(/^[«"]([^»"]*)[»"]$/, '$1').trim() === was.trim()) continue
         if (to?.foreign && cyrillic(was) && cyrillic(text) > letters(text, /\p{L}/gu) / 2) continue
         got.set(n, text)
       }
@@ -323,6 +324,9 @@ function rewrite(
       return all && rest ? { kind: 'call', calls, note: 'Своя модель перевела не всё, часть текста осталась как была. ' } : { kind: 'call', calls }
     },
   })
+  // Короткий кусок с просьбой по-русски модель часто возвращает без перевода.
+  if (single && to)
+    return step('You are a translator.', [{ role: 'user', text: `Translate into ${to.name}: "${old[0]}"` }])
   return step(first.system, first.messages)
 }
 

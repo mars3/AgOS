@@ -89,11 +89,11 @@ assert.deepEqual(step.read('{"changes":[{"n":1,"text":"Раз"},{"n":2,"text":"�
 for (const [ask, want] of [['Переведи на английский', 'English'], ['Переведи с английского на казахский', 'Kazakh'], ['Translate to German', 'German'], ['Переведи', undefined]])
   assert.equal(language(ask)?.name, want, ask)
 step = open(DOCS, 'Переведи заголовок на английский', docs()).read('{"text":"Отчёт о работе склада"}')
-assert(step.kind === 'ask' && step.system.includes('English') && step.messages.at(-1).text === paper[0][1])
+assert(step.kind === 'ask' && step.system.includes('English') && step.messages.at(-1).text.includes(paper[0][1]))
 assert.equal(step.read('{"text":"Warehouse report"}').calls[0].input.html, '<h1>Warehouse report</h1>')
 assert(step.read('{"text":"Отчёт о складе"}').text.startsWith('Не получилось'))
 step = open(DOCS, 'Переведи на английский', docs()).read('{"changes":[{"n":1,"text":"Report"},{"n":3,"text":"Two days late"}]}')
-assert(step.messages[0].text.startsWith('[2] В этом') && step.messages[0].text.includes('[4] Предлагаем') && !step.messages[0].text.includes('[3]'))
+assert(step.messages[0].text.startsWith('Text:\n[2] В этом') && step.messages[0].text.includes('[4] Предлагаем') && !step.messages[0].text.includes('[3]'))
 assert.deepEqual(step.read('{"changes":[{"n":2,"text":"a"},{"n":4,"text":"b"}]}').calls.map((c) => c.input.startBlockIndex), [3, 2, 1, 0])
 assert(step.read('{"changes":[{"n":2,"text":"a"}]}').note)
 assert.equal(open(DOCS, 'Исправь ошибки', docs()).read('{"changes":[{"n":4,"text":"Предлагаем нанять ещё одного водителя."}]}').text, 'Менять здесь нечего.')
@@ -145,6 +145,9 @@ const cases = [
   [DOCS, 'Сделай первый абзац короче', docs(), (s, c) => { only(1)(s, c); assert(c[0].input.html.length < paper[1][1].length + 7) }],
   [DOCS, 'Сделай тон профессиональнее', docs(), (_, c) => assert(c.length >= 1)],
   [DOCS, 'Переведи заголовок на английский', docs(), (s, c) => { only(0)(s, c); say(/warehouse/i)(s) }],
+  [DOCS, 'Переведи последний абзац на английский', docs(), (s, c) => { only(3)(s, c); say(/driver/i)(s) }],
+  [DOCS, 'Переведи последний абзац на английский', docs(), (s, c) => { only(3)(s, c); say(/driver/i)(s) }, '{"text":"Предлагаем нанять ещё одного водителя."}'],
+  [DOCS, 'Переведи на английский', docs(), (_, c) => { assert.equal(c.length, 4); for (const x of c) assert.doesNotMatch(x.input.html, /[а-яё]/i) }, '{"changes":[{"n":2,"text":"This month the warehouse took in 120 deliveries."}]}'],
   [DOCS, 'Переведи заголовок на английский', docs(), (s, c) => { only(0)(s, c); say(/warehouse/i)(s) }, '{"text":"Отчёт о работе склада"}'],
   [DOCS, 'Переведи на английский', docs(), (_, c) => { assert.equal(c.length, 4); for (const x of c) assert.doesNotMatch(x.input.html, /[а-яё]/i) }],
   [DOCS, 'Допиши в конец абзац с благодарностью сотрудникам', docs(), (s, c) => { only(3)(s, c); say(/благодар|спасибо/i)(c[0].input.html); assert(!c[0].input.html.includes('120 поставок')) }],
