@@ -13,12 +13,19 @@ pub struct App {
     /// `app_id` окна.
     pub window: String,
     pub icon: String,
+    /// Своей плитки нет: программу открывает файл. Полоса такое окно узнаёт.
+    pub hidden: bool,
     order: u32,
 }
 
 pub fn load() -> Vec<App> {
     // Другой каталог нужен проверке на обычном Linux.
     from(Path::new(&std::env::var("AGOS_APPS").unwrap_or_else(|_| DIR.into())))
+}
+
+/// Плитки домашнего экрана.
+pub fn tiles() -> Vec<App> {
+    load().into_iter().filter(|a| !a.hidden).collect()
 }
 
 fn from(dir: &Path) -> Vec<App> {
@@ -51,7 +58,8 @@ fn parse(text: &str) -> Option<App> {
             "StartupWMClass" => app.window = value.into(),
             "X-AgOS-Icon" => app.icon = value.into(),
             "X-AgOS-Order" => app.order = value.parse().unwrap_or(100),
-            "NoDisplay" | "Hidden" if value == "true" => return None,
+            "NoDisplay" => app.hidden = value == "true",
+            "Hidden" if value == "true" => return None,
             _ => {}
         }
     }
@@ -78,7 +86,8 @@ mod tests {
 
     #[test]
     fn hidden_or_incomplete_is_skipped() {
-        assert_eq!(parse(&FILES.replace("Type=", "NoDisplay=true\nType=")), None);
+        assert_eq!(parse(&FILES.replace("Type=", "Hidden=true\nType=")), None);
+        assert!(parse(&FILES.replace("Type=", "NoDisplay=true\nType=")).unwrap().hidden);
         assert_eq!(parse(&FILES.replace("StartupWMClass=files\n", "")), None);
     }
 

@@ -1,0 +1,67 @@
+#!/bin/sh
+# Просмотр Word, Excel, PowerPoint и OpenDocument: agos-office <файл>. Решения: docs/adr/0024-openers.md
+#
+# LibreOffice без окна делает из копии файла PDF (таблицу: страницу), её показывает браузер.
+# Сам файл не меняется. У LibreOffice нет ни сети, ни файлов человека: только эта копия.
+set -eu
+run=${XDG_RUNTIME_DIR:?нет сеанса}
+[ $# = 1 ] && [ -f "$1" ] || { echo "agos-office: нужен файл" >&2; exit 2; }
+file=$(readlink -f "$1")
+name=${file##*/}
+ext=$(printf %s "${name##*.}" | tr '[:upper:]' '[:lower:]')
+case "$ext" in
+	xls|xlsx|xlsm|xlsb|xltx|ods|ots|fods) out=html filter='html:HTML (StarCalc)' ;;
+	ppt|pptx|pptm|pps|ppsx|potx|odp|otp|fodp) out=pdf filter=pdf:impress_pdf_Export ;;
+	*) out=pdf filter=pdf:writer_pdf_Export ;;
+esac
+
+# Папка браузера для открытых файлов: её он видит, старое в ней сам убирает через сутки.
+open=$HOME/.local/share/agos-browser/open
+mkdir -p "$open"
+find "$open" -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} +
+work=$(mktemp -d "$open/XXXXXX")
+in=$(mktemp -d "$run/agos-office.XXXXXX")
+trap 'rm -rf "$in"' EXIT
+cp "$file" "$in/file.$ext"
+
+# Имя файла в страницу попадает текстом, а не разметкой.
+title=$(printf %s "$name" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g')
+page() { # <строка в head> <заголовок> <пояснение>
+	cat > "$work/.new" <<HTML
+<!doctype html><html lang="ru"><head><meta charset="utf-8">$1<title>$title</title><style>
+$(cat /usr/share/agos/style/agos.css)
+html{background:var(--agos-bg);color:var(--agos-text);font:var(--agos-size-body) var(--agos-font)}
+body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;gap:8px}
+h1{margin:0;font-size:var(--agos-size-big);font-weight:600}p{margin:0;color:var(--agos-muted)}
+</style></head><body><h1>$2</h1><p>$3</p></body></html>
+HTML
+	mv "$work/.new" "$work/Документ.html"
+}
+page '<meta http-equiv="refresh" content="1">' "Открываю документ" "$title"
+agos-browser "$work/Документ.html" > /dev/null 2>&1 &
+
+mkdir "$in/out"
+if timeout 180 bwrap \
+	--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
+	--proc /proc --dev /dev --tmpfs /tmp --bind "$in" /work \
+	--unshare-all --die-with-parent --new-session --clearenv \
+	--setenv HOME /tmp --setenv PATH /usr/bin:/bin --setenv LANG ru_RU.UTF-8 --setenv SAL_USE_VCLPLUGIN svp \
+	--chdir /work \
+	soffice -env:UserInstallation=file:///tmp/office --headless --norestore --convert-to "$filter" --outdir /work/out "/work/file.$ext" \
+	> "$run/agos-office.log" 2>&1 && [ -s "$in/out/file.$out" ]
+then
+	if [ "$out" = html ]; then
+		# Страница не может ничего запустить и загрузить. Служебный заголовок и английские слова убраны.
+		sed -i \
+			-e "s|<title></title>|<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src file: data:; style-src 'unsafe-inline'\"><title>$(printf %s "$title" | sed 's/[&|\\]/\\&/g')</title><style>body{margin:24px;background:#fff;color:#000}table{border-collapse:collapse;margin-bottom:32px}td{border:1px solid #d9d9d9;padding:2px 6px}td,p,a{font-size:14px!important}h1{font:600 20px Inter}h1 em{font-style:normal}hr{display:none}</style>|" \
+			-e 's|<h1>Overview</h1>||' -e 's|<h1>Sheet [0-9]*: |<h1>|' "$in/out/file.html"
+	fi
+	# В отдельной папке: файл человека тоже может называться «Документ». Рядом с таблицей лежат её картинки.
+	mv "$in/out/file.$out" "$in/out/${name%.*}.$out"
+	mv "$in/out" "$work/file"
+	link=$(printf %s "${name%.*}.$out" | od -An -v -tx1 | tr -d '\n' | sed 's/ /%/g')
+	page "<meta http-equiv=\"refresh\" content=\"0;url=file/$link\">" "Открываю документ" "$title"
+else
+	page "" "Не получилось открыть" "$title. Файл повреждён, защищён паролем или слишком большой."
+fi
+wait

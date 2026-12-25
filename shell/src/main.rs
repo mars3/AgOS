@@ -126,7 +126,7 @@ impl App {
             voice_note: None,
             ai: ai::State::Loading,
             chat: None,
-            apps: apps::load(),
+            apps: apps::tiles(),
             windows: vec![],
             opening: None,
             failed: None,

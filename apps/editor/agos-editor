@@ -1,0 +1,19 @@
+#!/bin/sh
+# Редактор текста: agos-editor [файл...]. Второй запуск открывает вкладку в том же окне.
+# Решения: docs/adr/0024-openers.md
+set -eu
+run=${XDG_RUNTIME_DIR:?нет сеанса}
+case "${1:-}" in -*) echo "agos-editor: непонятный файл $1" >&2; exit 2 ;; esac
+
+# По этой шине второй запуск находит первый. Кроме редактора, на ней никого нет.
+mkdir -p "$run/agos-editor"
+chmod 700 "$run/agos-editor"
+bus=$run/agos-editor/bus
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus"
+if ! dbus-send --session --dest=org.freedesktop.DBus / org.freedesktop.DBus.Peer.Ping 2>/dev/null; then
+	rm -f "$bus"
+	dbus-daemon --session --fork --nopidfile --address="unix:path=$bus"
+fi
+# Настройки человека лежат обычным файлом в ~/.config/glib-2.0.
+export GSETTINGS_BACKEND=keyfile GTK_THEME=AgOS LANG=ru_RU.UTF-8 LANGUAGE=ru GDK_BACKEND=wayland NO_AT_BRIDGE=1
+exec /usr/bin/mousepad --name=agos-editor -- "$@"

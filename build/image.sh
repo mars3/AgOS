@@ -74,7 +74,7 @@ EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M4
-VERSION=пробная 0.5
+VERSION=пробная 0.6
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
 # Всё подключает image/init: корень, /etc, /var, /home и /tmp.
@@ -151,6 +151,7 @@ build/control.sh
 build/ai.sh
 build/filemanager.sh
 build/browser.sh
+build/openers.sh
 
 add_svc() {
 	level="$1"
@@ -174,6 +175,7 @@ add_svc boot hostname
 add_svc boot bootmisc
 add_svc boot syslog
 add_svc boot agos-protect-disks
+add_svc boot agos-sound
 add_svc default dbus
 add_svc default networkmanager
 add_svc default seatd

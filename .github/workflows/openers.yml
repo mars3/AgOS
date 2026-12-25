@@ -1,0 +1,43 @@
+name: Видео, тексты, Office
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - apps/**
+      - browser/**
+      - style/**
+      - build/world
+      - files/mimeapps.list
+      - tests/*openers*
+      - .github/workflows/openers.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Ubuntu не даёт обычным программам пространства имён, а в AgOS они есть.
+      - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make openers-check
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: openers-shots
+          path: |
+            .build/openers/shots/*.png
+            .build/openers/drive.log
+          include-hidden-files: true
+          retention-days: 14

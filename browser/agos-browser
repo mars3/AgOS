@@ -29,7 +29,8 @@ mkdir -p "$profile" "$downloads" "$open" "$run/agos-browser"
 if [ -f "$target" ]; then
 	target=$(readlink -f "$target")
 	case "$target" in
-		"$downloads"/*) ;;
+		# В open уже лежит копия: её подготовил просмотр документов.
+		"$downloads"/*|"$open"/*) ;;
 		*)
 			# На btrfs копия не занимает места. Старше суток не нужны.
 			find "$open" -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} +
@@ -74,6 +75,6 @@ exec bwrap \
 	--setenv XDG_CACHE_HOME /tmp/cache --setenv XDG_RUNTIME_DIR "$run" --setenv WAYLAND_DISPLAY "$display" \
 	--setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$bus" \
 	--setenv MOZ_ENABLE_WAYLAND 1 --setenv GTK_THEME AgOS --setenv NO_AT_BRIDGE 1 \
-	--setenv MOZ_CRASHREPORTER_DISABLE 1 --setenv MOZ_DBUS_REMOTE 1 \
+	--setenv ALSA_CARD "$(agos-speaker)" --setenv MOZ_CRASHREPORTER_DISABLE 1 --setenv MOZ_DBUS_REMOTE 1 \
 	--chdir "$home" \
 	/usr/lib/firefox-esr/firefox-esr --name agos-browser --profile "$profile" ${target:+"$target"}
