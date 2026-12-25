@@ -30,10 +30,7 @@ const TEXT: &[&str] = &["перевед", "сократ", "перескаж", "�
 const FIND: &[&str] = &["найди", "найдите", "поищи", "поищите", "погугли", "загугли", "гугли", "search", "google"];
 /// А это про файлы на компьютере, не про интернет.
 const FILES: &[&str] = &["файл", "папк", "документ", "заметк", "диск", "компьютер", "file", "folder"];
-/// Без интернета об этом молчим: модель выдумывает погоду и курс, проверено на Qwen3.5-2B.
-#[rustfmt::skip]
-const DAILY: &[&str] = &["погод", "новост", "прогноз", "курс", "котиров", "weather", "news", "forecast"];
-pub const NOT_FROM_MEMORY: &str = "По памяти такое не скажу: оно меняется каждый день";
+pub const NOT_FROM_MEMORY: &str = "По памяти такое не скажу: эти сведения меняются";
 /// Меняется со временем: старые знания модели бесполезны.
 #[rustfmt::skip]
 const FRESH: &[&str] = &[
@@ -72,8 +69,9 @@ pub fn plan(question: &str, act: bool) -> Plan {
     Plan::No
 }
 
-pub fn daily(question: &str) -> bool {
-    words(question).iter().any(|w| DAILY.iter().any(|s| w.starts_with(s)))
+/// Без интернета об этом молчим: погоду, курс и имена президентов модель выдумывает, проверено на Qwen3.5-2B.
+pub fn only_online(question: &str) -> bool {
+    words(question).iter().any(|w| PRICE.contains(&w.as_str()) || FRESH.iter().any(|s| w.starts_with(s)))
 }
 
 /// Слова поиска: вопрос без обращения к помощнику. `None`: слишком длинно или пусто.

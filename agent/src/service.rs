@@ -83,10 +83,10 @@ impl Agent {
             Plan::Asked(query) => return self.search(s, question, &query, settings.short)?.map_or(Ok(()), |why| s.write_all(format!("Не получилось найти. {why}").as_bytes())),
             Plan::Fresh(query) if settings.web => match self.search(s, question, &query, settings.short)? {
                 None => return Ok(()),
-                Some(why) if search::daily(question) => return write!(s, "{why}. {}", search::NOT_FROM_MEMORY),
+                Some(why) if search::only_online(question) => return write!(s, "{why}. {}", search::NOT_FROM_MEMORY),
                 Some(why) => writeln!(s, "{why}. Отвечаю по памяти, сведения могли устареть.\n")?,
             },
-            Plan::Fresh(_) if search::daily(question) => return write!(s, "Поиск в интернете выключен в настройках ответов. {}", search::NOT_FROM_MEMORY),
+            Plan::Fresh(_) if search::only_online(question) => return write!(s, "Поиск в интернете выключен в настройках ответов. {}", search::NOT_FROM_MEMORY),
             _ => {}
         }
         let mut messages = vec![llm::system(!functions.is_empty(), settings.short), json!({"role": "user", "content": question})];
