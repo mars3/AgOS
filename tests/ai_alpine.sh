@@ -15,7 +15,7 @@ docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt secco
 	alpine:3.25.1 sh -eu <<'IN'
 apk add --no-cache -q cargo llama-server libggml-cpu python3
 apk list -I 2>/dev/null | grep -E '^(llama|libggml)'
-cp -r /repo/agent /repo/voice /repo/broker /repo/control /tmp/
+cp -r /repo/agent /repo/voice /repo/broker /repo/control /repo/cloud /tmp/
 (cd /tmp/control && cargo build --release --locked)
 cd /tmp/agent
 cargo build --release --locked
@@ -26,7 +26,7 @@ install -m 0755 /cache/target/release/agos-ask /cache/target/release/agos-log /u
 cp model.json /var/agos/models/llm/
 
 adduser -D -u 1000 agos
-for u in agos-llm agos-agent agos-journal agos-broker agos-trust; do addgroup -S $u; adduser -S -D -H -h /var/empty -s /sbin/nologin -G $u $u; done
+for u in agos-llm agos-agent agos-journal agos-broker agos-trust agos-cloud; do addgroup -S $u; adduser -S -D -H -h /var/empty -s /sbin/nologin -G $u $u; done
 adduser -S -D -H -h /var/empty -s /sbin/nologin -G audio agos-tools
 mkdir -p /run/agos
 as_human() { su agos -s /bin/sh -c "$1"; }

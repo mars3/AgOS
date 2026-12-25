@@ -1,7 +1,7 @@
 # AgOS, этап 1. Закрыты вехи M0–M4.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m2-check m3-check build-check shell-check voice-check ai-check browser-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: m0-check m2-check m3-check build-check shell-check voice-check ai-check browser-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
@@ -27,6 +27,10 @@ ai-check:
 browser-check:
 	tests/browser_alpine.sh
 	python3 tests/test_browser.py
+
+# Внешние ИИ под Alpine: ключи, границы сети, журнал. Нужны Docker и интернет.
+cloud-check:
+	tests/cloud_alpine.sh
 
 image:
 	build/image.sh
@@ -61,6 +65,7 @@ usb test test-vm verify-reproducible sbom cve-report bundle sign:
 broker-check:
 	cargo test --locked --manifest-path broker/Cargo.toml
 	cargo test --locked --manifest-path control/Cargo.toml
+	cargo test --locked --manifest-path cloud/Cargo.toml
 	cargo test --locked --manifest-path agent/Cargo.toml
 
 # Экран доверия. Нужны заголовки libxkbcommon.

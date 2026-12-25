@@ -60,13 +60,26 @@ jobs:
           for name in home folder deleted fail; do
             [ -f .build/files/shots/$name.png ] && echo "снимок $name:" && base64 -w 0 .build/files/shots/$name.png && echo || true
           done
+      # magpie собирается несколько минут, поэтому хранится так же.
+      - id: cloud
+        run: echo "id=$(cloud/fetch.sh --id)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: magpie
+        with:
+          path: .packages/magpie-${{ steps.cloud.outputs.id }}
+          key: magpie-${{ steps.cloud.outputs.id }}
       - run: sudo make m2-check
+      - if: steps.magpie.outputs.cache-hit != 'true' && !cancelled()
+        uses: actions/cache/save@v5
+        with:
+          path: .packages/magpie-${{ steps.cloud.outputs.id }}
+          key: magpie-${{ steps.cloud.outputs.id }}
       - run: sudo make m3-check
       - if: always()
         run: |
           sudo cat build/out/console.log || true
           pip install -q pillow
-          for name in password listening screen answer files opened browser safe trust trust-volume; do
+          for name in password listening screen answer files opened agents browser safe trust trust-volume; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
       - run: |
@@ -93,6 +106,7 @@ jobs:
             screen.png
             files.png
             opened.png
+            agents.png
             browser.png
             safe.png
           retention-days: 90

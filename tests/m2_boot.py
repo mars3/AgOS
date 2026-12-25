@@ -443,6 +443,26 @@ def file_manager(vm: Machine) -> None:
     time.sleep(3)
 
 
+def agents(vm: Machine) -> None:
+    """Внешние ИИ: ключи никто не видит, без агентов magpie не работает, окно открывается и спрашивает."""
+    for pid in vm.ok("pidof agos-cloud").split():
+        status = vm.ok(f"grep -E '^(Uid|CapEff)' /proc/{pid}/status; echo user $(id -u agos-cloud)")
+        uid = status.split("user ")[1].strip()
+        assert uid != "0" and f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}" in status and "CapEff:\t0000000000000000" in status, f"agos-cloud: {status}"
+    vm.refused("pidof magpie")
+    for who in ("agos", "agos-agent"):
+        vm.refused(f"su -s /bin/sh {who} -c 'ls /var/agos/cloud'")
+    vm.refused("su -s /bin/sh agos -c 'ls /run/agos-cloud'")
+    vm.ok("echo '. /tmp/env; agos-agents > /run/user/1000/agents.log 2>&1' > /tmp/agents")
+    vm.run("(su -s /bin/sh agos /tmp/agents &)")
+    time.sleep(10)
+    vm.keys("hello")
+    time.sleep(20)
+    vm.monitor("screendump /work/agents.ppm")
+    vm.ok("pgrep -x agos-agents")
+    vm.ok("pkill -x agos-agents")
+
+
 def browser(vm: Machine) -> None:
     """Браузер в сеансе человека рядом с моделью: страница, загрузка, границы доступа."""
     site = OUT / "site"
@@ -552,6 +572,7 @@ def first_run() -> None:
         rights(vm)
         desktop(vm)
         file_manager(vm)
+        agents(vm)
         browser(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
