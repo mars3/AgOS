@@ -4,11 +4,14 @@ use iced::{Event, keyboard, mouse, touch};
 use std::env;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Короче этого клавишу задели случайно.
-const TAP: Duration = Duration::from_millis(350);
+pub const TAP: Duration = Duration::from_millis(350);
+/// Столько ждём запоздавшую просьбу от labwc.
+const LATE: Duration = Duration::from_secs(1);
 
 /// Чем держат запись. Отпустить её может только то же самое.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,17 +108,89 @@ fn parse(line: &str) -> Answer {
     }
 }
 
-/// Правый Ctrl работает везде, даже когда курсор стоит в поле ввода.
-/// `true` — нажали, `false` — отпустили.
-pub fn hold(event: &Event) -> Option<(Hold, bool)> {
-    use keyboard::Event::{KeyPressed, KeyReleased};
-    let ours = |key: &keyboard::Key, location: &keyboard::Location| *key == keyboard::Key::Named(keyboard::key::Named::Control) && *location == keyboard::Location::Right;
-    match event {
-        Event::Keyboard(KeyPressed { key, location, repeat: false, .. }) if ours(key, location) => Some((Hold::Key, true)),
-        Event::Keyboard(KeyReleased { key, location, .. }) if ours(key, location) => Some((Hold::Key, false)),
-        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. }) => Some((Hold::Button, false)),
-        _ => None,
+/// Что сделала рука.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hand {
+    Down(Hold),
+    Up(Hold),
+    /// Правый Ctrl оказался частью сочетания вроде Ctrl+C: это не просьба говорить.
+    Combo,
+}
+
+/// Саму клавишу правого Ctrl забирает labwc (`rc.xml`), чтобы она работала поверх приложений.
+/// Окну остаётся только «Ctrl зажат». Если левый Ctrl при этом не нажимали, значит, это правый.
+#[derive(Default)]
+struct Keys {
+    /// Окно только что вышло вперёд: зажатый Ctrl нажали ещё в другом приложении.
+    fresh: bool,
+    other: bool,
+    right: bool,
+}
+
+impl Keys {
+    fn see(&mut self, event: &Event) -> Option<Hand> {
+        use keyboard::{Event::*, Key, Location, key::Named};
+        match event {
+            Event::Window(iced::window::Event::Focused) => *self = Keys { fresh: true, ..Keys::default() },
+            Event::Keyboard(ModifiersChanged(m)) => {
+                let fresh = std::mem::take(&mut self.fresh);
+                if !m.control() {
+                    self.other = false;
+                    return std::mem::take(&mut self.right).then_some(Hand::Up(Hold::Key));
+                }
+                self.other |= fresh;
+                if !self.other && !self.right {
+                    self.right = true;
+                    return Some(Hand::Down(Hold::Key));
+                }
+            }
+            Event::Keyboard(KeyPressed { key: Key::Named(Named::Control), location: Location::Right, .. }) => {}
+            Event::Keyboard(KeyPressed { key, .. }) => {
+                self.other |= *key == Key::Named(Named::Control);
+                if std::mem::take(&mut self.right) {
+                    self.other = true;
+                    return Some(Hand::Combo);
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. }) => return Some(Hand::Up(Hold::Button)),
+            _ => {}
+        }
+        None
     }
+}
+
+pub fn hand(event: &Event) -> Option<Hand> {
+    static KEYS: Mutex<Keys> = Mutex::new(Keys { fresh: false, other: false, right: false });
+    KEYS.lock().unwrap_or_else(|e| e.into_inner()).see(event)
+}
+
+/// labwc запускает `agos-shell talk key`, когда правый Ctrl отпустили, и не знает, долго ли его держали.
+/// На домашнем экране это решает сам экран, а метка говорит, что клавиша его.
+fn mark() -> Option<PathBuf> {
+    Some(PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join("agos-ctrl"))
+}
+
+pub fn ours() -> bool {
+    mark().is_some_and(|p| p.exists())
+}
+
+pub fn take(held: bool) {
+    let Some(path) = mark() else { return };
+    let _ = std::fs::write(&path, "");
+    if !held {
+        std::thread::spawn(move || {
+            std::thread::sleep(LATE);
+            // За это время клавишу могли нажать снова.
+            if std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e >= LATE)) {
+                let _ = std::fs::remove_file(path);
+            }
+        });
+    }
+}
+
+/// После падения экрана метка осталась бы навсегда.
+pub fn forget() {
+    let _ = mark().map(std::fs::remove_file);
 }
 
 /// Новая фраза встаёт после уже набранного.
@@ -148,6 +223,33 @@ mod tests {
         append(&mut line, "Сделай звук");
         append(&mut line, "тише");
         assert_eq!(line, "Сделай звук тише");
+    }
+
+    #[test]
+    fn right_ctrl_is_told_from_the_left_one() {
+        use keyboard::{Event::*, Key, Location, Modifiers, key::Named};
+        let press = |key: Key, location| {
+            Event::Keyboard(KeyPressed { modified_key: key.clone(), physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified), key, location, modifiers: Modifiers::empty(), text: None, repeat: false })
+        };
+        let ctrl = || Event::Keyboard(ModifiersChanged(Modifiers::CTRL));
+        let none = || Event::Keyboard(ModifiersChanged(Modifiers::empty()));
+        let left = || press(Key::Named(Named::Control), Location::Left);
+        let c = || press(Key::Character("c".into()), Location::Standard);
+        let front = || Event::Window(iced::window::Event::Focused);
+        let (down, up) = (Some(Hand::Down(Hold::Key)), Some(Hand::Up(Hold::Key)));
+        for (events, want) in [
+            (vec![ctrl(), none(), ctrl(), none()], vec![down, up, down, up]),
+            (vec![left(), ctrl(), c(), none()], vec![None; 4]),
+            (vec![ctrl(), c(), c(), none(), ctrl()], vec![down, Some(Hand::Combo), None, None, down]),
+            // Ctrl+W закрыл последнее приложение, и домашний экран вышел вперёд с зажатым Ctrl.
+            (vec![front(), ctrl(), none(), ctrl()], vec![None, None, None, down]),
+            (vec![front(), none(), ctrl(), none()], vec![None, None, down, up]),
+            // Если labwc клавишу не забрал, она приходит и сама.
+            (vec![press(Key::Named(Named::Control), Location::Right), ctrl(), none()], vec![None, down, up]),
+        ] {
+            let mut keys = Keys::default();
+            assert_eq!(events.iter().map(|e| keys.see(e)).collect::<Vec<_>>(), want);
+        }
     }
 
     #[test]
