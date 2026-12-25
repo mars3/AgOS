@@ -287,8 +287,18 @@ def dictation(vm: Machine) -> None:
     time.sleep(2)
     assert vm.run("pidof arecord")[0] == 0, "клавиша не включила микрофон"
     vm.monitor("screendump /work/listening.ppm")
-    time.sleep(12)
+    # Отпустили после удержания: это была диктовка, разговор не начинается.
+    time.sleep(5)
     vm.refused("pidof arecord")
+    time.sleep(7)
+    # Короткое нажатие начинает разговор, второе его заканчивает.
+    vm.monitor("sendkey ctrl_r")
+    time.sleep(2)
+    assert vm.run("pidof arecord")[0] == 0, "короткое нажатие не начало разговор"
+    vm.monitor("sendkey ctrl_r")
+    time.sleep(2)
+    vm.refused("pidof arecord")
+    time.sleep(10)
     status = vm.ok("grep -E 'Uid|CapEff' /proc/$(pidof agos-stt)/status; ps -o user,args | grep agos-; free -m")
     print(status)
     assert "CapEff:\t0000000000000000" in status, "у распознавания остались права"
@@ -551,11 +561,15 @@ def hands(vm: Machine) -> None:
         vm.ok(f"timeout 30 su -s /bin/sh agos /tmp/web http://10.0.2.2:{server.server_port}/long")
         wait_for("/long", 40)
         time.sleep(5)
-        # Панель голоса открывается поверх браузера, и отпущенная Super не уводит домой.
-        vm.run("(sh /tmp/say &)")
-        vm.monitor("sendkey meta_l-spc")
+        # Сочетание с правым Ctrl достаётся приложению, микрофон закрыт.
+        vm.monitor("sendkey ctrl_r-c")
         time.sleep(2)
-        assert vm.run("pidof arecord")[0] == 0, "Super+Пробел не включил микрофон"
+        vm.refused("pidof arecord")
+        # Панель голоса открывается поверх браузера.
+        vm.run("(sh /tmp/say &)")
+        vm.monitor("sendkey ctrl_r")
+        time.sleep(2)
+        assert vm.run("pidof arecord")[0] == 0, "правый Ctrl не включил микрофон поверх браузера"
         vm.monitor("screendump /work/voice.ppm")
         # Второго нажатия нет: конец фразы служба слышит сама и закрывает микрофон.
         vm.ok("(for i in $(seq 60); do pidof arecord > /dev/null || exit 0; sleep 0.2; done; exit 1)")

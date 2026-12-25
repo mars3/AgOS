@@ -31,6 +31,8 @@ const SHOWING: u32 = 25;
 const LINK: u32 = 88;
 const TAB: u32 = 37;
 const MENU: u32 = 33;
+/// Адресная строка браузера.
+const ADDRESS: u32 = 11;
 const PASSWORD: u32 = 40;
 const PAGE: u32 = 95;
 /// Флажок, меню и его пункты, вкладка, кнопка, переключатель, список, ссылка, кнопка с меню.
@@ -180,8 +182,8 @@ impl App {
     }
 
     /// `page`: только внутри страницы, если она есть. Кнопки самого браузера человек и так знает.
-    fn pressed(&self, page: bool) -> Res<Vec<Found>> {
-        steady(|| self.pressed_now(page))
+    fn pressed(&self, page: bool, enough: impl Fn(&[Found]) -> bool) -> Res<Vec<Found>> {
+        steady(|| self.pressed_now(page), enough)
     }
 
     fn pressed_now(&self, page: bool) -> Res<Vec<Found>> {
@@ -204,15 +206,15 @@ impl App {
 }
 
 /// Браузер собирает сведения о странице только после первого вопроса, и сначала их не хватает.
-/// Верим ответу, который не изменился за четверть секунды.
-fn steady<T>(ask: impl Fn() -> Res<Vec<T>>) -> Res<Vec<T>> {
+/// Верим ответу, который не изменился за четверть секунды. Если нужного в нём нет, ждём до двух секунд.
+fn steady<T>(ask: impl Fn() -> Res<Vec<T>>, enough: impl Fn(&[T]) -> bool) -> Res<Vec<T>> {
     let mut all = ask()?;
-    for _ in 0..4 {
+    for _ in 0..8 {
         std::thread::sleep(Duration::from_millis(250));
         let again = ask()?;
         let same = again.len() == all.len();
         all = again;
-        if same {
+        if same && enough(&all) {
             break;
         }
     }
@@ -272,7 +274,7 @@ fn choose(app: &App, all: Vec<Found>, said: &str) -> Res<Found> {
 /// Номер, вид (`go` или `press`) и название того, что будет нажато.
 pub fn find(said: &str) -> Res<String> {
     let app = App::front()?;
-    let all = if said.starts_with('#') { vec![] } else { app.pressed(false)? };
+    let all = if said.starts_with('#') { vec![] } else { app.pressed(false, |all| all.iter().any(|f| fit(&f.name, said).is_some()))? };
     let f = choose(&app, all, said)?;
     let kind = if [LINK, TAB, MENU].contains(&f.role) { "go" } else { "press" };
     let name = f.name.clone();
@@ -297,7 +299,7 @@ pub fn press(id: &str) -> Res<String> {
 /// Что здесь можно нажать.
 pub fn look() -> Res<String> {
     let app = App::front()?;
-    let all = app.pressed(true)?;
+    let all = app.pressed(true, |all| !all.is_empty())?;
     if all.is_empty() {
         return Err("Кнопок с названиями здесь не видно".into());
     }
@@ -309,7 +311,7 @@ pub fn look() -> Res<String> {
 /// Поле, куда попадёт текст: названное, иначе то, где курсор, иначе единственное.
 pub fn field(said: &str) -> Res<String> {
     let app = App::front()?;
-    let mut all = steady(|| app.see(&[], EDITABLE, false))?;
+    let mut all = steady(|| app.see(&[], EDITABLE, false), |all| all.iter().any(|(f, _)| if said.is_empty() { f.role != ADDRESS } else { fit(&f.name, said).is_some() }))?;
     all.retain(|(f, _)| app.at(&f.place, "org.a11y.atspi.EditableText").is_ok());
     let f = if said.is_empty() {
         match all.iter().position(|(_, s)| has(*s, FOCUSED)) {
@@ -318,7 +320,7 @@ pub fn field(said: &str) -> Res<String> {
             None if all.iter().any(|(f, _)| last(|l| l.field.as_ref() == Some(&f.place))) => all.into_iter().map(|f| f.0).find(|f| last(|l| l.field.as_ref() == Some(&f.place))).ok_or("Не вижу поля для текста")?,
             // Адресная строка браузера есть всегда, сама по себе она не цель.
             None => {
-                let mut fields: Vec<Found> = all.into_iter().map(|f| f.0).filter(|f| f.role != 11).collect();
+                let mut fields: Vec<Found> = all.into_iter().map(|f| f.0).filter(|f| f.role != ADDRESS).collect();
                 match fields.len() {
                     0 => return Err("Не вижу поля для текста".into()),
                     1 => fields.remove(0),
@@ -342,16 +344,32 @@ pub fn field(said: &str) -> Res<String> {
     Ok(format!("{}\t{name}", app.keep(f)))
 }
 
+/// Ждёт до полутора секунд, пока приложение не сделает то, о чём просили.
+fn soon(done: impl Fn() -> bool) -> bool {
+    (0..15).any(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        done()
+    })
+}
+
 /// Только добавляет в конец: написанное человеком не стирается.
 pub fn write(id: &str, text: &str) -> Res<String> {
     let (app, f) = kept(id)?;
+    let count = || app.at(&f.place, "org.a11y.atspi.Text")?.get_property::<i32>("CharacterCount");
     let work = || -> zbus::Result<bool> {
         let _ = app.at(&f.place, "org.a11y.atspi.Component")?.call::<_, _, bool>("GrabFocus", &());
-        let count = app.at(&f.place, "org.a11y.atspi.Text")?.get_property::<i32>("CharacterCount")?;
+        // Браузер пишет туда, где курсор (`browser/typing.c`). Без курсора текст ушёл бы в чужое поле.
+        if !soon(|| app.state(&f.place).is_ok_and(|s| has(s, FOCUSED))) && app.id == "agos-browser" {
+            return Ok(false);
+        }
+        let had = count()?;
         let part = app.at(&f.place, "org.a11y.atspi.Text")?;
-        let before: String = if count > 0 { part.call("GetText", &(count - 1, count))? } else { String::new() };
+        let before: String = if had > 0 { part.call("GetText", &(had - 1, had))? } else { String::new() };
+        let _ = part.call::<_, _, bool>("SetCaretOffset", &(had,));
         let text = if before.is_empty() || before.ends_with(char::is_whitespace) { text.to_string() } else { format!(" {text}") };
-        app.at(&f.place, "org.a11y.atspi.EditableText")?.call("InsertText", &(count, text.as_str(), text.len() as i32))
+        let _: bool = app.at(&f.place, "org.a11y.atspi.EditableText")?.call("InsertText", &(had, text.as_str(), text.len() as i32))?;
+        // «Готово» приложение отвечает всегда, поэтому смотрим на само поле.
+        Ok(soon(|| count().is_ok_and(|now| now != had)))
     };
     if work().unwrap_or(false) {
         last(|l| l.field = Some(f.place.clone()));

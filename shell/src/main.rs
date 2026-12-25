@@ -15,11 +15,11 @@ use iced::widget::{Space, column, container, image, mouse_area, row, scrollable,
 use iced::{Event, event};
 use iced::{Alignment, ContentFit, Element, Length, Size, Subscription, Task, time, window};
 use net::{Net, Wifi};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use system::{Machine, State, bytes, uptime};
 use ui::{ACCENT, BIG, BODY, LIGHT, Look, RED, bars, card, divider, fact, label, lock, press, ring, small, title};
 
-use voice::{Answer, Hold, Talk};
+use voice::{Answer, Hand, Hold, Talk};
 
 const PASSWORD: &str = "password";
 const LINE: &str = "line";
@@ -52,6 +52,8 @@ enum Message {
     Language,
     Press(Hold),
     Release(Hold),
+    /// Ctrl нажали ради сочетания клавиш.
+    Combo,
     Voice(Answer),
     AiState(ai::State),
     Settings(Option<ai::Settings>),
@@ -89,6 +91,10 @@ struct App {
     english: bool,
     talk: Option<Talk>,
     listening: bool,
+    /// Когда нажали правый Ctrl.
+    ctrl: Option<Instant>,
+    /// Диктовка отменена: клавишу нажали коротко (`true`, нужен разговор) или ради сочетания.
+    dropped: Option<bool>,
     voice_note: Option<&'static str>,
     ai: ai::State,
     settings: Option<ai::Settings>,
@@ -134,6 +140,8 @@ impl App {
             english: false,
             talk: None,
             listening: false,
+            ctrl: None,
+            dropped: None,
             voice_note: None,
             ai: ai::State::Loading,
             settings: None,
@@ -300,18 +308,47 @@ impl App {
                 }
             }
             Message::Language => self.english = !self.english,
-            // Пока разбирается прошлая фраза, новую не начинаем.
-            Message::Press(_) if self.talk.is_some() => {}
-            Message::Press(hold) => match Talk::start(hold, self.english) {
+            Message::Press(hold) => {
+                if hold == Hold::Key {
+                    voice::take(true);
+                    self.ctrl = Some(Instant::now());
+                }
+                // Пока разбирается прошлая фраза, новую не начинаем.
+                if self.talk.is_some() {
+                    return Task::none();
+                }
+                self.dropped = None;
+                match Talk::start(hold, self.english) {
                 Ok(talk) => {
                     let lines = talk.lines();
                     self.talk = Some(talk);
                     self.voice_note = None;
                     return blocking(move || voice::next(lines), Message::Voice);
                 }
-                Err(e) => self.voice_note = Some(e),
-            },
+                    Err(e) => self.voice_note = Some(e),
+                }
+            }
+            Message::Combo => {
+                self.ctrl = None;
+                self.dropped = Some(false);
+                if let Some(talk) = self.talk.as_mut().filter(|t| !t.released) {
+                    talk.cancel();
+                    self.listening = false;
+                }
+                voice::take(false);
+            }
             Message::Release(hold) => {
+                if hold == Hold::Key {
+                    voice::take(false);
+                    let tap = self.ctrl.take().is_some_and(|t| t.elapsed() < voice::TAP);
+                    match &self.talk {
+                        // Прошлая фраза ещё разбирается, микрофон освободится сам.
+                        Some(talk) if talk.released => {}
+                        Some(_) => self.dropped = tap.then_some(true),
+                        None if tap => return self.converse(),
+                        None => {}
+                    }
+                }
                 if let Some(talk) = &mut self.talk {
                     talk.release(hold);
                     self.listening &= !talk.released;
@@ -327,15 +364,31 @@ impl App {
             Message::Voice(end) => {
                 self.talk = None;
                 self.listening = false;
-                match end {
-                    Answer::Text(t) => {
-                        voice::append(&mut self.line, &t);
-                        return Task::batch([iced::widget::operation::focus(LINE), iced::widget::operation::move_cursor_to_end(LINE)]);
-                    }
-                    Answer::Nothing(e) => self.voice_note = Some(e),
-                    _ => self.voice_note = Some("Удерживайте, пока говорите"),
+                match (end, self.dropped.take()) {
+                    (_, Some(false)) => {}
+                    (Answer::Cancelled | Answer::Nothing(_), Some(true)) => return self.converse(),
+                    (end, _) => return self.dictated(end),
                 }
             }
+        }
+        Task::none()
+    }
+
+    /// Короткое нажатие: разговор ведёт панель (`assist.rs`), микрофон уже свободен.
+    fn converse(&mut self) -> Task<Message> {
+        self.voice_note = None;
+        std::thread::spawn(assist::call);
+        Task::none()
+    }
+
+    fn dictated(&mut self, end: Answer) -> Task<Message> {
+        match end {
+            Answer::Text(t) => {
+                voice::append(&mut self.line, &t);
+                return Task::batch([iced::widget::operation::focus(LINE), iced::widget::operation::move_cursor_to_end(LINE)]);
+            }
+            Answer::Nothing(e) => self.voice_note = Some(e),
+            _ => self.voice_note = Some("Удерживайте, пока говорите"),
         }
         Task::none()
     }
@@ -399,7 +452,7 @@ impl App {
         } else if self.ai != ai::State::Ready {
             (ai::explain(self.ai), ui::MUTED)
         } else if self.line.is_empty() {
-            ("Удерживайте правый Ctrl или кнопку «Говорить». Речь не покидает компьютер", ui::MUTED)
+            ("Правый Ctrl: нажмите, чтобы попросить ИИ, удерживайте, чтобы продиктовать. Речь не покидает компьютер", ui::MUTED)
         } else {
             let web = self.settings.is_some_and(|s| s.web);
             (if web { "Enter отправит вопрос. ИИ на этом компьютере, в интернет уйдёт только то, что нужно искать" } else { "Enter отправит вопрос. ИИ работает на этом компьютере" }, ui::MUTED)
@@ -605,7 +658,11 @@ impl App {
 }
 
 fn on_event(event: Event, _: event::Status, _: window::Id) -> Option<Message> {
-    voice::hold(&event).map(|(hold, down)| if down { Message::Press(hold) } else { Message::Release(hold) })
+    Some(match voice::hand(&event)? {
+        Hand::Down(hold) => Message::Press(hold),
+        Hand::Up(hold) => Message::Release(hold),
+        Hand::Combo => Message::Combo,
+    })
 }
 
 /// Высота постоянная: пока ответ растёт, остальной экран не сдвигается и не рисуется заново.
@@ -655,9 +712,12 @@ fn main() -> iced::Result {
             }
             return Ok(());
         }
+        // Клавишу уже обслужил домашний экран.
+        Some("talk") if std::env::args().nth(2).as_deref() == Some("key") && voice::ours() => return Ok(()),
         Some("talk") => std::process::exit(if assist::call() { 0 } else { 1 }),
         Some(name) => std::process::exit(if windows::command(name) { 0 } else { 1 }),
     }
+    voice::forget();
     keep("bar");
     keep("assist");
     let app = iced::application(App::new, App::update, App::view)

@@ -1,9 +1,10 @@
 # Выполняется внутри контейнера Alpine, см. tests/browser_alpine.sh
 apk add --no-cache -q firefox-esr icu-data-full font-liberation gtk+3.0-lang adwaita-icon-theme bubblewrap dbus \
-	labwc mesa-dri-gallium mesa-egl mesa-gles grim wtype python3 rsvg-convert procps-ng wlrctl
+	labwc mesa-dri-gallium mesa-egl mesa-gles grim wtype python3 gcc musl-dev rsvg-convert procps-ng wlrctl
 mkdir -p /work /usr/share/fonts/inter
 cp /repo/shell/fonts/*.ttf /usr/share/fonts/inter/; fc-cache
 cp /out/ru.xpi /work/
+gcc -shared -fPIC -O2 -Wall -Werror -o /work/typing.so /repo/browser/typing.c
 for s in 16 22 24 32 48 64 128 192 256 384; do rsvg-convert -w $s -h $s /repo/browser/icon.svg -o /work/$s.png; done
 /repo/browser/install.sh / /work
 adduser -D -u 1000 agos
