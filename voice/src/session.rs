@@ -1,13 +1,14 @@
 //! Разговор оболочки с `agos-voice`. Строки UTF-8 через сокет в каталоге сеанса.
 //!
 //! Оболочка пишет: `start [ru|en|auto]`, когда клавишу нажали; `stop`, когда отпустили; `cancel`.
+//! `start ru free`: конец фразы служба замечает сама и пишет `heard`. `stop` и `cancel` тоже действуют.
 //! В ответ приходит `listening`, затем одно из: `text …`, `empty`, `cancelled`, `error …`.
 //! Коды ошибок: `busy`, `no-mic`, `no-model`, `no-service`, `failed`, `protocol`.
 //!
 //! Обрыв соединения — это отмена: упавшая оболочка не оставит микрофон открытым.
 
 use crate::mic::Mic;
-use crate::speech::has_sound;
+use crate::speech::{Ear, Heard, has_sound};
 use crate::wire::{self, Lang, Reply};
 use crate::{MAX_SECONDS, peer};
 use std::io::{self, BufRead, BufReader, ErrorKind, Write};
@@ -26,6 +27,8 @@ enum End {
     Stop,
     Cancel,
     Gone,
+    /// Никто не заговорил.
+    Quiet,
 }
 
 pub fn serve(listener: UnixListener, config: Config) -> io::Result<()> {
@@ -54,6 +57,8 @@ fn talk(stream: UnixStream, config: &Config, busy: &Mutex<()>) -> io::Result<()>
         if lines.read_line(&mut line)? == 0 {
             return Ok(());
         }
+        let line = line.trim();
+        let (line, free) = line.strip_suffix(" free").map_or((line, false), |l| (l, true));
         let mut words = line.split_whitespace();
         let lang = match (words.next(), words.next()) {
             (Some("start"), None) => Lang::default(),
@@ -81,30 +86,45 @@ fn talk(stream: UnixStream, config: &Config, busy: &Mutex<()>) -> io::Result<()>
         };
         // Если оболочки уже нет, `?` закроет микрофон вместе с `mic`.
         writeln!(out, "listening")?;
-        match wait_end(&mut lines, &out)? {
+        match wait_end(&mut lines, &out, free.then_some(&mic))? {
             End::Gone => return Ok(()),
             End::Cancel => {
                 drop(mic);
                 writeln!(out, "cancelled")?;
             }
+            End::Quiet => {
+                drop(mic);
+                writeln!(out, "empty")?;
+            }
             End::Stop => {
                 let pcm = mic.finish();
+                if free {
+                    writeln!(out, "heard")?;
+                }
                 writeln!(out, "{}", recognise(&config.stt, lang, &pcm))?;
             }
         }
     }
 }
 
-/// Ждёт, пока отпустят клавишу, но не дольше предела записи.
-fn wait_end(lines: &mut BufReader<UnixStream>, stream: &UnixStream) -> io::Result<End> {
+/// Ждёт, пока отпустят клавишу, но не дольше предела записи. С `mic` ещё и слушает, не кончилась ли фраза.
+fn wait_end(lines: &mut BufReader<UnixStream>, stream: &UnixStream, mic: Option<&Mic>) -> io::Result<End> {
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS as u64);
     let mut line = String::new();
+    let mut ear = Ear::default();
     loop {
+        if let Some(mic) = mic {
+            match ear.listen(&mic.since(ear.taken())) {
+                Heard::More => {}
+                Heard::Phrase => return Ok(End::Stop),
+                Heard::Nobody => return Ok(End::Quiet),
+            }
+        }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Ok(End::Stop);
         }
-        stream.set_read_timeout(Some(left))?;
+        stream.set_read_timeout(Some(if mic.is_some() { left.min(Duration::from_millis(100)) } else { left }))?;
         match lines.read_line(&mut line) {
             Ok(0) => return Ok(End::Gone),
             Ok(_) => match line.trim() {

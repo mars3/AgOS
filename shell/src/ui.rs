@@ -9,6 +9,8 @@ const fn rgb(hex: u32) -> Color {
 
 pub const BG: Color = rgb(0x07080D);
 pub const BAR: Color = rgb(0x0E0F15);
+/// Панель поверх приложений.
+pub const SURFACE: Color = rgb(0x181A20);
 pub const SURFACE_HOVER: Color = rgb(0x24262D);
 pub const SURFACE_SELECTED: Color = rgb(0x2D2F37);
 /// Граница на непрозрачном фоне.
@@ -288,7 +290,7 @@ mod tests {
 
     #[test]
     fn colors_match_the_shared_style() {
-        let all = [("bg", BG), ("bar", BAR), ("surface-hover", SURFACE_HOVER), ("surface-selected", SURFACE_SELECTED), ("line", EDGE), ("text", TEXT), ("muted", MUTED), ("accent", ACCENT), ("on-accent", INK), ("danger", RED)];
+        let all = [("bg", BG), ("bar", BAR), ("surface", SURFACE), ("surface-hover", SURFACE_HOVER), ("surface-selected", SURFACE_SELECTED), ("line", EDGE), ("text", TEXT), ("muted", MUTED), ("accent", ACCENT), ("on-accent", INK), ("danger", RED)];
         for (name, color) in all {
             let hex = u32::from_str_radix(css(name).trim_start_matches('#'), 16).unwrap();
             assert_eq!(rgb(hex), color, "{name}");

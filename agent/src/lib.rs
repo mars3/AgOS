@@ -5,13 +5,18 @@
 //! - `agos-agent` принимает вопрос человека и отдаёт ответ текстом.
 //!
 //! Сама модель ничего не делает. Просьбу о действии `agos-agent` передаёт брокеру прав,
-//! тот решает по правилам и спрашивает человека (ADR 0021).
+//! тот решает по правилам и спрашивает человека (ADR 0021). Ищет в интернете отдельная
+//! служба `agos-search`, просьба к ней идёт той же дорогой (ADR 0025).
 
+pub mod instant;
 pub mod llm;
 pub mod mcp;
 pub mod model;
+pub mod openai;
+pub mod search;
 pub mod outside;
 pub mod service;
+pub mod settings;
 pub mod skills;
 pub mod wire;
 
@@ -22,8 +27,11 @@ pub mod peer;
 pub const AGENT_SOCKET: &str = "/run/agos/agent.sock";
 /// Вопросы внешним агентам (ADR 0027).
 pub const OUTSIDE_SOCKET: &str = "/run/agos/outside.sock";
+/// ИИ для программ человека в формате OpenAI (ADR 0028).
+pub const OPENAI_SOCKET: &str = "/run/agos/openai.sock";
 /// AgOS как сервер MCP для программ человека (ADR 0027).
 pub const MCP_SOCKET: &str = "/run/agos/mcp.sock";
 pub const LLM_DIR: &str = "/run/agos-llm";
 pub const LLM_SOCKET: &str = "/run/agos-llm/llm.sock";
+pub const SETTINGS: &str = "/var/agos/ai/settings";
 pub const MODELS: &str = "/var/agos/models/llm";

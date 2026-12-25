@@ -1,4 +1,6 @@
 //! Вопрос к ИИ из консоли: `agos-ask Почему небо синее?`. Без вопроса показывает состояние.
+//! `agos-ask --find вопрос` ищет в интернете, `agos-ask --set` показывает настройки,
+//! `agos-ask --set web=0` меняет.
 
 use agos_agent::AGENT_SOCKET;
 use agos_agent::wire::{State, call};
@@ -6,14 +8,21 @@ use std::io::Write;
 use std::path::Path;
 
 fn main() {
-    let question = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
-    let request = if question.is_empty() { "status\n".to_string() } else { format!("ask\n{question}") };
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let (verb, rest) = match words.first().map(String::as_str) {
+        None => ("status", &words[..]),
+        Some("--find") => ("find", &words[1..]),
+        Some("--set") if words.len() == 1 => ("settings", &words[1..]),
+        Some("--set") => ("set", &words[1..]),
+        Some(_) => ("ask", &words[..]),
+    };
+    let request = format!("{verb}\n{}", rest.join(" "));
     let shown = call(Path::new(AGENT_SOCKET), &request, |text| {
         print!("{text}");
         std::io::stdout().flush().is_ok()
     });
     let code = match shown {
-        Ok(State::Ready) if question.is_empty() => {
+        Ok(State::Ready) if verb == "status" => {
             println!("ready");
             0
         }

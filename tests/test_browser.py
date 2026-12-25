@@ -10,10 +10,10 @@ style = (ROOT / "style/agos.css").read_text(encoding="utf-8")
 colors = set(re.findall(r"#[0-9a-f]{6}\b", style))
 names = set(re.findall(r"(--agos-[a-z-]+):", style))
 
-for name in ("browser/gtk-3.0/gtk.css", "browser/agos.js", "browser/icon.svg"):
+for name in ("browser/gtk-3.0/gtk.css", "browser/agos.js", "browser/icon.svg", "browser/dark/page.js", "browser/dark/on.svg", "browser/dark/off.svg"):
     extra = set(re.findall(r"#[0-9a-fA-F]{6}\b", (ROOT / name).read_text(encoding="utf-8"))) - colors
     assert not extra, f"{name}: цветов {sorted(extra)} нет в style/agos.css"
-for path in (ROOT / "browser/chrome").glob("*.css"):
+for path in (ROOT / "browser").glob("[cd]*/*.css"):
     text = path.read_text(encoding="utf-8")
     assert not re.search(r"#[0-9a-fA-F]{6}\b", text), f"{path.name}: цвет числом, а не именем из style/agos.css"
     extra = set(re.findall(r"var\((--agos-[a-z-]+)", text)) - names

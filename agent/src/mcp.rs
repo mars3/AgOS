@@ -64,7 +64,7 @@ fn act(broker: &Path, params: &Value, by: &str, client: &UnixStream) -> Option<i
             done.store(true, Ordering::Relaxed);
             Ok(match end? {
                 End::Read(text) => (true, text),
-                End::Said(text) => (text.starts_with("Готово"), text),
+                End::Said { text, done } => (done, text),
             })
         })
     };

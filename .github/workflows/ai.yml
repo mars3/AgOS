@@ -8,8 +8,12 @@ on:
       - agent/**
       - broker/**
       - control/**
+      - shell/src/apps.rs
+      - search/**
+      - tests/fake_search.py
       - cloud/**
       - tests/trust_robot.py
+      - tests/desk_robot.py
       - voice/src/peer.rs
       - build/model.sh
       - tests/ai_alpine.sh

@@ -1,0 +1,16 @@
+[
+  {
+    "namespace": "pageScheme",
+    "functions": [
+      {
+        "name": "set",
+        "type": "function",
+        "async": true,
+        "parameters": [
+          { "name": "tabId", "type": "integer" },
+          { "name": "scheme", "type": "string", "enum": ["dark", "light"] }
+        ]
+      }
+    ]
+  }
+]

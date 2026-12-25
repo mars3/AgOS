@@ -128,7 +128,7 @@ fn far_ask(call: &Call, servers: &[Remote]) -> Option<(service::Ask, String)> {
 }
 
 /// Причина сбоя словами для человека. Слова сервиса показываем, только если своих нет.
-fn explain(e: &Error) -> String {
+pub(crate) fn explain(e: &Error) -> String {
     let Some(r) = e.get_ref().and_then(|e| e.downcast_ref::<Refused>()) else {
         return "Ответ оборвался. Попробуйте ещё раз".into();
     };
@@ -155,13 +155,17 @@ fn clean(text: &str) -> String {
 }
 
 impl Outside {
+    /// Служба не отвечает: значит, никто не подключён.
+    pub(crate) fn agents(&self) -> Vec<Agent> {
+        llm::get(&self.cloud, "/agents").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    }
+
     fn agent(&self, id: &str) -> Option<Agent> {
-        let all: Vec<Agent> = serde_json::from_str(&llm::get(&self.cloud, "/agents")?).ok()?;
-        all.into_iter().find(|a| a.id == id)
+        self.agents().into_iter().find(|a| a.id == id)
     }
 
     /// Запись в журнал до отправки. Не записалось, значит и не отправлено.
-    fn journal(&self, a: &Agent) -> Result<(), String> {
+    pub(crate) fn journal(&self, a: &Agent) -> Result<(), String> {
         let ask = service::Ask { tool: "cloud.send".into(), object: a.model.clone(), by: a.name.clone(), ..Default::default() };
         match agos_control::wire::call(&self.broker, &ask, Duration::from_secs(10)) {
             Ok(Reply::Done { .. }) => Ok(()),
@@ -251,7 +255,7 @@ impl Outside {
             let odd = "Агент попросил о том, чего AgOS не понимает. Ничего не сделано";
             let told = if let Some((request, what)) = far_ask(call, servers) {
                 writeln!(s, "{}", clean(&what))?;
-                let (End::Said(text) | End::Read(text)) = skills::request(&self.broker, &by(request), true, s)?;
+                let (End::Said { text, .. } | End::Read(text)) = skills::request(&self.broker, &by(request), true, s)?;
                 let shown: String = text.trim_end().chars().take(SHOWN).collect();
                 write!(s, "{}{}", clean(&shown), if shown.len() < text.trim_end().len() { "…" } else { "" })?;
                 // «Нет» относится ко всей затее: агент не должен тут же просить иначе.
@@ -263,7 +267,7 @@ impl Outside {
                 text
             } else if let Some((request, read)) = skills::translate(call, &ask.question) {
                 let end = skills::request(&self.broker, &by(request), read, s)?;
-                let (End::Said(text) | End::Read(text)) = &end;
+                let (End::Said { text, .. } | End::Read(text)) = &end;
                 write!(s, "{}", clean(text))?;
                 // Прочитанное видит человек. Сведения о компьютере наружу не уходят.
                 if matches!(end, End::Read(_)) { "Показано человеку, тебе не передаётся".into() } else { text.clone() }

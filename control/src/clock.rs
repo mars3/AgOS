@@ -23,6 +23,20 @@ pub fn iso(secs: u64) -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}")
 }
 
+/// Обратно к `iso`. Несуществующие числа вроде 31 февраля не принимаются.
+pub fn from_iso(s: &str) -> Option<u64> {
+    let n: Vec<u64> = s.split(['-', 'T', ':']).map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    let [y, mo, d, h, m, sec] = n[..] else { return None };
+    if !(1970..3000).contains(&y) || !(1..=12).contains(&mo) || h > 23 || m > 59 || sec > 59 {
+        return None;
+    }
+    let y = y - u64::from(mo <= 2);
+    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d.checked_sub(1)?;
+    let days = (y / 400 * 146_097 + y % 400 * 365 + y % 400 / 4 - y % 400 / 100 + doy).checked_sub(719_468)?;
+    let secs = days * 86400 + h * 3600 + m * 60 + sec;
+    (iso(secs) == s).then_some(secs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -32,5 +46,11 @@ mod tests {
         assert_eq!(iso(0), "1970-01-01T00:00:00");
         assert_eq!(iso(951_782_400), "2000-02-29T00:00:00");
         assert_eq!(iso(1_798_125_339), "2026-12-24T15:15:39");
+        for t in [0, 951_782_400, 1_798_125_339, 1_740_787_199] {
+            assert_eq!(from_iso(&iso(t)), Some(t));
+        }
+        for bad in ["2026-02-31T07:00:00", "2026-13-01T07:00:00", "2026-12-24T24:00:00", "2026-12-24", "2026-12-00T07:00:00"] {
+            assert_eq!(from_iso(bad), None, "{bad}");
+        }
     }
 }

@@ -1,0 +1,69 @@
+name: Офис
+
+on:
+  push:
+    branches: [main, claude/project-thread-hzapk7]
+  pull_request:
+    paths:
+      - apps/genoffice/**
+      - agent/**
+      - style/agos.css
+      - build/office.sh
+      - build/world
+      - tests/office*
+      - .github/workflows/genoffice.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: genoffice-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Своя модель справляется с обычными просьбами в документах и таблицах.
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: tests/office_ai.sh ${{ matrix.part }}/3
+
+  # Сам офис на Alpine: сборка, вид, помощник, границы доступа.
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - id: office
+        run: echo "id=$(apps/genoffice/fetch.sh --id)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: cache
+        with:
+          path: |
+            .packages/genoffice-${{ steps.office.outputs.id }}
+            .packages/edge
+          key: genoffice-${{ steps.office.outputs.id }}-${{ hashFiles('apps/genoffice/electron.lock') }}
+      - run: sudo tests/office_alpine.sh
+      - if: steps.cache.outputs.cache-hit != 'true' && !cancelled()
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            .packages/genoffice-${{ steps.office.outputs.id }}
+            .packages/edge
+          key: genoffice-${{ steps.office.outputs.id }}-${{ hashFiles('apps/genoffice/electron.lock') }}
+      # Снимки в журнале: base64 -d вернёт картинку.
+      - if: always()
+        run: |
+          cd .build/office/shots
+          for f in *.png; do echo "SHOT $f $(base64 -w 0 "$f")"; done

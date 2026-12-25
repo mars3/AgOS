@@ -208,8 +208,16 @@ impl Service {
                 };
             }
         };
+        // Что именно нажмут, видно только инструменту. Поднять уровень он может, снизить нет.
+        if plan.job.tool != request.tool {
+            let level = |tool: &str| registry::find(tool).filter(|t| t.need != registry::Need::Human).map(|t| t.level);
+            match (level(&request.tool), level(&plan.job.tool)) {
+                (Some(asked), Some(real)) if real > asked => request.tool = plan.job.tool.clone(),
+                _ => return Reply::Denied("Инструмент ответил не о том".into()),
+            }
+        }
         request.object = plan.job.object.clone();
-        let facts = Facts { reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
+        let facts = Facts { own: ask.by.is_empty(), reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
         let decision = self.lock().broker.submit(Actor::Agent, request, facts, clock::now());
         let decision = match decision {
             Ok(Decision::Ask(q)) => {

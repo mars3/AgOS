@@ -49,6 +49,16 @@ jobs:
         with:
           path: .packages/rustyfiles-${{ steps.files.outputs.id }}
           key: rustyfiles-${{ steps.files.outputs.id }}
+      # Офис собирается ещё дольше. Рядом с ним Electron: Alpine edge не хранит старые версии.
+      - id: genoffice
+        run: echo "id=$(apps/genoffice/fetch.sh --id)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: office
+        with:
+          path: |
+            .packages/genoffice-${{ steps.genoffice.outputs.id }}
+            .packages/edge
+          key: genoffice-${{ steps.genoffice.outputs.id }}-${{ hashFiles('apps/genoffice/electron.lock') }}
       - run: tests/files_alpine.sh
       - if: steps.rustyfiles.outputs.cache-hit != 'true' && !cancelled()
         uses: actions/cache/save@v5
@@ -57,7 +67,7 @@ jobs:
           key: rustyfiles-${{ steps.files.outputs.id }}
       - if: always()
         run: |
-          for name in home folder deleted fail; do
+          for name in home folder deleted archive fail; do
             [ -f .build/files/shots/$name.png ] && echo "снимок $name:" && base64 -w 0 .build/files/shots/$name.png && echo || true
           done
       # magpie собирается несколько минут, поэтому хранится так же.
@@ -69,6 +79,13 @@ jobs:
           path: .packages/magpie-${{ steps.cloud.outputs.id }}
           key: magpie-${{ steps.cloud.outputs.id }}
       - run: sudo make m2-check
+      - if: steps.office.outputs.cache-hit != 'true' && !cancelled()
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            .packages/genoffice-${{ steps.genoffice.outputs.id }}
+            .packages/edge
+          key: genoffice-${{ steps.genoffice.outputs.id }}-${{ hashFiles('apps/genoffice/electron.lock') }}
       - if: steps.magpie.outputs.cache-hit != 'true' && !cancelled()
         uses: actions/cache/save@v5
         with:
@@ -79,7 +96,7 @@ jobs:
         run: |
           sudo cat build/out/console.log || true
           pip install -q pillow
-          for name in password listening screen answer files opened agents browser safe trust trust-volume; do
+          for name in password listening screen answer files opened agents browser player office safe trust trust-volume voice scrolled alarm press; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
       - run: |
@@ -89,13 +106,13 @@ jobs:
       # Rufus открывает такой zip сам, распаковывать не нужно.
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-0.5
+          name: agos-image-0.6
           path: agos.img
           retention-days: 90
           compression-level: 6
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-0.5-info
+          name: agos-image-0.6-info
           path: |
             agos.sha256
             password.png
@@ -108,13 +125,21 @@ jobs:
             opened.png
             agents.png
             browser.png
+            player.png
+            office.png
             safe.png
+            voice.png
+            scrolled.png
+            alarm.png
+            press.png
           retention-days: 90
       # Alpine не хранит старые версии: без этих файлов образ не собрать заново.
       - uses: actions/upload-artifact@v7
         with:
           name: agos-packages
-          path: .packages/*.apk
+          path: |
+            .packages/*.apk
+            .packages/edge/*.apk
           include-hidden-files: true
           retention-days: 90
           compression-level: 0

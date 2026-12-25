@@ -2,13 +2,17 @@
 //!
 //! - `agos-journal` дописывает журнал, записи связаны хешами;
 //! - `agos-broker` решает по правилам из `broker/` и ждёт ответа человека;
-//! - `agos-tools` выполняет то, что брокер разрешил, и больше никого не слушает.
+//! - `agos-tools` выполняет то, что брокер разрешил, и больше никого не слушает;
+//! - `agos-keys` нажимает для инструментов несколько безопасных клавиш (ADR 0026).
 //!
 //! Кто на другом конце сокета, говорит ядро, а не сообщение.
 
+pub mod alarms;
 pub mod clock;
+pub mod desk;
 pub mod command;
 pub mod journal;
+pub mod keys;
 pub mod service;
 pub mod start;
 pub mod tools;
@@ -17,10 +21,18 @@ pub mod wire;
 #[path = "../../voice/src/peer.rs"]
 pub mod peer;
 
+/// Список приложений у экрана, инструментов и ИИ один.
+#[path = "../../shell/src/apps.rs"]
+#[allow(dead_code)]
+pub mod apps;
+
 pub const JOURNAL_SOCKET: &str = "/run/agos/journal.sock";
 pub const BROKER_SOCKET: &str = "/run/agos/broker.sock";
 pub const TRUST_SOCKET: &str = "/run/agos/trust.sock";
 pub const TOOLS_SOCKET: &str = "/run/agos/tools.sock";
+/// Сюда подключается экран человека (`desk.rs`).
+pub const DESK_SOCKET: &str = "/run/agos/desk.sock";
+pub const KEYS_SOCKET: &str = "/run/agos/keys.sock";
 /// Серверы MCP вызывает `agos-cloud`: сеть и ключи есть только там (ADR 0027).
 pub const MCP_SOCKET: &str = "/run/agos/mcp-call.sock";
 pub const JOURNAL_DIR: &str = "/var/agos/journal";

@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-# Инструменты: громкость, яркость, заметки, сведения. Команды только от службы прав.
+# Инструменты: громкость, яркость, заметки, приложения, будильники. Команды только от службы прав.
 
 name="Инструменты"
 supervisor=supervise-daemon
@@ -9,13 +9,14 @@ respawn_max=0
 
 depend() {
 	need localmount
-	after udev-settle networkmanager
+	after udev-settle networkmanager agos-keys
 }
 
 start_pre() {
 	checkpath -d -m 0755 /run/agos
 	# Заметки пишет служба, а читает и правит их человек.
 	checkpath -d -m 2775 -o agos-tools:agos /home/agos/Заметки
+	checkpath -d -m 0700 -o agos-tools:nogroup /var/agos/alarms
 	# Единственная папка, куда пишут команды внешних агентов.
 	checkpath -d -m 2775 -o agos-tools:agos /home/agos/Агенты
 	# Яркость ядро даёт менять только root. Отдаём службе одну эту настройку.
