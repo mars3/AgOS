@@ -228,5 +228,7 @@ python3 -I /repo/tests/models_list.py > /usr/share/agos/llm-models.json
 /usr/libexec/agos-models > /tmp/models.log 2>&1 &
 sleep 1
 sh /repo/tests/models_inside.sh
+n=0
+until [ "$(as_human agos-ask || true)" = ready ]; do n=$((n + 1)); [ $n -lt 120 ] || { cat /tmp/llm.log; exit 1; }; sleep 1; done
 as_human "agos-ask 'Сколько будет 2+2? Ответь одним числом.'" | grep 4
 IN
