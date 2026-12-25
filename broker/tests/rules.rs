@@ -1,5 +1,5 @@
 //! Правила прав. Первая часть перенесена из orbitd/tests/broker.rs прототипа 0.3, вторая — из концепции 1.1.
-use agos_broker::{registry::TOOLS, *};
+use agos_broker::{registry::{Need, TOOLS}, *};
 
 #[derive(Default)]
 struct Mem {
@@ -241,7 +241,7 @@ fn module_cannot_change_rights() {
 
 #[test]
 fn registry_decides_the_level() {
-    assert_eq!(TOOLS.len(), 54);
+    assert_eq!(TOOLS.len(), 57);
     for t in TOOLS {
         assert_eq!(TOOLS.iter().filter(|x| x.name == t.name).count(), 1, "{}", t.name);
     }
@@ -446,4 +446,49 @@ fn settings_are_undone_in_order() {
         b.report(journal_id, true, None).unwrap();
     }
     assert_eq!(b.last_undoable(), Some(bright));
+}
+
+/// Решение Марса, ADR 0029: мелкое свой ИИ делает сам, системное только с разрешения.
+#[test]
+fn own_agent_does_small_things_alone() {
+    let own = || Facts { own: true, text: "x".into(), ..Default::default() };
+    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "app.close", "browser.open", "journal.undo"];
+    assert_eq!(TOOLS.iter().filter(|t| t.small).map(|t| t.name).collect::<Vec<_>>(), small);
+    assert!(TOOLS.iter().all(|t| !t.small || t.level == 1 && t.need == Need::Nothing));
+    let mut b = broker();
+    for t in TOOLS.iter().filter(|t| t.level > 0 && t.need == Need::Nothing && !matches!(t.name, "journal.undo" | "case.create")) {
+        let d = b.submit(Actor::Agent, bare(t.name, "x"), own(), NOW).unwrap();
+        assert_eq!(matches!(d, Decision::Allowed { .. }), t.small, "{}", t.name);
+        // Чужому вопрос задают и о мелком.
+        q(agent_with(&mut b, t.name));
+    }
+    let others = Facts { touches_others: true, ..own() };
+    assert_eq!(q(b.submit(Actor::Agent, bare("calendar.create", "x"), others, NOW).unwrap()).level, 2);
+    let paid = Facts { amount: Some(1), ..own() };
+    q(b.submit(Actor::Agent, bare("browser.open", "x"), paid, NOW).unwrap());
+}
+
+#[test]
+fn undo_is_small_only_after_a_small_thing() {
+    let mut b = broker();
+    let own = || Facts { own: true, ..Default::default() };
+    let back = || Some(Inverse { tool: "audio.volume".into(), object: "50".into() });
+    let small = allowed(b.submit(Actor::Agent, bare("audio.volume", "10"), own(), NOW).unwrap());
+    b.report(small, true, back()).unwrap();
+    let ask = q(agent(&mut b, bare("network.connect", "дом")));
+    let big = allowed(yes(&mut b, ask.id));
+    b.report(big, true, back()).unwrap();
+    q(b.submit(Actor::Agent, bare("journal.undo", &big.to_string()), own(), NOW).unwrap());
+    allowed(b.submit(Actor::Agent, bare("journal.undo", &small.to_string()), own(), NOW).unwrap());
+}
+
+#[test]
+fn stop_button_also_stops_small_things() {
+    let mut b = broker();
+    b.set_stopped(true).unwrap();
+    assert!(denied(b.submit(Actor::Agent, bare("audio.volume", "10"), Facts { own: true, ..Default::default() }, NOW).unwrap()));
+}
+
+fn agent_with(b: &mut B, tool: &str) -> Decision {
+    b.submit(Actor::Agent, bare(tool, "x"), Facts { text: "x".into(), ..Default::default() }, NOW).unwrap()
 }

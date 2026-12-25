@@ -1,0 +1,91 @@
+#!/bin/sh
+# Офис: agos-office [файл...]. Второй запуск открывает вкладку в том же окне. Решения: docs/adr/0028-office.md
+#
+# Офис видит файлы человека, но не сеть, не службы AgOS и не чужие настройки (.config, .local, .ssh).
+# С ИИ он говорит только через сокет агента. Остальное просит у этого сценария одной строкой:
+# «agents», «url http…» или «folder /папка». Других слов сценарий не понимает.
+set -eu
+run=${XDG_RUNTIME_DIR:?нет сеанса}
+display=${WAYLAND_DISPLAY:?нет экрана}
+data=$HOME/.local/share/agos-office
+trash=$HOME/.local/share/Trash
+own=$run/agos-office
+app=/usr/lib/agos-genoffice
+
+[ "${1:-}" != %f ] || shift
+for file; do
+	shift
+	[ -f "$file" ] || { echo "agos-office: нет файла $file" >&2; exit 2; }
+	set -- "$@" "$(readlink -f "$file")"
+done
+
+documents=$(sed -n 's|^XDG_DOCUMENTS_DIR="$HOME/\(.*\)"$|\1|p' "$HOME/.config/user-dirs.dirs" 2>/dev/null || true)
+documents=$HOME/${documents:-Документы}
+mkdir -p "$data/GenOffice" "$data/tmp" "$trash" "$documents" "$own" "$HOME/.config" "$HOME/.cache"
+chmod 700 "$data" "$own"
+settings=$data/GenOffice/app-settings.json
+[ -e "$settings" ] ||
+	printf '{"onboardingSeen":true,"theme":"dark","language":"ru","defaultSaveDir":"%s"}\n' \
+		"$(printf %s "$documents" | sed 's/[\\"]/\\&/g')" > "$settings"
+
+# Просьбы из песочницы. Читает их обычный сценарий, поэтому каждая проверяется.
+outside() {
+	while read -r what rest; do
+		case "$what $rest" in
+			"agents ") agos-agents > /dev/null 2>&1 & ;;
+			"url http://"*|"url https://"*) agos-browser "$rest" > /dev/null 2>&1 & ;;
+			"folder /"*)
+				dir=$(readlink -f "$rest") || continue
+				case "$dir/" in
+					"$HOME"/.*) ;;
+					"$HOME"/*|/media/*|/run/media/*) [ ! -d "$dir" ] || agos-files "$dir" > /dev/null 2>&1 & ;;
+				esac
+				;;
+		esac
+	done
+}
+
+box() {
+	# Закрываем скрытые папки и файлы дома: там ключи, пароли и настройки других программ.
+	# «--» отделяет ключи от файлов: офису файлы идут последними.
+	for hidden in "$HOME"/.[!.]*; do
+		if [ -L "$hidden" ]; then continue
+		elif [ -d "$hidden" ]; then set -- --tmpfs "$hidden" "$@"
+		elif [ -f "$hidden" ]; then set -- --ro-bind /dev/null "$hidden" "$@"
+		fi
+	done
+	bwrap \
+		--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
+		--ro-bind /sys /sys --proc /proc --dev /dev --bind "$data/tmp" /tmp --tmpfs /run --bind "$HOME" "$HOME" \
+		--dev-bind-try /dev/dri /dev/dri --bind-try /media /media --bind-try /run/media /run/media \
+		--dir "$run" --bind "$run/$display" "$run/$display" --bind "$own" "$own" \
+		--bind-try /run/agos/openai.sock /run/agos/openai.sock \
+		"$@"
+}
+
+start() {
+	box --bind "$data" "$data" --bind "$trash" "$trash" \
+		--unshare-all --die-with-parent --new-session --clearenv \
+		--setenv HOME "$HOME" --setenv PATH /usr/bin:/bin --setenv LANG ru_RU.UTF-8 \
+		--setenv XDG_CONFIG_HOME "$data" --setenv XDG_CACHE_HOME /tmp/cache \
+		--setenv XDG_RUNTIME_DIR "$run" --setenv WAYLAND_DISPLAY "$display" \
+		--setenv GTK_THEME AgOS --setenv NO_AT_BRIDGE 1 --setenv DBUS_SESSION_BUS_ADDRESS disabled: \
+		--setenv AGOS_OUTSIDE "$own/ask" --chdir "$documents" \
+		-- "$app/agos-office" --ozone-platform=wayland "$@"
+}
+
+exec 9> "$own/lock"
+if flock -n 9; then
+	# Прошлый офис мог закрыться внезапно: его метка и временные файлы больше не нужны.
+	rm -rf "$data/GenOffice"/Singleton* "$data/tmp" "$own/ask"
+	mkdir "$data/tmp"
+	mkfifo -m 600 "$own/ask"
+	outside <> "$own/ask" 9>&- &
+	reader=$!
+	trap 'kill $reader 2>/dev/null || true' EXIT
+	# При нехватке памяти офис закрывается раньше экрана и ИИ, правки остаются в копии для восстановления.
+	echo 300 > /proc/self/oom_score_adj 2>/dev/null || true
+	start "$@" 9>&-
+else
+	start "$@" 9>&-
+fi

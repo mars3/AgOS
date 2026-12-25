@@ -20,7 +20,13 @@ pub struct Ask {
     pub object: String,
     pub text: String,
     pub reason: String,
+    /// Имя внешнего агента (ADR 0027). Пусто у своего ИИ.
+    pub by: String,
 }
+
+/// Всё, о чём может просить внешний агент. Его слова пришли из интернета, поэтому новые
+/// инструменты сами ему не достаются, даже те, что своему ИИ разрешены без вопроса.
+const OUTSIDE: &[&str] = &["audio.volume", "display.brightness", "notes.create", "journal.undo", "system.info", "network.status", "cli.run", "mcp.call"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,6 +47,7 @@ pub struct Card {
     pub details: String,
     pub text: String,
     pub reason: String,
+    pub by: String,
     pub reversible: bool,
 }
 
@@ -102,6 +109,7 @@ pub struct Service {
     /// Просьбы идут по одной, поэтому и вопрос на экране один.
     one: Mutex<()>,
     tools: PathBuf,
+    mcp: PathBuf,
     patience: Duration,
 }
 
@@ -124,12 +132,13 @@ struct Plan {
     job: Job,
     details: String,
     reversible: bool,
+    by: String,
 }
 
 impl Service {
     pub fn new(journal: PathBuf, tools: PathBuf, patience: Duration) -> Arc<Service> {
         let inner = Inner { broker: Broker::new(Client(journal)), card: None, answer: None, done: BTreeMap::new() };
-        Arc::new(Service { inner: Mutex::new(inner), changed: Condvar::new(), one: Mutex::new(()), tools, patience })
+        Arc::new(Service { inner: Mutex::new(inner), changed: Condvar::new(), one: Mutex::new(()), tools, mcp: crate::MCP_SOCKET.into(), patience })
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -137,7 +146,14 @@ impl Service {
     }
 
     fn tool(&self, ask: &tools::Ask) -> std::result::Result<tools::Reply, String> {
-        match wire::call(&self.tools, ask, Duration::from_secs(20)) {
+        let (tools::Ask::Prepare(job) | tools::Ask::Run(job)) = ask;
+        // Команда и чужой сервер работают дольше, чем регулятор громкости.
+        let (socket, wait) = match job.tool.as_str() {
+            "mcp.call" => (&self.mcp, 120),
+            "cli.run" => (&self.tools, 90),
+            _ => (&self.tools, 20),
+        };
+        match wire::call(socket, ask, Duration::from_secs(wait)) {
             Ok(tools::Reply::Error(e)) => Err(e),
             Ok(r) => Ok(r),
             Err(e) => {
@@ -150,15 +166,15 @@ impl Service {
     fn plan(&self, ask: &Ask) -> std::result::Result<Plan, String> {
         let job = Job { tool: ask.tool.clone(), object: ask.object.clone(), text: ask.text.clone() };
         match ask.tool.as_str() {
-            "journal.read" => Ok(Plan { job: Job { object: String::new(), text: String::new(), ..job }, details: String::new(), reversible: false }),
+            "journal.read" => Ok(Plan { job: Job { object: String::new(), text: String::new(), ..job }, details: String::new(), reversible: false, by: String::new() }),
             "journal.undo" => {
                 let inner = self.lock();
                 let id = if ask.object.is_empty() { inner.broker.last_undoable() } else { ask.object.parse().ok() }.ok_or("Отменять нечего")?;
                 let details = inner.done.get(&id).map(|d| format!("Убрать это изменение. {d}")).ok_or("Отменять нечего")?;
-                Ok(Plan { job: Job { object: id.to_string(), text: String::new(), ..job }, details, reversible: false })
+                Ok(Plan { job: Job { object: id.to_string(), text: String::new(), ..job }, details, reversible: false, by: ask.by.clone() })
             }
             _ => match self.tool(&tools::Ask::Prepare(job))? {
-                tools::Reply::Ready { job, details, reversible } => Ok(Plan { job, details, reversible }),
+                tools::Reply::Ready { job, details, reversible } => Ok(Plan { job, details, reversible, by: ask.by.clone() }),
                 _ => Err("Непонятный ответ инструмента".into()),
             },
         }
@@ -166,10 +182,18 @@ impl Service {
 
     /// Одна просьба ИИ от начала до конца.
     pub fn handle(&self, ask: &Ask, mut waiting: impl FnMut(&Reply) -> Result<()>, gone: impl Fn() -> bool) -> Reply {
+        if ask.tool == "cloud.send" {
+            return self.sent(ask);
+        }
         let Ok(_one) = self.one.try_lock() else { return Reply::Denied("Предыдущая просьба ещё не закончена".into()) };
         let mut request = Request { case: None, tool: ask.tool.clone(), object: ask.object.clone(), object_to: None, reason: ask.reason.clone() };
         // Чего ИИ нельзя никогда, до инструмента не доходит. Остальное готовит инструмент.
-        let forbidden = registry::find(&ask.tool).is_none_or(|t| t.level >= 4 || t.need == registry::Need::Human);
+        let forbidden = registry::find(&ask.tool).is_none_or(|t| t.level >= 4 || t.need == registry::Need::Human) || if ask.by.is_empty() {
+                // Своему ИИ командная строка не дана: он работает без сети и ему она не нужна.
+                matches!(ask.tool.as_str(), "cli.run" | "mcp.call")
+            } else {
+                !OUTSIDE.contains(&ask.tool.as_str())
+            };
         let plan = match if forbidden { Err("Это ИИ нельзя".to_string()) } else { self.plan(ask) } {
             Ok(p) => p,
             Err(no) => {
@@ -193,7 +217,7 @@ impl Service {
             }
         }
         request.object = plan.job.object.clone();
-        let facts = Facts { reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
+        let facts = Facts { own: ask.by.is_empty(), reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
         let decision = self.lock().broker.submit(Actor::Agent, request, facts, clock::now());
         let decision = match decision {
             Ok(Decision::Ask(q)) => {
@@ -212,6 +236,24 @@ impl Service {
         }
     }
 
+    /// Человек сам отправляет вопрос внешнему агенту. Спрашивать его ещё раз не о чем, но в журнале
+    /// остаётся, какой модели и когда. Самого вопроса там нет. Нет журнала, значит нет и отправки.
+    fn sent(&self, ask: &Ask) -> Reply {
+        let plain = ask.object.len() <= 300 && !ask.object.is_empty() && ask.object.chars().all(|c| c.is_ascii_graphic());
+        if !plain {
+            return Reply::Denied("Непонятно, кому отправлять".into());
+        }
+        let level = registry::find("cloud.send").map_or(2, |t| t.level);
+        let record = Record { actor: "human".into(), tool: "cloud.send".into(), object: ask.object.clone(), level, decision: Some("allowed".into()), note: ask.by.clone(), ..Record::default() };
+        match self.lock().broker.journal.write(record) {
+            Ok(_) => Reply::Done { said: String::new(), undoable: false },
+            Err(e) => {
+                eprintln!("agos-broker: журнал: {e}");
+                Reply::Denied(NO_JOURNAL.into())
+            }
+        }
+    }
+
     fn wait(&self, q: &Question, plan: &Plan, gone: impl Fn() -> bool) -> agos_broker::Res<Decision> {
         let until = Instant::now() + self.patience;
         let mut inner = self.lock();
@@ -222,6 +264,7 @@ impl Service {
             details: plan.details.clone(),
             text: q.facts.text.clone(),
             reason: q.request.reason.clone(),
+            by: plan.by.clone(),
             reversible: plan.reversible,
         });
         self.changed.notify_all();
@@ -275,6 +318,8 @@ impl Service {
             of: Some(journal_id),
             result: Some(if ran.is_ok() { "ok" } else { "error" }.into()),
             undo: undo.clone(),
+            // Чья это была просьба, если просил не свой ИИ.
+            note: plan.by.clone(),
             ..Record::default()
         };
         // Действие уже случилось. Молчать о нём хуже, чем признать дыру в журнале.
@@ -307,8 +352,8 @@ impl Service {
         let mut lines = vec![];
         for e in entries.iter().rev() {
             let r = &e.record;
-            // Вопросы и чтение не показываем: человеку нужны решения и дела.
-            if r.level == 0 || !matches!(r.decision.as_deref(), Some("allowed" | "denied")) {
+            // Вопросы, чтение и отправку внешним агентам не показываем: человеку нужны решения и дела.
+            if r.level == 0 || r.tool == "cloud.send" || !matches!(r.decision.as_deref(), Some("allowed" | "denied")) {
                 continue;
             }
             let what = registry::find(&r.tool).map_or(r.tool.as_str(), |t| t.what);

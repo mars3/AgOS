@@ -29,7 +29,8 @@ mkdir -p "$profile" "$downloads" "$open" "$run/agos-browser"
 if [ -f "$target" ]; then
 	target=$(readlink -f "$target")
 	case "$target" in
-		"$downloads"/*) ;;
+		# В open уже лежит копия: её подготовил просмотр документов.
+		"$downloads"/*|"$open"/*) ;;
 		*)
 			# На btrfs копия не занимает места. Старше суток не нужны.
 			find "$open" -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} +
@@ -47,6 +48,13 @@ chmod 700 "$profile" "$run/agos-browser"
 [ -L "$profile/chrome" ] || ln -s "$share/chrome" "$profile/chrome"
 [ -e "$profile/xulstore.json" ] ||
 	echo '{"chrome://browser/content/browser.xhtml":{"main-window":{"sizemode":"maximized"}}}' > "$profile/xulstore.json"
+
+# Система обновилась, а версия Firefox могла остаться прежней: тогда он сам не
+# заметит новых встроенных частей. Этот список он соберёт заново.
+if ! cmp -s "$share/build" "$profile/agos-build"; then
+	rm -rf "$profile/addonStartup.json.lz4" "$profile/startupCache"
+	cp "$share/build" "$profile/agos-build"
+fi
 
 # По этой шине второй запуск находит первый. Кроме браузера, на ней никого нет.
 bus=$run/agos-browser/bus
@@ -77,6 +85,6 @@ exec bwrap \
 	--setenv XDG_CACHE_HOME /tmp/cache --setenv XDG_RUNTIME_DIR "$run" --setenv WAYLAND_DISPLAY "$display" \
 	--setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$bus" \
 	--setenv MOZ_ENABLE_WAYLAND 1 --setenv GTK_THEME AgOS ${a11y:+--setenv LD_PRELOAD /usr/lib/agos/browser-typing.so --setenv AT_SPI_BUS_ADDRESS "$a11y" --setenv GNOME_ACCESSIBILITY 1} \
-	--setenv MOZ_CRASHREPORTER_DISABLE 1 --setenv MOZ_DBUS_REMOTE 1 \
+	--setenv ALSA_CARD "$(agos-speaker)" --setenv MOZ_CRASHREPORTER_DISABLE 1 --setenv MOZ_DBUS_REMOTE 1 \
 	--chdir "$home" \
 	/usr/lib/firefox-esr/firefox-esr --name agos-browser --profile "$profile" ${target:+"$target"}

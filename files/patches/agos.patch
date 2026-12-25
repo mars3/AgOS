@@ -1,5 +1,5 @@
 diff --git a/crates/rf-app/src/addons.rs b/crates/rf-app/src/addons.rs
-index f1daadd38..ca5af668f 100644
+index f1daadd..ca5af66 100644
 --- a/crates/rf-app/src/addons.rs
 +++ b/crates/rf-app/src/addons.rs
 @@ -520,11 +520,15 @@ pub fn newer(a: &str, b: &str) -> bool {
@@ -57,7 +57,7 @@ index f1daadd38..ca5af668f 100644
          req = req.header("Range", format!("bytes={from}-"));
      }
 diff --git a/crates/rf-app/src/lib.rs b/crates/rf-app/src/lib.rs
-index 2288e4016..0cd637d18 100644
+index 2288e40..0cd637d 100644
 --- a/crates/rf-app/src/lib.rs
 +++ b/crates/rf-app/src/lib.rs
 @@ -680,6 +680,10 @@ fn open_main_window_handle(
@@ -72,7 +72,7 @@ index 2288e4016..0cd637d18 100644
          display_id,
          window_min_size: Some(size(px(MAIN_WINDOW_MIN_SIZE.0), px(MAIN_WINDOW_MIN_SIZE.1))),
 diff --git a/crates/rf-app/src/linux_stubs.rs b/crates/rf-app/src/linux_stubs.rs
-index c67ba3f4e..ba7c47d0a 100644
+index c67ba3f..ba7c47d 100644
 --- a/crates/rf-app/src/linux_stubs.rs
 +++ b/crates/rf-app/src/linux_stubs.rs
 @@ -353,7 +353,7 @@ pub mod update_splash {
@@ -85,7 +85,7 @@ index c67ba3f4e..ba7c47d0a 100644
      pub const DONATE: &str = "https://www.buymeacoffee.com/ozerguzel";
      pub const IMPORTANT_MARK: &str = "<!-- rustyfiles: important -->";
 diff --git a/crates/rf-app/src/settings_nav.rs b/crates/rf-app/src/settings_nav.rs
-index 1f2c50934..724316bb5 100644
+index 1f2c509..724316b 100644
 --- a/crates/rf-app/src/settings_nav.rs
 +++ b/crates/rf-app/src/settings_nav.rs
 @@ -188,7 +188,13 @@ pub fn cat_of(sub: Sub) -> Cat {
@@ -104,7 +104,7 @@ index 1f2c50934..724316bb5 100644
  
  /// A category's sub-pages that are ready, in order.
 diff --git a/crates/rf-app/src/theme.rs b/crates/rf-app/src/theme.rs
-index a4f2c49b8..f760686a8 100644
+index a4f2c49..f760686 100644
 --- a/crates/rf-app/src/theme.rs
 +++ b/crates/rf-app/src/theme.rs
 @@ -656,6 +656,11 @@ pub fn kind_color(cat: crate::icons::Category, dark: bool) -> Hsla {
@@ -120,7 +120,7 @@ index a4f2c49b8..f760686a8 100644
      // the theme instead of staying yellow
      #[cfg(target_os = "linux")]
 diff --git a/crates/rf-app/src/themes.rs b/crates/rf-app/src/themes.rs
-index 8deedfa23..f2d149936 100644
+index 8deedfa..f2d1499 100644
 --- a/crates/rf-app/src/themes.rs
 +++ b/crates/rf-app/src/themes.rs
 @@ -218,6 +218,14 @@ pub fn popup_card(dark: bool) -> Option<Hsla> {
@@ -139,10 +139,33 @@ index 8deedfa23..f2d149936 100644
  pub fn apply(p: &mut Palette) {
      let Some(t) = current() else { return };
 diff --git a/crates/rf-app/src/workspace.rs b/crates/rf-app/src/workspace.rs
-index 8a5bc7f00..b17150a21 100644
+index 8a5bc7f..42d31d7 100644
 --- a/crates/rf-app/src/workspace.rs
 +++ b/crates/rf-app/src/workspace.rs
-@@ -11375,7 +11375,17 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
+@@ -4499,6 +4499,22 @@ impl Workspace {
+             }
+             return;
+         }
++        // AgOS: on Linux DirectLook has no sound, video, PDF or old Office formats, so Space opens the system's program for them
++        #[cfg(target_os = "linux")]
++        if let Some((path, _)) = self.active_tab().read(cx).preview_target()
++            && let Some(ext) = path.extension().map(|x| x.to_string_lossy().to_lowercase())
++            && (matches!(crate::icons::category_for_ext(&ext), crate::icons::Category::Video | crate::icons::Category::Audio)
++                || matches!(ext.as_str(), "pdf" | "doc" | "ppt" | "pptx" | "odp" | "rtf"))
++        {
++            self.close_direct_look(cx);
++            std::thread::spawn(move || {
++                let real = if crate::archive_view::split_inside(&path).is_some() { crate::archive_view::real_copy(&path) } else { Some(path) };
++                if let Some(Err(e)) = real.map(|p| rf_win::shell::open(&p)) {
++                    log::warn!("space: {e:#}");
++                }
++            });
++            return;
++        }
+         if !cx.global::<crate::settings::Settings>().directlook_enabled {
+             return;
+         }
+@@ -11375,7 +11391,17 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
      }
      let mut out = Vec::new();
      let mut acc = PathBuf::new();
@@ -161,7 +184,7 @@ index 8a5bc7f00..b17150a21 100644
          acc.push(comp.as_os_str());
          if matches!(comp, std::path::Component::RootDir) {
              // merge the root separator into the drive crumb
-@@ -13926,7 +13936,7 @@ mod pinned_tab_tests {
+@@ -13926,7 +13952,7 @@ mod pinned_tab_tests {
  /// stable across dual-pane switches instead of reverting to the focused pane's folder title (issue #4851).
  fn window_title_for(custom_name: Option<&str>, active_folder_title: &str) -> String {
      let label = custom_name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(active_folder_title);
@@ -170,7 +193,7 @@ index 8a5bc7f00..b17150a21 100644
  }
  
  #[cfg(test)]
-@@ -13948,11 +13958,11 @@ mod named_session_tests {
+@@ -13948,11 +13974,11 @@ mod named_session_tests {
  
      #[test]
      fn window_title_keeps_custom_tab_name_across_dual_pane_switches() {
@@ -188,7 +211,7 @@ index 8a5bc7f00..b17150a21 100644
  
      #[test]
 diff --git a/crates/rf-linux/src/devices.rs b/crates/rf-linux/src/devices.rs
-index c856a5e4b..28ed4832f 100644
+index c856a5e..28ed483 100644
 --- a/crates/rf-linux/src/devices.rs
 +++ b/crates/rf-linux/src/devices.rs
 @@ -242,8 +242,18 @@ fn human(bytes: u64) -> String {
@@ -221,7 +244,7 @@ index c856a5e4b..28ed4832f 100644
      let m = letters | ((fingerprint as u32) & 0xFC00_0000);
      *last = (fingerprint, m);
 diff --git a/crates/rf-linux/src/platform.rs b/crates/rf-linux/src/platform.rs
-index 61d1213b8..4c46d3dff 100644
+index 61d1213..29c2e27 100644
 --- a/crates/rf-linux/src/platform.rs
 +++ b/crates/rf-linux/src/platform.rs
 @@ -3963,10 +3963,9 @@ pub mod known {
@@ -273,7 +296,20 @@ index 61d1213b8..4c46d3dff 100644
              KnownFolder::Pictures,
              KnownFolder::Music,
              KnownFolder::Videos,
-@@ -5230,10 +5228,17 @@ pub mod shell {
+@@ -5227,13 +5225,34 @@ pub mod shell {
+     /// xdg-open on every desktop (it asks GNOME, KDE, Xfce and the others in their own way), GNOME's gio when xdg-utils is missing.
+     const OPENERS: &[&[&str]] = &[&["xdg-open"], &["gio", "open"]];
+ 
++    /// AgOS: the first 8 KB have no control bytes and are UTF-8 (a letter may be cut at the end).
++    fn looks_like_text(path: &Path) -> bool {
++        use std::io::Read;
++        let mut head = Vec::new();
++        let read = std::fs::File::open(path).and_then(|f| f.take(8192).read_to_end(&mut head));
++        read.is_ok()
++            && !head.iter().any(|b| *b < 9 || (14..27).contains(b))
++            && std::str::from_utf8(&head).map_or_else(|e| e.error_len().is_none(), |_| true)
++    }
++
      /// Opens a file, a folder or an address with what the desktop opens it with, as a double click in its own file manager does.
      /// Answers at once (many callers are on the interface thread): the opener runs on its own, and a failure it reports goes to the log.
      pub fn open(path: &Path) -> anyhow::Result<()> {
@@ -284,6 +320,10 @@ index 61d1213b8..4c46d3dff 100644
 +        {
 +            return crate::openwith::invoke(&ext, &app.id, &items);
 +        }
++        // README, LICENSE and unknown types that are plain text go to the text editor
++        if looks_like_text(path) {
++            return crate::openwith::open_in_text_editor(&items);
++        }
          let opener = OPENERS
              .iter()
              .find(|o| crate::on_path(o[0]))
@@ -293,7 +333,7 @@ index 61d1213b8..4c46d3dff 100644
          spawn_detached(Path::new(opener[0]), args, None)
      }
 diff --git a/crates/rf-ui/src/title_bar.rs b/crates/rf-ui/src/title_bar.rs
-index 87ac3bef5..37b39818b 100644
+index 87ac3be..37b3981 100644
 --- a/crates/rf-ui/src/title_bar.rs
 +++ b/crates/rf-ui/src/title_bar.rs
 @@ -51,7 +51,8 @@ const STANDARD: WindowButtonLayout = WindowButtonLayout {
@@ -325,7 +365,7 @@ index 87ac3bef5..37b39818b 100644
      struct Press {
          armed: bool,
 diff --git a/crates/rf-ui/src/tokens.rs b/crates/rf-ui/src/tokens.rs
-index c7e083d5d..7f2e9a22c 100644
+index c7e083d..7f2e9a2 100644
 --- a/crates/rf-ui/src/tokens.rs
 +++ b/crates/rf-ui/src/tokens.rs
 @@ -5,9 +5,9 @@ use gpui::{Pixels, Styled, px};

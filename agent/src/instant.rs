@@ -9,7 +9,7 @@ use agos_control::apps::{self, App};
 use serde_json::{Value, json};
 
 fn call(name: &str, arguments: Value) -> Call {
-    Call { name: name.into(), arguments: arguments.to_string() }
+    Call { name: name.into(), arguments: arguments.to_string(), ..Call::default() }
 }
 
 /// Сайты, которые называют без адреса.

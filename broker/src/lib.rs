@@ -47,6 +47,8 @@ pub struct Facts {
     pub amount: Option<u64>,
     pub touches_others: bool,
     pub reversible: bool,
+    /// Просит свой ИИ по слову человека. Без этого вопрос задаётся и о мелком (ADR 0029).
+    pub own: bool,
     /// Текст, который уйдёт. В журнал не пишется.
     pub text: String,
 }
@@ -168,6 +170,7 @@ enum State {
 
 struct Action {
     journal_id: u64,
+    small: bool,
     case: Option<String>,
     objects: Vec<String>,
     /// Из какого права и сколько списано.
@@ -509,7 +512,13 @@ impl<J: Journal> Broker<J> {
                 }
             }
         }
-        if level == 0 && why == Why::Change { Check::Allow { level, grants } } else { Check::Ask { level, why, grants } }
+        let free = level == 0 || actor == Actor::Agent && f.own && level == 1 && f.amount.is_none() && self.small(tool, r);
+        if free && why == Why::Change { Check::Allow { level, grants } } else { Check::Ask { level, why, grants } }
+    }
+
+    /// Мелкое ли дело. Отмена мелкая, если мелким было то, что отменяют.
+    fn small(&self, tool: &Tool, r: &Request) -> bool {
+        tool.small && (tool.name != "journal.undo" || self.actions.iter().any(|a| a.small && r.object == a.journal_id.to_string()))
     }
 
     /// Уровень может только повыситься относительно реестра.
@@ -640,7 +649,7 @@ impl<J: Journal> Broker<J> {
                 // У настройки объект это новое значение, а меняется всегда одно и то же.
                 let setting = matches!(r.tool.as_str(), "audio.volume" | "display.brightness").then_some(&r.tool);
                 let objects = std::iter::once(&r.object).chain(&r.object_to).filter(|o| !o.is_empty() && setting.is_none()).chain(setting).cloned().collect();
-                self.actions.push(Action { journal_id, case: r.case.clone(), objects, spent, inverse: None, undoes: None, state: State::Running });
+                self.actions.push(Action { journal_id, small: registry::find(&r.tool).is_some_and(|t| t.small), case: r.case.clone(), objects, spent, inverse: None, undoes: None, state: State::Running });
             }
             _ => {}
         }
@@ -650,7 +659,7 @@ impl<J: Journal> Broker<J> {
     fn start_undo(&mut self, i: usize, journal_id: u64) -> Decision {
         self.actions[i].state = State::Undoing;
         let (undoes, case, inverse) = (Some(self.actions[i].journal_id), self.actions[i].case.clone(), self.actions[i].inverse.clone());
-        self.actions.push(Action { journal_id, case, objects: vec![], spent: None, inverse: None, undoes, state: State::Running });
+        self.actions.push(Action { journal_id, small: false, case, objects: vec![], spent: None, inverse: None, undoes, state: State::Running });
         Decision::Allowed { journal_id, inverse }
     }
 

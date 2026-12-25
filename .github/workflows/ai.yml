@@ -11,6 +11,7 @@ on:
       - shell/src/apps.rs
       - search/**
       - tests/fake_search.py
+      - cloud/**
       - tests/trust_robot.py
       - tests/desk_robot.py
       - voice/src/peer.rs

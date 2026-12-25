@@ -11,9 +11,11 @@ import codecs
 import functools
 import hashlib
 import http.server
+import math
 import os
 import queue
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -21,6 +23,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import wave
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -342,26 +345,38 @@ def assistant(vm: Machine) -> None:
 NOTES = "find /home/agos/Заметки -maxdepth 1 -name '*.txt'"
 
 
-def request(vm: Machine, words: str, key: str, shot: str | None = None) -> str:
-    """Человек просит, на экране появляется вопрос, человек отвечает клавишей."""
+def waiting(vm: Machine) -> bool:
+    """Последняя запись журнала это вопрос, на который ещё не ответили."""
+    return '"waiting"' in vm.run("tail -n 1 /var/agos/journal/journal.jsonl")[1]
+
+
+def request(vm: Machine, command: str, key: str, shot: str | None = None) -> str:
+    """Просьба, на которую нужно «да»: на экране появляется вопрос, человек отвечает клавишей."""
     vm.ok("rm -f /tmp/ask")
-    vm.run(f"(su -s /bin/sh agos -c \"agos-ask '{words}'\" > /tmp/ask 2>&1 &)")
+    vm.run(f"(su -s /bin/sh agos -c \"{command}\" > /tmp/ask 2>&1 &)")
     for _ in range(60):
-        if "Жду вашего ответа" in vm.run("cat /tmp/ask")[1]:
+        if waiting(vm):
             break
         time.sleep(2)
     else:
-        raise AssertionError("ИИ не попросил разрешения:\n" + vm.run("cat /tmp/ask; agos-log; rc-status -a")[1])
+        raise AssertionError("вопроса человеку не было:\n" + vm.run("cat /tmp/ask; agos-log; rc-status -a")[1])
     time.sleep(3)
     if shot:
         vm.monitor(f"screendump /work/{shot}.ppm")
     # Привычный Enter ничего не решает.
     vm.monitor("sendkey ret")
     time.sleep(1)
-    assert vm.ok("cat /tmp/ask").rstrip().endswith("Жду вашего ответа"), "вопрос закрылся от простого Enter"
+    assert waiting(vm), "вопрос закрылся от простого Enter"
     vm.monitor(f"sendkey {key}")
     time.sleep(3)
     return vm.ok("cat /tmp/ask")
+
+
+def alone(vm: Machine, words: str) -> str:
+    """Мелкое дело: ИИ делает его сам, вопроса на экране нет (ADR 0029)."""
+    said = vm.run(f"su -s /bin/sh agos -c \"agos-ask '{words}'\"", 120)[1]
+    assert "Жду вашего ответа" not in said, said
+    return said
 
 
 def loudness(said: str) -> int:
@@ -383,20 +398,25 @@ def rights(vm: Machine) -> None:
             vm.refused(f"su -s /bin/sh {who} -c 'test -w /run/agos/{name}.sock'")
     vm.refused("su -s /bin/sh agos-agent -c agos-log")
 
-    said = request(vm, "Запиши заметку: купить хлеб", "ctrl-ret", "trust")
+    # Громкость на звуковой карте с настоящим регулятором.
+    vm.ok("modprobe snd-dummy; amixer -M -c Dummy sset Master 80%")
+    # Мелкое свой ИИ делает сам.
+    said = alone(vm, "Запиши заметку: купить хлеб")
     assert "Готово. Заметка" in said, said
     assert "хлеб" in vm.ok(f"cat \"$({NOTES})\"").lower(), "в заметке не то"
     vm.ok("su -s /bin/sh agos -c 'echo more >> \"$(ls /home/agos/Заметки/*.txt)\"'")
-    said = request(vm, "Создай заметку: позвонить маме", "esc")
-    assert "Не сделано. Человек отказал" in said, said
+    said = alone(vm, "Сделай громкость 30 процентов")
+    assert loudness(said) in (29, 30, 31), said
+    said = alone(vm, "Отмени последнее действие")
+    assert loudness(said) in (79, 80, 81), said
+    vm.refused("grep -q waiting /var/agos/journal/journal.jsonl")
+    # Программа со стороны спрашивает и о мелком.
+    said = request(vm, "agos заметка позвонить маме", "esc", "trust")
+    assert "Человек отказал" in said, said
     # Терминал переносит длинную команду, и хвост её эха попадает в вывод. Число идёт последним.
     assert vm.ok(f"{NOTES} | wc -l").split()[-1] == "1", "заметка появилась после отказа"
-    # Громкость на звуковой карте с настоящим регулятором.
-    vm.ok("modprobe snd-dummy; amixer -M -c Dummy sset Master 80%")
-    said = request(vm, "Сделай громкость 30 процентов", "ctrl-ret", "trust-volume")
+    said = request(vm, "agos громкость 30", "ctrl-ret", "trust-volume")
     assert loudness(said) in (29, 30, 31), said
-    said = request(vm, "Отмени последнее действие", "ctrl-ret")
-    assert loudness(said) in (79, 80, 81), said
 
     journal = vm.ok("agos-log проверить; su -s /bin/sh agos -c agos-log")
     print(journal)
@@ -437,8 +457,8 @@ def file_manager(vm: Machine) -> None:
     vm.ok(f"echo '{where}; cat doc.txt' > /tmp/doc")
     assert MARKER in vm.ok("su -s /bin/sh agos /tmp/doc"), "файл не вернулся из корзины"
     vm.refused("ls -d /home/agos/.local/share/Trash/files/doc.txt")
-    # Enter на файле открывает его браузером: тот получает копию, сама папка ему не видна.
-    opened = "pgrep -f 'agos-browser/open/.*/doc.txt'"
+    # Enter на файле открывает его в редакторе текста.
+    opened = "pgrep -f 'mousepad.*/doc.txt'"
     for _ in range(4):
         vm.monitor("sendkey ctrl-a")
         time.sleep(1)
@@ -447,11 +467,40 @@ def file_manager(vm: Machine) -> None:
         if vm.run(opened)[0] == 0:
             break
     vm.ok(opened)
-    time.sleep(10)
+    time.sleep(5)
+    vm.monitor("sendkey ctrl-end")
+    vm.keys("abc")
     vm.monitor("screendump /work/opened.ppm")
-    vm.ok("pkill -o firefox-esr")
+    vm.monitor("sendkey ctrl-s")
+    time.sleep(2)
+    vm.ok(f"echo '{where}; cat doc.txt' > /tmp/doc")
+    assert "abc" in vm.ok("su -s /bin/sh agos /tmp/doc"), "редактор не сохранил файл"
+    vm.ok("pkill mousepad")
     vm.ok("pkill -x rustyfiles")
     time.sleep(3)
+
+
+def agents(vm: Machine) -> None:
+    """Внешние ИИ: ключи никто не видит, без агентов magpie не работает, окно открывается и спрашивает."""
+    for pid in vm.ok("pidof agos-cloud").split():
+        status = vm.ok(f"grep -E '^(Uid|CapEff)' /proc/{pid}/status; echo user $(id -u agos-cloud)")
+        uid = status.split("user ")[1].strip()
+        assert uid != "0" and f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}" in status and "CapEff:\t0000000000000000" in status, f"agos-cloud: {status}"
+    vm.refused("pidof magpie")
+    for who in ("agos", "agos-agent"):
+        vm.refused(f"su -s /bin/sh {who} -c 'ls /var/agos/cloud'")
+    vm.refused("su -s /bin/sh agos -c 'ls /run/agos-cloud'")
+    # Команды внешних агентов: песочница открывается без root, а сама система просьбы программ слышит.
+    vm.ok("su -s /bin/sh agos-tools -c 'bwrap --unshare-all --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /bin /bin --bind /home/agos/Агенты /home/agos/Агенты --proc /proc --dev /dev -- /bin/sh -c \"touch /home/agos/Агенты/проба\"'")
+    vm.ok("rm /home/agos/Агенты/проба; su -s /bin/sh agos -c 'agos сеть'")
+    vm.ok("echo '. /tmp/env; agos-agents > /run/user/1000/agents.log 2>&1' > /tmp/agents")
+    vm.run("(su -s /bin/sh agos /tmp/agents &)")
+    time.sleep(10)
+    vm.keys("hello")
+    time.sleep(20)
+    vm.monitor("screendump /work/agents.ppm")
+    vm.ok("pgrep -x agos-agents")
+    vm.ok("pkill -x agos-agents")
 
 
 def browser(vm: Machine) -> None:
@@ -517,6 +566,48 @@ def browser(vm: Machine) -> None:
     vm.ok("pkill -o firefox-esr")
 
 
+def openers(vm: Machine) -> None:
+    """Музыка идёт на звуковую карту, презентация открывается в офисе. Рядом работает модель."""
+    site = OUT / "site"
+    shutil.copy(Path(__file__).with_name("data") / "plan.pptx", site / "plan.pptx")
+    with wave.open(str(site / "tone.wav"), "wb") as f:
+        f.setparams((1, 2, 48000, 0, "NONE", ""))
+        f.writeframes(b"".join(int(8000 * math.sin(i / 17)).to_bytes(2, "little", signed=True) for i in range(48000 * 60)))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        for name in ("plan.pptx", "tone.wav"):
+            vm.ok(f"wget -q -O /home/agos/{name} http://10.0.2.2:{server.server_port}/{name}; chown agos:agos /home/agos/{name}")
+    finally:
+        server.shutdown()
+    vm.ok("rc-service agos-sound status")
+    vm.run("(su -s /bin/sh agos -c '. /tmp/env; agos-player tone.wav' > /tmp/player.log 2>&1 &)")
+    time.sleep(8)
+    vm.monitor("screendump /work/player.ppm")
+    # Что играет на карте Loopback, слышно на её втором устройстве. В тоне 48000 / (2 * pi * 17) = 449 колебаний в секунду.
+    vm.ok("arecord -q -D plughw:Loopback,1 -d 2 -t raw -f S16_LE -r 48000 -c 1 /tmp/heard.raw")
+    waves = "od -An -v -t d2 /tmp/heard.raw | awk '{for (i = 1; i <= NF; i++) {if (p < 0 && $i >= 0) n++; p = $i}} END {print n + 0}'"
+    heard = int(vm.ok(waves).split()[-1])
+    assert 850 < heard < 950, f"в звуке {heard} колебаний за 2 с, ждали 898:\n" + vm.run(
+        "cat /proc/asound/cards; agos-speaker; tr '\\r' '\\n' < /tmp/player.log | head -20")[1]
+    vm.ok("pkill -x mpv")
+    began = time.time()
+    vm.run("(su -s /bin/sh agos -c '. /tmp/env; agos-office plan.pptx' > /tmp/office.log 2>&1 &)")
+    # Открытая презентация попадает в список недавних.
+    while vm.run("grep -q plan.pptx /home/agos/.local/share/agos-office/GenOffice/recent.json")[0]:
+        assert time.time() - began < 180, "презентация не открылась: " + vm.run("tail -20 /tmp/office.log")[1]
+        time.sleep(2)
+    print(f"презентация открыта за {time.time() - began:.0f} с")
+    time.sleep(20)
+    vm.monitor("screendump /work/office.ppm")
+    office = "$(pgrep -f 'agos-genoffice/agos-office --ozone' | tail -1)"
+    vm.ok(f"ls /proc/{office}/root/run/agos | grep -qx openai.sock")
+    vm.ok(f"[ $(grep -c : /proc/{office}/net/dev) = 1 ]")
+    print(vm.run("free -m; du -sm /usr/lib/agos-genoffice")[1])
+    vm.refused("dmesg | grep -i 'out of memory'")
+    vm.ok("pkill -f 'agos-genoffice/agos-office --ozone'")
+
+
 def hands(vm: Machine) -> None:
     """ADR 0026: ИИ открывает приложения, листает страницу и ставит будильник."""
     # Enter, Esc, пробела, Super и мыши у ИИ нет: ответить на вопрос о правах нечем.
@@ -533,7 +624,7 @@ def hands(vm: Machine) -> None:
         def do_GET(self) -> None:
             seen.append(self.path)
             page = "<!doctype html><meta charset=utf-8><title>Длинная страница</title><body style='height:9000px'><h1>Начало страницы</h1>" \
-                "<button onclick=\"fetch('/pressed')\">Найти</button> <a href='#x' onclick=\"fetch('/followed')\">Новости</a> " \
+                "<button onclick=\"fetch('/pressed')\">Найти</button> <button onclick=\"fetch('/deleted')\">Удалить письмо</button> <a href='#x' onclick=\"fetch('/followed')\">Новости</a> " \
                 "<input aria-label='Тема' oninput=\"fetch('/typed?'+encodeURIComponent(this.value))\">" \
                 "<p style='margin-top:900px'>Середина страницы<script>onscroll=()=>{onscroll=null;fetch('/scrolled')}</script>"
             self.send_response(200)
@@ -574,7 +665,7 @@ def hands(vm: Machine) -> None:
         # Второго нажатия нет: конец фразы служба слышит сама и закрывает микрофон.
         vm.ok("(for i in $(seq 60); do pidof arecord > /dev/null || exit 0; sleep 0.2; done; exit 1)")
         time.sleep(20)
-        # Кнопки по названиям: ссылка сразу, кнопка только после «Разрешить».
+        # Кнопки по названиям: обычные сразу, важные только после «Разрешить».
         listed = ask("Что можно нажать?")
         assert "Новости" in listed and "Найти" in listed, listed
         said = ask("Нажми новости")
@@ -583,11 +674,15 @@ def hands(vm: Machine) -> None:
         said = ask("Введи в поле тема: привет")
         assert "Готово. Текст введён" in said, said
         wait_for("/typed?" + urllib.parse.quote("привет"), 10)
-        said = request(vm, "Нажми найти", "esc", "press")
-        assert "Не сделано. Человек отказал" in said and "/pressed" not in seen, said
-        said = request(vm, "Нажми найти", "ctrl-ret")
+        said = alone(vm, "Нажми найти")
         assert "Готово. Нажато" in said, said
         wait_for("/pressed", 10)
+        delete = "agos-ask 'Нажми удалить письмо'"
+        said = request(vm, delete, "esc", "press")
+        assert "Не сделано. Человек отказал" in said and "/deleted" not in seen, said
+        said = request(vm, delete, "ctrl-ret")
+        assert "Готово. Нажато" in said, said
+        wait_for("/deleted", 10)
         said = ask("Прокрути вниз")
         assert "Готово" in said, said
         wait_for("/scrolled", 15)
@@ -595,7 +690,7 @@ def hands(vm: Machine) -> None:
     finally:
         server.shutdown()
 
-    said = request(vm, "Напомни через минуту выключить плиту", "ctrl-ret", "alarm-ask")
+    said = alone(vm, "Напомни через минуту выключить плиту")
     assert "Готово. Зазвонит" in said, said
     for _ in range(40):
         if vm.run("pidof aplay")[0] == 0:
@@ -604,7 +699,7 @@ def hands(vm: Machine) -> None:
     else:
         raise AssertionError("будильник не зазвонил: " + vm.run("ls -l /var/agos/alarms; cat /proc/asound/cards")[1])
     vm.monitor("screendump /work/alarm.ppm")
-    said = request(vm, "Закрой браузер", "ctrl-ret")
+    said = alone(vm, "Закрой браузер")
     assert "Готово. Закрыто" in said, said
     time.sleep(5)
     vm.refused("pgrep -o firefox-esr")
@@ -658,7 +753,9 @@ def first_run() -> None:
         rights(vm)
         desktop(vm)
         file_manager(vm)
+        agents(vm)
         browser(vm)
+        openers(vm)
         hands(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
