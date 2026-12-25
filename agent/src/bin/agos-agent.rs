@@ -1,7 +1,7 @@
 //! ИИ-служба. Слушает экран, спрашивает модель. Без сети и без root, действия только через брокер прав.
 
 use agos_agent::service::Agent;
-use agos_agent::{AGENT_SOCKET, LLM_SOCKET, MODELS, peer};
+use agos_agent::{AGENT_SOCKET, LLM_SOCKET, MODELS, SETTINGS, peer};
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::os::unix::net::UnixListener;
 use std::sync::Arc;
@@ -26,6 +26,6 @@ fn run() -> io::Result<()> {
     fs::set_permissions(AGENT_SOCKET, fs::Permissions::from_mode(0o660))?;
     peer::leave_network()?;
     peer::become_user(user)?;
-    Arc::new(Agent::new(client.uid, MODELS.into(), LLM_SOCKET.into(), agos_control::BROKER_SOCKET.into())).serve(&listener);
+    Arc::new(Agent::new(client.uid, MODELS.into(), LLM_SOCKET.into(), agos_control::BROKER_SOCKET.into(), SETTINGS.into())).serve(&listener);
     Ok(())
 }

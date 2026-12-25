@@ -50,6 +50,7 @@ pub struct Tools {
     pub cards: PathBuf,
     pub amixer: PathBuf,
     pub notes: PathBuf,
+    pub search: PathBuf,
 }
 
 impl Default for Tools {
@@ -59,6 +60,7 @@ impl Default for Tools {
             cards: "/proc/asound/cards".into(),
             amixer: "/usr/bin/amixer".into(),
             notes: "/home/agos/Заметки".into(),
+            search: "/run/agos/search.sock".into(),
         }
     }
 }
@@ -110,6 +112,8 @@ impl Tools {
                 ready(self.notes.join(name).to_string_lossy().into_owned(), text, details, true)
             }
             "system.info" | "network.status" => ready(String::new(), String::new(), String::new(), false),
+            // Слова поиска идут в text: object попал бы в журнал.
+            "web.search" => ready(String::new(), job.text.clone(), String::new(), false),
             _ => Err("Этого AgOS пока не умеет".into()),
         }
     }
@@ -156,7 +160,18 @@ impl Tools {
             }
             "system.info" => done(self.info(), None),
             "network.status" => done(network()?, None),
+            "web.search" => done(self.search(&job.text)?, None),
             _ => Err("Этого AgOS пока не умеет".into()),
+        }
+    }
+
+    /// Ищет agos-search: у самих инструментов сети нет. Найденное идёт дальше как есть, в JSON.
+    fn search(&self, query: &str) -> Res<String> {
+        let found: serde_json::Value = wire::call(&self.search, &serde_json::json!({"query": query}), Duration::from_secs(18)).map_err(|_| "Служба поиска не отвечает")?;
+        match (found.get("found"), found.get("error").and_then(|e| e.as_str())) {
+            (Some(list), _) => Ok(list.to_string()),
+            (_, Some(why)) => Err(why.into()),
+            _ => Err("Непонятный ответ поиска".into()),
         }
     }
 
@@ -298,7 +313,7 @@ mod tests {
         );
         fs::write(d.join("amixer"), mixer).unwrap();
         fs::set_permissions(d.join("amixer"), fs::Permissions::from_mode(0o755)).unwrap();
-        Tools { backlight: d.join("light"), cards: d.join("cards"), amixer: d.join("amixer"), notes: d.join("Заметки") }
+        Tools { backlight: d.join("light"), cards: d.join("cards"), amixer: d.join("amixer"), notes: d.join("Заметки"), search: d.join("search") }
     }
     fn job(tool: &str, object: &str, text: &str) -> Job {
         Job { tool: tool.into(), object: object.into(), text: text.into() }
@@ -354,6 +369,26 @@ mod tests {
         assert!(!Path::new(&j.object).exists());
         assert_eq!(fs::read_dir(t.notes.join(".Корзина")).unwrap().count(), 1);
         assert!(t.prepare(&job("notes.create", "", " \n")).is_err());
+    }
+
+    #[test]
+    fn search_words_stay_out_of_the_journal() {
+        let t = bench("search");
+        let l = UnixListener::bind(&t.search).unwrap();
+        std::thread::spawn(move || {
+            for answer in [r#"{"found":[{"title":"А"}]}"#, r#"{"error":"Нет подключения к интернету"}"#] {
+                let s = l.accept().unwrap().0;
+                let ask: serde_json::Value = wire::receive(&mut BufReader::new(&s)).unwrap();
+                assert_eq!(ask["query"], "курс");
+                wire::send(&s, &serde_json::from_str::<serde_json::Value>(answer).unwrap()).unwrap();
+            }
+        });
+        let Ok(Reply::Ready { job: j, .. }) = t.prepare(&job("web.search", "курс", "курс")) else { panic!() };
+        assert_eq!((j.object.as_str(), j.text.as_str()), ("", "курс"));
+        assert_eq!(t.run(&j), Ok(Reply::Done { said: r#"[{"title":"А"}]"#.into(), undo: None }));
+        assert_eq!(t.run(&j), Err("Нет подключения к интернету".into()));
+        fs::remove_file(&t.search).unwrap();
+        assert_eq!(t.run(&j), Err("Служба поиска не отвечает".into()));
     }
 
     #[test]

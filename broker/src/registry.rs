@@ -62,6 +62,8 @@ pub const TOOLS: &[Tool] = &[
     t("feed.add_source", "Добавить источник в «Поток»", 1, Nothing),
     t("browser.open", "Открыть страницу", 1, Nothing),
     t("browser.read", "Прочитать страницу", 0, Nothing),
+    // Наружу уходят только слова самого человека, и он видит их сразу (ADR 0025).
+    t("web.search", "Поискать в интернете", 0, Nothing),
     t("case.create", "Создать дело", 1, Nothing),
     t("case.close", "Закрыть дело и отозвать его права", 1, OwnCase),
     t("module.create", "Создать модуль", 1, OwnCase),

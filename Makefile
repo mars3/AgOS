@@ -62,6 +62,7 @@ broker-check:
 	cargo test --locked --manifest-path broker/Cargo.toml
 	cargo test --locked --manifest-path control/Cargo.toml
 	cargo test --locked --manifest-path agent/Cargo.toml
+	cargo test --locked --manifest-path search/Cargo.toml
 
 # Экран доверия. Нужны заголовки libxkbcommon.
 .PHONY: trust-check
