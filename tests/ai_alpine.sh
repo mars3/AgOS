@@ -136,7 +136,7 @@ kill $robot
 python3 -u /repo/tests/trust_robot.py no >> /tmp/cards.txt &
 sleep 1
 # У программы со стороны вопрос остаётся, и «нет» ничего не меняет.
-as_human 'agos заметка позвонить маме' > /tmp/said || true
+as_human 'agos заметка позвонить маме' > /tmp/said 2>&1 || true
 cat /tmp/said
 grep -q 'Человек отказал' /tmp/said && grep -q маме /tmp/cards.txt || { echo "ОШИБКА: программу не спросили"; failed=1; }
 [ "$(notes)" = 0 ] || failed=1
