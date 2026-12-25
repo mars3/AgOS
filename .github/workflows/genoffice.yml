@@ -7,12 +7,21 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: genoffice-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  probe:
+  # Своя модель справляется с обычными просьбами в документах и таблицах.
+  model:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: docker run --rm -v "$PWD:/repo:ro" alpine:3.25.1 sh -eu /repo/tests/probe.sh
+      - run: tests/office_ai.sh ${{ matrix.part }}/3
