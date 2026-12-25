@@ -9,3 +9,4 @@ MimeType=inode/directory;
 StartupWMClass=agos-files
 X-AgOS-Icon=files
 X-AgOS-Order=20
+Keywords=файловый менеджер;папки;проводник;документы;

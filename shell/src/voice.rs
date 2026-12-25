@@ -59,6 +59,11 @@ impl Talk {
         let _ = writeln!(self.out, "{word}");
     }
 
+    pub fn cancel(&mut self) {
+        self.released = true;
+        let _ = writeln!(self.out, "cancel");
+    }
+
     pub fn lines(&self) -> Lines {
         self.lines.clone()
     }

@@ -57,11 +57,26 @@ pub const TOOLS: &[Tool] = &[
     text("notes.create", "Создать заметку", 1, Nothing),
     t("reminders.create", "Создать напоминание", 1, Nothing),
     t("alarm.set", "Поставить будильник", 1, Nothing),
+    t("alarm.list", "Посмотреть будильники", 0, Nothing),
+    t("alarm.cancel", "Убрать будильник", 1, Nothing),
+    // Меняют только то, что видно на экране, как и смена сцены: вопроса не требуют (ADR 0026).
+    t("app.open", "Открыть приложение", 0, Nothing),
+    t("window.switch", "Переключить окно", 0, Nothing),
+    t("window.navigate", "Листать и переходить внутри окна", 0, Nothing),
+    t("window.look", "Посмотреть, что можно нажать", 0, Nothing),
+    // Ссылка и вкладка. Кнопку инструмент сам поднимает до `window.press`.
+    t("window.follow", "Перейти по ссылке", 0, Nothing),
+    t("window.press", "Нажать кнопку", 1, Nothing),
+    // Только добавляет слова человека в поле, которое он видит. Отправить их может лишь кнопка.
+    t("window.type", "Ввести текст", 0, Nothing),
+    t("app.close", "Закрыть приложение", 1, Nothing),
     t("feed.list", "Показать новое в «Потоке»", 0, Nothing),
     t("feed.read_aloud", "Прочитать материал вслух", 0, Nothing),
     t("feed.add_source", "Добавить источник в «Поток»", 1, Nothing),
     t("browser.open", "Открыть страницу", 1, Nothing),
     t("browser.read", "Прочитать страницу", 0, Nothing),
+    // Наружу уходят только слова самого человека, и он видит их сразу (ADR 0025).
+    t("web.search", "Поискать в интернете", 0, Nothing),
     t("case.create", "Создать дело", 1, Nothing),
     t("case.close", "Закрыть дело и отозвать его права", 1, OwnCase),
     t("module.create", "Создать модуль", 1, OwnCase),

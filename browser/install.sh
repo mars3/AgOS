@@ -12,6 +12,7 @@ cp "$here/icon.svg" "$work/icon.svg"
 python3 "$here/../build/browser.py" "$root/" "$work/ru.xpi" "$work"
 
 install -D -m 0755 "$here/agos-browser" "$root/usr/bin/agos-browser"
+install -D -m 0755 "$here/../build/files/agos-a11y" "$root/usr/libexec/agos-a11y"
 install -D -m 0644 "$here/agos-browser.desktop" "$root/usr/share/applications/agos-browser.desktop"
 install -D -m 0644 "$here/icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/agos-browser.svg"
 install -D -m 0644 "$here/policies.json" "$app/distribution/policies.json"

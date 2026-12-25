@@ -55,6 +55,9 @@ if ! DBUS_SESSION_BUS_ADDRESS=unix:path=$bus dbus-send --session --dest=org.free
 	dbus-daemon --session --fork --nopidfile --address="unix:path=$bus"
 fi
 
+# Без неё браузер работает, только нажимать голосом нельзя.
+a11y=$(/usr/libexec/agos-a11y "$run/agos-browser") || a11y=
+
 # При нехватке памяти первым закрывается браузер, а не экран и не ИИ.
 echo 300 > /proc/self/oom_score_adj 2>/dev/null || true
 
@@ -73,7 +76,7 @@ exec bwrap \
 	--setenv HOME "$home" --setenv USER agos --setenv PATH /usr/bin:/bin --setenv LANG ru_RU.UTF-8 \
 	--setenv XDG_CACHE_HOME /tmp/cache --setenv XDG_RUNTIME_DIR "$run" --setenv WAYLAND_DISPLAY "$display" \
 	--setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$bus" \
-	--setenv MOZ_ENABLE_WAYLAND 1 --setenv GTK_THEME AgOS --setenv NO_AT_BRIDGE 1 \
+	--setenv MOZ_ENABLE_WAYLAND 1 --setenv GTK_THEME AgOS ${a11y:+--setenv AT_SPI_BUS_ADDRESS "$a11y" --setenv GNOME_ACCESSIBILITY 1} \
 	--setenv MOZ_CRASHREPORTER_DISABLE 1 --setenv MOZ_DBUS_REMOTE 1 \
 	--chdir "$home" \
 	/usr/lib/firefox-esr/firefox-esr --name agos-browser --profile "$profile" ${target:+"$target"}

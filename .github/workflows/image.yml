@@ -66,7 +66,7 @@ jobs:
         run: |
           sudo cat build/out/console.log || true
           pip install -q pillow
-          for name in password listening screen answer files opened browser safe trust trust-volume; do
+          for name in password listening screen answer files opened browser safe trust trust-volume voice scrolled alarm-ask alarm press; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
       - run: |
@@ -95,6 +95,11 @@ jobs:
             opened.png
             browser.png
             safe.png
+            voice.png
+            scrolled.png
+            alarm-ask.png
+            alarm.png
+            press.png
           retention-days: 90
       # Alpine не хранит старые версии: без этих файлов образ не собрать заново.
       - uses: actions/upload-artifact@v7

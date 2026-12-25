@@ -12,6 +12,8 @@ iced_layershell = "0.19"
 # Список открытых окон и переключение между ними.
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# Кнопки приложений по названиям (AT-SPI). Тот же zbus уже приходит с iced_layershell.
+zbus = "5"
 
 [features]
 # Только для проверки экрана на обычном Linux без Wayland.

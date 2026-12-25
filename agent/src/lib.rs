@@ -5,11 +5,15 @@
 //! - `agos-agent` принимает вопрос человека и отдаёт ответ текстом.
 //!
 //! Сама модель ничего не делает. Просьбу о действии `agos-agent` передаёт брокеру прав,
-//! тот решает по правилам и спрашивает человека (ADR 0021).
+//! тот решает по правилам и спрашивает человека (ADR 0021). Ищет в интернете отдельная
+//! служба `agos-search`, просьба к ней идёт той же дорогой (ADR 0025).
 
+pub mod instant;
 pub mod llm;
 pub mod model;
+pub mod search;
 pub mod service;
+pub mod settings;
 pub mod skills;
 pub mod wire;
 
@@ -20,4 +24,5 @@ pub mod peer;
 pub const AGENT_SOCKET: &str = "/run/agos/agent.sock";
 pub const LLM_DIR: &str = "/run/agos-llm";
 pub const LLM_SOCKET: &str = "/run/agos-llm/llm.sock";
+pub const SETTINGS: &str = "/var/agos/ai/settings";
 pub const MODELS: &str = "/var/agos/models/llm";
