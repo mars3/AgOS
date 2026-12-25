@@ -362,13 +362,13 @@ def loudness(said: str) -> int:
 
 def rights(vm: Machine) -> None:
     """M4: ИИ просит, служба прав решает, человек отвечает на экране доверия."""
-    for name in ("agos-journal", "agos-broker", "agos-tools", "agos-trust", "agos-agent"):
+    for name in ("agos-journal", "agos-broker", "agos-tools", "agos-trust", "agos-agent", "agos-keys"):
         status = vm.ok(f"grep -E '^(Uid|CapEff)' /proc/$(pidof {name})/status; echo user $(id -u {name})")
         uid = status.split("user ")[1].strip()
         assert uid != "0" and f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}" in status and "CapEff:\t0000000000000000" in status, f"{name}: {status}"
     # Ответить за человека или позвать инструмент мимо службы прав некому.
     for who in ("agos", "agos-agent", "agos-llm"):
-        for name in ("trust", "tools"):
+        for name in ("trust", "tools", "keys") + (() if who == "agos" else ("desk",)):
             vm.refused(f"su -s /bin/sh {who} -c 'test -w /run/agos/{name}.sock'")
     vm.refused("su -s /bin/sh agos-agent -c agos-log")
 
@@ -506,6 +506,82 @@ def browser(vm: Machine) -> None:
     vm.ok("pkill -o firefox-esr")
 
 
+def hands(vm: Machine) -> None:
+    """ADR 0024: ИИ открывает приложения, листает страницу и ставит будильник."""
+    # Enter, Esc, пробела, Super и мыши у ИИ нет: ответить на вопрос о правах нечем.
+    bits = vm.ok("grep -A 9 'agos-keys' /proc/bus/input/devices | grep '^B: KEY='").strip().splitlines()[-1].split("=")[1].split()
+    keys = {64 * i + b for i, word in enumerate(reversed(bits)) for b in range(64) if int(word, 16) >> b & 1}
+    assert keys == {11, 12, 13, 15, 19, 20, 29, 42, 56, 102, 104, 105, 106, 107, 109}, f"лишние клавиши у ИИ: {keys}"
+
+    def ask(words: str) -> str:
+        return vm.run(f"su -s /bin/sh agos -c \"agos-ask '{words}'\"", 60)[1]
+
+    seen: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            seen.append(self.path)
+            page = "<!doctype html><meta charset=utf-8><title>Длинная страница</title><body style='height:9000px'><h1>Начало страницы</h1>" \
+                "<p style='margin-top:900px'>Середина страницы<script>onscroll=()=>{onscroll=null;fetch('/scrolled')}</script>"
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(page.encode())
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def wait_for(path: str, seconds: int) -> None:
+        deadline = time.time() + seconds
+        while path not in seen:
+            assert time.time() < deadline, f"браузер не запросил {path}"
+            time.sleep(1)
+
+    try:
+        assert "Сначала откройте приложение" in ask("Прокрути вниз"), "клавиши ушли на домашний экран"
+        said = ask("Открой браузер")
+        assert "Готово. Открыто" in said, said
+        vm.ok("pgrep -o firefox-esr")
+        time.sleep(15)
+        vm.ok(f"timeout 30 su -s /bin/sh agos /tmp/web http://10.0.2.2:{server.server_port}/long")
+        wait_for("/long", 40)
+        time.sleep(5)
+        # Панель голоса открывается поверх браузера, и отпущенная Super не уводит домой.
+        vm.run("(sh /tmp/say &)")
+        vm.monitor("sendkey meta_l-spc")
+        time.sleep(4)
+        assert vm.run("pidof arecord")[0] == 0, "Super+Пробел не включил микрофон"
+        vm.monitor("screendump /work/voice.ppm")
+        vm.monitor("sendkey meta_l-spc")
+        time.sleep(3)
+        vm.refused("pidof arecord")
+        time.sleep(20)
+        said = ask("Прокрути вниз")
+        assert "Готово" in said, said
+        wait_for("/scrolled", 15)
+        vm.monitor("screendump /work/scrolled.ppm")
+    finally:
+        server.shutdown()
+
+    said = request(vm, "Напомни через минуту выключить плиту", "ctrl-ret", "alarm-ask")
+    assert "Готово. Зазвонит" in said, said
+    for _ in range(40):
+        if vm.run("pidof aplay")[0] == 0:
+            break
+        time.sleep(2)
+    else:
+        raise AssertionError("будильник не зазвонил: " + vm.run("ls -l /var/agos/alarms; cat /proc/asound/cards")[1])
+    vm.monitor("screendump /work/alarm.ppm")
+    said = request(vm, "Закрой браузер", "ctrl-ret")
+    assert "Готово. Закрыто" in said, said
+    time.sleep(5)
+    vm.refused("pgrep -o firefox-esr")
+    vm.ok("pkill aplay")
+    vm.refused("su -s /bin/sh agos -c agos-log | grep -i плиту")
+
+
 def first_run() -> None:
     with Machine("первый запуск, копия A") as vm:
         vm.expect("Новый пароль:", 120)
@@ -553,6 +629,7 @@ def first_run() -> None:
         desktop(vm)
         file_manager(vm)
         browser(vm)
+        hands(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")

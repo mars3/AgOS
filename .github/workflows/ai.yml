@@ -10,6 +10,7 @@ on:
       - control/**
       - shell/src/apps.rs
       - tests/trust_robot.py
+      - tests/desk_robot.py
       - voice/src/peer.rs
       - build/model.sh
       - tests/ai_alpine.sh

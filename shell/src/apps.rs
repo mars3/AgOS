@@ -84,6 +84,9 @@ fn same(a: &str, b: &str) -> bool {
 
 /// Программа, которую человек назвал словами. Все его слова должны подойти.
 pub fn named<'a>(apps: &'a [App], said: &str) -> Option<&'a App> {
+    if let Some(app) = apps.iter().find(|a| a.id == said) {
+        return Some(app);
+    }
     let said = plain(said);
     if said.is_empty() {
         return None;
@@ -125,6 +128,7 @@ mod tests {
             app("agos-editor", "Редактор", &["текст", "блокнот", "текстовый редактор"]),
         ];
         let find = |said| named(&apps, said).map(|a| a.id.as_str());
+        assert_eq!(find("agos-browser"), Some("agos-browser"));
         for (said, id) in [
             ("браузер", "browser"), ("Браузера", "browser"), ("файлы", "files"), ("файлов", "files"), ("файловый менеджер", "files"), ("папку", "files"),
             ("плеер", "player"), ("проигрывателя", "player"), ("музыку", "player"), ("текстовый редактор", "editor"), ("блокнот", "editor"), ("firefox", "browser"), ("browser", "browser"),

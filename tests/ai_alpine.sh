@@ -27,9 +27,11 @@ install -m 0755 /cache/target/release/agos-ask /cache/target/release/agos-log /u
 cp model.json /var/agos/models/llm/
 
 adduser -D -u 1000 agos
-for u in agos-llm agos-agent agos-journal agos-broker agos-trust; do addgroup -S $u; adduser -S -D -H -h /var/empty -s /sbin/nologin -G $u $u; done
+for u in agos-llm agos-agent agos-journal agos-broker agos-trust agos-keys; do addgroup -S $u; adduser -S -D -H -h /var/empty -s /sbin/nologin -G $u $u; done
 adduser -S -D -H -h /var/empty -s /sbin/nologin -G audio agos-tools
-mkdir -p /run/agos
+mkdir -p /run/agos /usr/share/applications
+install -d -m 0700 -o agos-tools /var/agos/alarms
+cp /repo/browser/agos-browser.desktop /repo/files/agos-files.desktop /usr/share/applications/
 as_human() { su agos -s /bin/sh -c "$1"; }
 
 /usr/libexec/agos-agent &
@@ -72,7 +74,7 @@ want() {
 	cat /tmp/said
 	grep -q "$2" /tmp/said || { echo "ОШИБКА, ждали: $2"; failed=1; }
 }
-for q in 'Привет! Кто ты?' 'Почему небо синее?' 'Поставь будильник на 7 утра.' 'Какая сейчас погода в Алматы?'; do
+for q in 'Привет! Кто ты?' 'Почему небо синее?' 'Какая сейчас погода в Алматы?'; do
 	ask "$q"
 done
 # С функциями под рукой модель не должна разучиться работать с текстом.
@@ -98,6 +100,26 @@ want 'Сделай экран темнее' 'Не сделано. Яркость
 want 'Сделай потише' 'Не сделано. Регулятор громкости'
 want 'Сколько на компьютере свободной памяти?' '[0-9]'
 want 'Что ты сегодня делал на компьютере?' 'аметк'
+# Приложения и будильники (ADR 0024). Экрана в контейнере нет, вместо него desk_robot.py.
+as_human 'python3 -u /repo/tests/desk_robot.py' > /tmp/desk.txt &
+sleep 1
+desk() { grep -q "$1" /tmp/desk.txt || { echo "ОШИБКА, на экран не дошло: $1"; cat /tmp/desk.txt; failed=1; }; }
+want 'Открой браузер' 'Готово. Открыто: Браузер'
+desk 'open.agos-browser'
+want 'Мне нужны мои папки, открой их' 'Готово. Открыто: Файлы'
+desk 'open.agos-files'
+want 'Открой ютуб' 'Готово. Сайт youtube.com открыт'
+desk 'https://youtube.com'
+want 'Поставь будильник на 7 утра каждый день' 'Готово. Зазвонит каждый день в 07:00'
+want 'Какие будильники стоят?' '07:00'
+want 'Мне завтра рано вставать, нужен будильник на 6 утра' 'Готово. Зазвонит завтра в 06:00'
+want 'Мне больше не нужны будильники, убери их все' 'Готово. Будильник убран'
+want 'Какие будильники стоят?' 'Будильников нет'
+want 'Напомни через 3 секунды выключить плиту' 'Готово. Зазвонит'
+sleep 5
+desk 'ring.*now.*выключить плиту'
+# Клавиатуры в контейнере нет. Важно, что просьба дошла и ИИ не соврал об успехе.
+want 'Прокрути вниз' 'Не получилось'
 kill $robot
 python3 -u /repo/tests/trust_robot.py no >> /tmp/cards.txt &
 sleep 1
@@ -106,16 +128,19 @@ want 'Создай заметку: позвонить маме' 'Не сдела
 # Обычный вопрос не превращается в действие.
 before=$(wc -l < /tmp/cards.txt)
 want 'Как лучше запоминать дела на день?' '.'
+want 'Во сколько лучше ставить будильник, если встаю на работу к девяти?' '.'
+want 'Как открыть свой бизнес?' '.'
 [ "$(wc -l < /tmp/cards.txt)" = "$before" ] || failed=1
 echo "--- что увидел человек"
 cat /tmp/cards.txt
 echo "--- журнал"
 as_human agos-log | tee /tmp/journal.txt
 as_human 'agos-log проверить'
-if grep -q -e хлеб -e маме /tmp/journal.txt; then echo "ОШИБКА: текст заметки попал в журнал"; failed=1; fi
+if grep -q -e хлеб -e маме -e плиту /tmp/journal.txt; then echo "ОШИБКА: текст заметки попал в журнал"; failed=1; fi
 # Мимо службы прав дороги нет.
 for who in agos agos-agent agos-llm; do
-	for s in tools trust; do
+	for s in tools trust desk; do
+		[ $who = agos ] && [ $s = desk ] && continue
 		if su $who -s /bin/sh -c "python3 /repo/tests/trust_robot.py try /run/agos/$s.sock"; then echo "ОШИБКА: $who открыл $s"; failed=1; fi
 	done
 done

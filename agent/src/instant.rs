@@ -238,7 +238,7 @@ fn clock<'a>(words: &'a [&'a str]) -> Option<(u64, u64, &'a [&'a str])> {
     let first = *words.first()?;
     let split = first.split_once([':', '.', '-']).filter(|(h, m)| m.len() == 2 && !h.is_empty() && h.len() <= 2);
     let half = match words {
-        ["половину" | "половина", h, ..] => Some((*h, 2)),
+        ["половину" | "половина" | "половине", h, ..] => Some((*h, 2)),
         [w, ..] => w.strip_prefix("пол").map(|h| (h.trim_start_matches('-'), 1)),
         _ => None,
     };
@@ -323,7 +323,7 @@ fn alarm(s: &str) -> Option<Call> {
     }
     let start = &["поставь", "заведи", "установи", "включи", "сделай", "set", "set an", "set a"];
     let body = after(&s, start).unwrap_or(&s);
-    if let Some(rest) = after(body, &["таймер", "timer", "a timer"]) {
+    if let Some(rest) = after(body, &["таймер", "засеки", "timer", "a timer"]) {
         let words: Vec<&str> = rest.split(' ').collect();
         let words = words.strip_prefix(&["на"]).or(words.strip_prefix(&["for"])).or(words.strip_prefix(&["через"])).unwrap_or(&words);
         let (secs, left) = span(words)?;
@@ -414,6 +414,8 @@ mod tests {
             ("Разбуди меня в половину седьмого", "set_alarm(|at 06:30)"),
             ("Поставь будильник на 7 утра каждый день", "set_alarm(|at 07:00 daily)"),
             ("Поставь будильник по будням на 6:30", "set_alarm(|at 06:30 workdays)"),
+            ("Разбуди меня завтра в половине восьмого", "set_alarm(|at 07:30 tomorrow)"),
+            ("Засеки двадцать минут", "set_alarm(|in 1200)"),
             ("Разбуди меня через полчаса", "set_alarm(|in 1800)"),
             ("Поставь таймер на 10 минут", "set_alarm(|in 600)"),
             ("Таймер на двадцать пять минут", "set_alarm(|in 1500)"),

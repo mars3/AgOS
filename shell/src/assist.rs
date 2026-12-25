@@ -84,13 +84,15 @@ fn outside() -> UnboundedReceiver<Message> {
     rx
 }
 
+/// Панель справа под микрофоном, будильник слева: друг друга они не закрывают.
 fn surface(layer: Layer) -> NewLayerShellSettings {
+    let side = if layer == Layer::Overlay { Anchor::Left } else { Anchor::Right };
     NewLayerShellSettings {
         size: Some(SIZE),
         layer,
-        anchor: Anchor::Top | Anchor::Right,
+        anchor: Anchor::Top | side,
         exclusive_zone: Some(0),
-        margin: Some((12, 16, 0, 0)),
+        margin: None,
         keyboard_interactivity: KeyboardInteractivity::None,
         output_option: OutputOption::Active,
         events_transparent: false,
@@ -269,7 +271,7 @@ fn frame<'a>(head: Element<'a, Message>, body: Element<'a, Message>, buttons: El
         .padding(20)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(|_| container::Style { background: Some(ui::SURFACE.into()), border: border::rounded(24).width(1).color(ui::EDGE), ..container::Style::default() })
+        .style(|_| container::Style { background: Some(ui::SURFACE.into()), border: border::width(1).color(ui::EDGE), ..container::Style::default() })
         .into()
 }
 
