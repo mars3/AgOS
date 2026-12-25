@@ -1,5 +1,5 @@
 #!/bin/bash
-# Видео, музыка, тексты и Office на той же Alpine, что и в образе, внутри labwc без экрана. Нужен Docker.
+# Видео, музыка и тексты на той же Alpine, что и в образе, внутри labwc без экрана. Нужен Docker.
 # Снимки остаются в .build/openers/shots.
 set -euo pipefail
 cd "$(dirname "$0")/.."

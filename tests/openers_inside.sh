@@ -1,5 +1,5 @@
 # Выполняется внутри контейнера Alpine, см. tests/openers_alpine.sh
-apk add --no-cache -q $(grep -E '^(firefox-esr|icu-data-full|font-|gtk\+|adwaita|bubblewrap|mpv|mousepad|libreoffice|shared-mime)' /repo/build/world) \
+apk add --no-cache -q $(grep -E '^(firefox-esr|icu-data-full|font-|gtk\+|adwaita|bubblewrap|mpv|mousepad|shared-mime)' /repo/build/world) \
 	dbus labwc mesa-dri-gallium mesa-egl mesa-gles grim wtype wlrctl python3 rsvg-convert procps-ng ffmpeg
 mkdir -p /work /usr/share/fonts/inter
 cp /repo/shell/fonts/*.ttf /usr/share/fonts/inter/; fc-cache
@@ -14,21 +14,11 @@ install -d -m 700 -o agos /run/user/1000
 mkdir /tmp/made; cd /tmp/made
 ffmpeg -v error -f lavfi -i testsrc2=s=1280x720:r=25 -f lavfi -i sine=440 -t 60 -metadata title="Поездка в Алматы" -c:v libx264 -preset ultrafast -c:a aac clip.mp4
 ffmpeg -v error -f lavfi -i sine=440 -t 60 -metadata title="Песня" -metadata artist="Исполнитель" song.mp3
-printf 'Статья;Сумма\nБилеты;45000\n<b>Гостиница</b>;90000\n' > b.csv
-cat > d.html <<'H'
-<meta charset=utf-8><h1>Договор аренды</h1><p style="font-family:Calibri">Обычный текст: қазақша, русский, English.</p><table border=1><tr><td>Срок<td>12 месяцев</table>
-H
-cp /repo/tests/data/plan.pptx s.pptx
-make() { soffice -env:UserInstallation=file:///tmp/lo --headless "$@" > /tmp/make.log 2>&1; }
-make --convert-to 'docx:MS Word 2007 XML' --infilter='HTML (StarWriter)' d.html
-make --convert-to xlsx --infilter='CSV:59,34,76' b.csv
-ls -l; cat /tmp/make.log
 cat > /tmp/session <<'S'
 export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 XKB_DEFAULT_LAYOUT=us
 cd; mkdir -p Документы Видео Музыка
 cp /tmp/made/clip.mp4 Видео/Поездка.mp4; cp /tmp/made/clip.mp4 Видео/Поездка2.mp4; cp /tmp/made/song.mp3 Музыка/Песня.mp3
-cp /tmp/made/d.docx Документы/Договор.docx; cp /tmp/made/b.xlsx Документы/Бюджет.xlsx; cp /tmp/made/s.pptx Документы/План.pptx
-echo мусор > Видео/Сломан.mkv; head -c 3000 Документы/Бюджет.xlsx > Документы/Обрезан.xlsx
+echo мусор > Видео/Сломан.mkv
 printf 'Список дел\n' > Документы/заметка.txt
 # Нажимать клавиши и снимать экран разрешаем только здесь, как в tests/browser_inside.sh.
 cp -r /repo/build/files/labwc /tmp/labwc-conf
@@ -77,27 +67,10 @@ check "текст набирается" sh -c 'wlrctl toplevel list | grep -q "^
 cat /tmp/editor.log
 pkill -x mousepad
 
-agos-browser > /tmp/browser.log 2>&1 &
-sleep 10
-for pair in "Договор.docx pdf" "Бюджет.xlsx html" "План.pptx pdf"; do
-	set -- $pair
-	timeout 60 agos-office "$docs/$1" > /tmp/office.log 2>&1
-	check "$1 готов" [ -s "$(ls "$HOME/.local/share/agos-browser/open/"*/file/"${1%.*}.$2" 2>/dev/null)" ]
-	shot "7-${1##*.}" 6
-	wlrctl toplevel list | grep browser
-	cat "$XDG_RUNTIME_DIR/agos-office.log"
-done
-timeout 60 agos-office "$docs/Обрезан.xlsx"
-shot 8-broken 5
-check "о сломанном файле сказано" sh -c 'grep -lq "Не получилось открыть" "$HOME"/.local/share/agos-browser/open/*/Документ.html'
-check "документ человека не изменился" cmp /tmp/made/d.docx "$docs/Договор.docx"
-check "копии для LibreOffice убраны" [ -z "$(find "$XDG_RUNTIME_DIR" -name 'agos-office.??????')" ]
-pkill -o firefox-esr; sleep 2
 echo "проверка дошла до конца"
 labwc --exit
 S
 chmod +x /tmp/drive; chmod 777 /out /out/shots; su agos -s /bin/sh -c 'timeout 200 sh /tmp/session' || true
 cat /out/drive.log; tail -5 /tmp/labwc.log
-du -sm /usr/lib/libreoffice
 grep -q "проверка дошла до конца" /out/drive.log
 ! grep -q "ПЛОХО" /out/drive.log

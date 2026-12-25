@@ -90,6 +90,10 @@ fn own_body(asked: &Value) -> Value {
     if let Some(tools) = asked["tools"].as_array().filter(|t| !t.is_empty()) {
         body["tools"] = tools.clone().into();
     }
+    // Ответ строго по образцу: так офис просит у модели только слова и числа.
+    if asked["response_format"].is_object() {
+        body["response_format"] = asked["response_format"].clone();
+    }
     body
 }
 

@@ -1,8 +1,14 @@
 diff --git a/apps/docs/src/main/docs-main.ts b/apps/docs/src/main/docs-main.ts
-index 3c2bb7c..2e4e8f8 100644
+index 3c2bb7c..b9568da 100644
 --- a/apps/docs/src/main/docs-main.ts
 +++ b/apps/docs/src/main/docs-main.ts
-@@ -120,13 +120,11 @@ import {
+@@ -1,4 +1,5 @@
+ import { createHash, randomUUID } from 'node:crypto'
++import { asPlainDocument } from '../../../../packages/zip-gate/src/agos-plain'
+ import { handOffBytes } from './byte-handoff'
+ import {
+   existsSync,
+@@ -120,13 +121,11 @@ import {
    isAiOverloadedError,
    isAiRegionBlockedError,
    chatForProvider,
@@ -17,7 +23,35 @@ index 3c2bb7c..2e4e8f8 100644
    maxOutputTokensOf,
    sanitizeAiSettings,
    sanitizeCliPath,
-@@ -8257,21 +8255,9 @@ export function registerAiIpc(): void {
+@@ -7876,7 +7875,9 @@ async function prepareDocumentForOpen(
+   // .hwp and .hwpx route by content: sites serve each under the other's name
+   const isHwp = importKind === 'hwp'
+   const word97 = importKind === 'word97'
+-  if (!(await confirmLossyImport(filePath, importKind, parent))) return null
++  // шаблон и документ с макросами это тот же .docx, предупреждать не о чем
++  const plain = /\.(docm|dot[xm])$/i.test(filePath)
++  if (!plain && !(await confirmLossyImport(filePath, importKind, parent))) return null
+   const picked = await showSaveDialogWithMemory(
+     dialog,
+     parent,
+@@ -7884,7 +7885,7 @@ async function prepareDocumentForOpen(
+       title: tm('dlgSaveAs'),
+       defaultPath: join(
+         dirname(filePath),
+-        basename(filePath).replace(/\.(odt|ott|hwpx?|doc|dot)$/i, '.docx'),
++        basename(filePath).replace(/\.(odt|ott|hwpx?|doc[m]?|dot[xm]?|rtf)$/i, '.docx'),
+       ),
+       filters: [{ name: tm('filterWord'), extensions: ['docx'] }],
+     },
+@@ -7948,6 +7949,7 @@ async function convertWord97Import(source: Uint8Array): Promise<Uint8Array> {
+     return docx
+   }
+   if (kind === 'rtf') return (await convertRtfToDocx(source)).docx
++  if (kind === 'zip') return asPlainDocument(source)
+   if (kind in UNSUPPORTED_DOC_CONTENT) {
+     throw new DocContentError(UNSUPPORTED_DOC_CONTENT[kind as keyof typeof UNSUPPORTED_DOC_CONTENT])
+   }
+@@ -8257,21 +8259,9 @@ export function registerAiIpc(): void {
    app.once('before-quit', shutdownCodexAppServers)
    ipcMain.handle('ai:get-settings', async (): Promise<AiSettings> => {
      const stored = readJson<Partial<AiSettings> & LegacyAiSettings>(SETTINGS_PATH(), {})
@@ -42,19 +76,120 @@ index 3c2bb7c..2e4e8f8 100644
      return settings
    })
  
+diff --git a/apps/docs/src/shared/open-file.ts b/apps/docs/src/shared/open-file.ts
+index cb1f204..e4b9d5e 100644
+--- a/apps/docs/src/shared/open-file.ts
++++ b/apps/docs/src/shared/open-file.ts
+@@ -6,7 +6,19 @@
+  * list instead of drifting apart.
+  */
+ 
+-export const OPENABLE_DOC_EXTENSIONS = ['docx', 'odt', 'ott', 'doc', 'dot', 'hwpx', 'hwp'] as const
++export const OPENABLE_DOC_EXTENSIONS = [
++  'docx',
++  'odt',
++  'ott',
++  'doc',
++  'dot',
++  'hwpx',
++  'hwp',
++  'rtf',
++  'docm',
++  'dotx',
++  'dotm',
++] as const
+ 
+ const OPENABLE_DOC_PATTERN = new RegExp(`\\.(${OPENABLE_DOC_EXTENSIONS.join('|')})$`, 'i')
+ 
+@@ -28,7 +40,7 @@ export function docImportKindForPath(path: string): DocImportKind | null {
+     .toLowerCase()
+     .match(/\.([a-z0-9]+)$/)?.[1]
+   if (extension === 'odt' || extension === 'ott') return 'odf'
+-  if (extension === 'doc' || extension === 'dot') return 'word97'
++  if (/^(doc|dot|rtf|docm|dotx|dotm)$/.test(extension ?? '')) return 'word97'
+   if (extension === 'hwp' || extension === 'hwpx') return 'hwp'
+   return null
+ }
+diff --git a/apps/markdown/src/renderer/i18n/strings.ts b/apps/markdown/src/renderer/i18n/strings.ts
+index 2fb305c..9f36b6d 100644
+--- a/apps/markdown/src/renderer/i18n/strings.ts
++++ b/apps/markdown/src/renderer/i18n/strings.ts
+@@ -3950,8 +3950,8 @@ export const strings = {
+     aiToolWebSearch: 'Веб-поиск',
+     aiToolWebSearchDone: 'Поиск «{query}» · {count} результатов',
+     zoom: 'Масштаб',
+-    statusWords: '{n} parole',
+-    statusChars: '{n} caratteri',
++    statusWords: '{n} слов',
++    statusChars: '{n} символов',
+     zoomIn: 'Увеличить',
+     zoomOut: 'Уменьшить',
+   },
+@@ -4863,8 +4863,8 @@ export const strings = {
+     aiToolWebSearch: 'Ricerca web',
+     aiToolWebSearchDone: 'Cercato "{query}" · {count} risultati',
+     zoom: 'Zoom',
+-    statusWords: '{n} слов',
+-    statusChars: '{n} символов',
++    statusWords: '{n} parole',
++    statusChars: '{n} caratteri',
+     zoomIn: 'Ingrandisci',
+     zoomOut: 'Riduci',
+   },
+diff --git a/apps/sheets/src/main/sheets-main.ts b/apps/sheets/src/main/sheets-main.ts
+index a2181ec..5b7632a 100644
+--- a/apps/sheets/src/main/sheets-main.ts
++++ b/apps/sheets/src/main/sheets-main.ts
+@@ -1,4 +1,5 @@
+ import { createHash, randomUUID } from 'node:crypto'
++import { asPlainDocument } from '../../../../packages/zip-gate/src/agos-plain'
+ import {
+   createReadStream,
+   existsSync,
+@@ -2184,7 +2185,7 @@ async function saveFileDialog(event: IpcMainInvokeEvent, options: SaveDialogOpti
+ /** Workbook file extensions the open pipeline accepts. Single source for the
+  *  picker filters, the merge-source check, and the crash re-open check.
+  *  .ods opens through the same import conversion as .xls. */
+-const WORKBOOK_EXTS = new Set(['xlsx', 'xlsm', 'xls', 'csv', 'tsv', 'ods', 'ots'])
++const WORKBOOK_EXTS = new Set(['xlsx', 'xlsm', 'xls', 'csv', 'tsv', 'ods', 'ots', 'xlsb', 'xltx', 'xltm'])
+ const WORKBOOK_FILTER_EXTENSIONS = [...WORKBOOK_EXTS]
+ 
+ /** register a tab's webContents/client pair and wire up cleanup on teardown */
+@@ -5667,7 +5668,8 @@ async function prepareWorkbookForOpen(
+   if (odfImport && !options?.skipRecoveryPrompt && !(await promptOdsImport(parent, extension))) {
+     return null
+   }
+-  if (!odfImport && extension !== 'csv' && extension !== 'tsv' && extension !== 'xls') {
++  const plain = extension === 'xltx' || extension === 'xltm'
++  if (!odfImport && !plain && !['csv', 'tsv', 'xls', 'xlsb'].includes(extension)) {
+     // Unsaved work from a lost session: offer the recovery copy. Restoring
+     // opens it with restoreTarget pointing back at the original, so a plain
+     // Save writes straight back over the file the user opened — the restore
+@@ -5731,7 +5733,8 @@ async function prepareWorkbookForOpen(
+           `${tm('errTooLarge', { mb: MAX_LEGACY_IMPORT_BYTES / 1024 / 1024 })} (${(legacyStat.size / 1024 / 1024).toFixed(1)} MB)`,
+         )
+       }
+-      await client.convertWorkbook({ path, targetPath: openPath, password: options?.password })
++      if (plain) await writeFile(openPath, await asPlainDocument(await readFile(path)))
++      else await client.convertWorkbook({ path, targetPath: openPath, password: options?.password })
+     }
+   } catch (error) {
+     await cleanupImportTempDirectory(app.getPath('temp'), directory)
 diff --git a/apps/shell/src/main/index.ts b/apps/shell/src/main/index.ts
-index 6d9b28e..3527ffa 100644
+index 6d9b28e..89d38c7 100644
 --- a/apps/shell/src/main/index.ts
 +++ b/apps/shell/src/main/index.ts
-@@ -32,6 +32,7 @@ import {
+@@ -32,8 +32,8 @@ import {
  import type { MenuItemConstructorOptions, NativeImage, Rectangle, WebContents } from 'electron'
  import { atomicCopyFile, atomicWriteFile } from './atomic-write'
  import { openTrash } from './trash'
 +import { openAgents } from './agos-outside'
  import { registerAiNamingIpc } from './ai-naming-service'
- import { tabStripOverlay } from './title-bar-overlay'
+-import { tabStripOverlay } from './title-bar-overlay'
  import { shellWindowBackground } from './window-background'
-@@ -142,7 +143,6 @@ import {
+ import {
+   applyUiScaleTo,
+@@ -142,7 +142,6 @@ import {
  } from './last-session'
  import { startControlServer, type ControlServer } from './control-server'
  import { controlHandler, gotoTabTarget, parseOpenPage } from './control-handlers'
@@ -62,7 +197,23 @@ index 6d9b28e..3527ffa 100644
  import { createDefaultAppService, execFileRunner } from './default-app'
  import { registerIntegrationsIpc } from './integrations-ipc'
  import { makeUserCliRunner, registerUserSkillsIpc } from './user-cli'
-@@ -4772,7 +4772,6 @@ function createShellWindow(): void {
+@@ -4730,15 +4729,9 @@ function installUiScale(): void {
+   onUiScaleChanged((scale) => {
+     currentUiScale = scale
+     tabManager?.layout()
+-    refreshTitleBarOverlay()
+   })
+ }
+ 
+-function refreshTitleBarOverlay(): void {
+-  if (process.platform === 'darwin' || !shellWindow || shellWindow.isDestroyed()) return
+-  shellWindow.setTitleBarOverlay(tabStripOverlay(nativeTheme.shouldUseDarkColors, currentUiScale))
+-}
+-
+ function createShellWindow(): void {
+   // Last session's geometry, when a display can still show it (issue #2049).
+   // A saved position on an unplugged monitor falls back to the default
+@@ -4772,7 +4765,6 @@ function createShellWindow(): void {
            // stays registered for its accelerators and opens from the strip's
            // menu button (Alt still reveals the native bar where one exists)
            titleBarStyle: 'hidden' as const,
@@ -70,7 +221,16 @@ index 6d9b28e..3527ffa 100644
            autoHideMenuBar: true,
          }),
      webPreferences: {
-@@ -4798,6 +4797,9 @@ function createShellWindow(): void {
+@@ -4786,8 +4778,6 @@ function createShellWindow(): void {
+   // reopens maximized instead of as a screen-sized ordinary window
+   if (restored?.maximized) win.maximize()
+   shellWindow = win
+-  nativeTheme.on('updated', refreshTitleBarOverlay)
+-  win.once('closed', () => nativeTheme.off('updated', refreshTitleBarOverlay))
+   // dragging the window by the tab strip's blank (draggable) area produces no
+   // DOM event anywhere — will-move is the only signal to dismiss popovers
+   win.on('will-move', () => broadcastChromePressed())
+@@ -4798,6 +4788,9 @@ function createShellWindow(): void {
    // focus must land back on the active tab's view too — regaining window focus
    // gives it to the chrome webContents, leaving typing dead in the document.
    win.on('focus', () => {
@@ -80,7 +240,15 @@ index 6d9b28e..3527ffa 100644
      tabManager?.refreshActiveTargets()
      tabManager?.focusActiveView()
    })
-@@ -7999,7 +8001,7 @@ app.on('second-instance', (_event, argv, _cwd, additionalData) => {
+@@ -6055,7 +6048,6 @@ function registerHomeIpc(): void {
+     cachedTheme = theme
+     writeAppSetting(APP_SETTINGS_PATH(), 'theme', theme)
+     nativeTheme.themeSource = theme
+-    refreshTitleBarOverlay()
+     for (const wc of webContents.getAllWebContents()) wc.send('app:theme-changed', theme)
+   })
+ 
+@@ -7999,7 +7991,7 @@ app.on('second-instance', (_event, argv, _cwd, additionalData) => {
  installNavigationGuard(app)
  installContextMenu(app, () => contextMenuLabels(currentLang()))
  registerAiIpc()
@@ -89,7 +257,7 @@ index 6d9b28e..3527ffa 100644
    const win = shellWindow
    if (!win || win.isDestroyed()) return
    // the request may come from a detached window or while the shell is minimized
-@@ -8009,7 +8011,7 @@ const openHomeSettings = (section: 'aiModel' | 'skills'): void => {
+@@ -8009,7 +8001,7 @@ const openHomeSettings = (section: 'aiModel' | 'skills'): void => {
    tabManager?.openHomeTab()
    win.webContents.send(HOME_CHANNELS.openSettings, { section })
  }
@@ -98,7 +266,7 @@ index 6d9b28e..3527ffa 100644
  ipcMain.handle('ai:open-skills-settings', () => openHomeSettings('skills'))
  // Model file naming. Registered here beside the other AI wiring so every
  // window type can reach it.
-@@ -8236,8 +8238,6 @@ app.whenReady().then(async () => {
+@@ -8236,8 +8228,6 @@ app.whenReady().then(async () => {
    } catch {
      // settings write failures must never block startup
    }
@@ -107,7 +275,7 @@ index 6d9b28e..3527ffa 100644
    initAnalytics()
    setGskAppId(
      resolveGskAppId(
-@@ -8364,77 +8364,16 @@ app.whenReady().then(async () => {
+@@ -8364,77 +8354,16 @@ app.whenReady().then(async () => {
      resolveWhiteboardTarget: createWhiteboardTargetResolver(mcpOpenTargets),
      logFilePath: join(app.getPath('userData'), 'mcp-log.txt'),
    })
@@ -559,10 +727,10 @@ index 6852b75..07b30cf 100644
    display: block;
    height: 28px;
 diff --git a/apps/shell/src/renderer/src/strings.ts b/apps/shell/src/renderer/src/strings.ts
-index 7df4da3..07dd671 100644
+index 7df4da3..3e1ca33 100644
 --- a/apps/shell/src/renderer/src/strings.ts
 +++ b/apps/shell/src/renderer/src/strings.ts
-@@ -7284,13 +7284,13 @@ export const strings = {
+@@ -7284,14 +7284,14 @@ export const strings = {
      colModified: 'Изменён',
      colSize: 'Размер',
      // Quick start
@@ -573,6 +741,7 @@ index 7df4da3..07dd671 100644
 -    newHtml: 'AI HTML',
 -    newWhiteboard: WHITEBOARD_NAME,
 -    newPdf: 'AI PDF',
+-    openLocal: 'Открыть локальный файл',
 +    newDoc: 'Документ',
 +    newSheet: 'Таблица',
 +    newSlide: 'Презентация',
@@ -580,9 +749,153 @@ index 7df4da3..07dd671 100644
 +    newHtml: 'Веб-страница',
 +    newWhiteboard: 'Доска',
 +    newPdf: 'PDF',
-     openLocal: 'Открыть локальный файл',
++    openLocal: 'Открыть файл',
      dropToOpenTitle: 'Отпустите, чтобы открыть',
      greetMorning: 'Доброе утро',
+     greetAfternoon: 'Добрый день',
+diff --git a/apps/slides/src/main/slides-main.ts b/apps/slides/src/main/slides-main.ts
+index d0752e9..7bd4959 100644
+--- a/apps/slides/src/main/slides-main.ts
++++ b/apps/slides/src/main/slides-main.ts
+@@ -4,6 +4,7 @@
+  * here to apply. Structure mirrors apps/docs: exports embeddable configure/register/start for
+  * future shell reuse.
+  */
++import { asPlainDocument } from '../../../../packages/zip-gate/src/agos-plain'
+ import {
+   clipboard,
+   app,
+@@ -1030,16 +1031,17 @@ async function maybeRecoverBytes(
+  */
+ async function preparePresentationForOpen(filePath: string): Promise<string | null> {
+   const extension = deckExtension(filePath)
+-  if (extension !== 'odp' && extension !== 'otp' && extension !== 'ppt') return filePath
++  const plain = /^(pps|ppt|pot)[xm]$/.test(extension) && extension !== 'pptx'
++  if (!plain && !['odp', 'otp', 'ppt', 'pps'].includes(extension)) return filePath
+   // a legacy .ppt rides the same flow as the ODF decks: confirm the lossy
+   // import, pick the destination, convert, write atomically and open the copy
+-  const legacyPpt = extension === 'ppt'
++  const legacyPpt = plain || extension === 'ppt' || extension === 'pps'
+   const detailKey = legacyPpt ? 'pptImportDetail' : 'odpImportDetail'
+   const failedTitleKey = legacyPpt ? 'pptImportFailedTitle' : 'odpImportFailedTitle'
+   const failedBodyKey = legacyPpt ? 'pptImportFailedBody' : 'odpImportFailedBody'
+   const skipFormat = legacyPpt ? 'ppt' : 'odp'
+   const parent = dialogParent()
+-  if (!readLegacyImportSkip(APP_SETTINGS_PATH(), skipFormat)) {
++  if (!plain && !readLegacyImportSkip(APP_SETTINGS_PATH(), skipFormat)) {
+     const options = {
+       type: 'warning' as const,
+       message: tm('odpImportMsg', { ext: extension }),
+@@ -1068,7 +1070,7 @@ async function preparePresentationForOpen(filePath: string): Promise<string | nu
+     {
+       defaultPath: join(
+         dirname(filePath),
+-        basename(filePath).replace(/\.(odp|otp|ppt)$/i, '.pptx'),
++        basename(filePath).replace(/\.(odp|otp|pp[ts]m?|ppsx|pot[xm])$/i, '.pptx'),
+       ),
+       filters: [{ name: 'PowerPoint', extensions: ['pptx'] }],
+     },
+@@ -1077,9 +1079,11 @@ async function preparePresentationForOpen(filePath: string): Promise<string | nu
+   if (r.canceled || !r.filePath) return null
+   try {
+     const source = new Uint8Array(await readFile(filePath))
+-    const out = legacyPpt
+-      ? (await convertPptToPptx(source)).bytes
+-      : (await convertOdpToPptx(source)).pptx
++    const out = plain
++      ? await asPlainDocument(source)
++      : legacyPpt
++        ? (await convertPptToPptx(source)).bytes
++        : (await convertOdpToPptx(source)).pptx
+     // atomic like the Docs and shell copies: a plain write leaves a truncated
+     // .pptx where the user expects a deck if the process dies mid-write
+     await atomicWriteFile(r.filePath, Buffer.from(out))
+diff --git a/apps/slides/src/renderer/App.tsx b/apps/slides/src/renderer/App.tsx
+index 18c281e..3b062dc 100644
+--- a/apps/slides/src/renderer/App.tsx
++++ b/apps/slides/src/renderer/App.tsx
+@@ -244,7 +244,7 @@ import {
+   type ThemePaletteCell,
+ } from '@genoffice/ui'
+ import type { ChartPresetDef, IconDef, SmartArtDef } from './insert-presets'
+-import { GensparkMark, IconAiBeautify, IconAiFactCheck, IconAiImage } from './components/icons'
++import { GensparkMark, IconAiBeautify } from './components/icons'
+ import { ToastHost } from './components/toast'
+ import { showToast } from './components/toast-bus'
+ import { t, useI18n } from './i18n/locale'
+@@ -5695,22 +5695,6 @@ export function App() {
+                                   <IconAiBeautify size={14} />
+                                   <span>{t('aiBeautifyBtn')}</span>
+                                 </button>
+-                                <button
+-                                  className="stage-ai-btn"
+-                                  data-tip={t('aiFactCheckBtn')}
+-                                  onClick={() => pushAiPreset(t('aiFactCheckPrompt'))}
+-                                >
+-                                  <IconAiFactCheck size={14} />
+-                                  <span>{t('aiFactCheckBtn')}</span>
+-                                </button>
+-                                <button
+-                                  className="stage-ai-btn"
+-                                  data-tip={t('aiImageBtn')}
+-                                  onClick={() => pushAiPreset(t('aiImagePrompt'))}
+-                                >
+-                                  <IconAiImage size={14} />
+-                                  <span>{t('aiImageBtn')}</span>
+-                                </button>
+                               </>
+                             )}
+                           </div>
+diff --git a/apps/slides/src/renderer/components/RibbonHomeTab.tsx b/apps/slides/src/renderer/components/RibbonHomeTab.tsx
+index 8b91172..7b88e4a 100644
+--- a/apps/slides/src/renderer/components/RibbonHomeTab.tsx
++++ b/apps/slides/src/renderer/components/RibbonHomeTab.tsx
+@@ -14,7 +14,7 @@ import { useSystemFontFamilies } from '../system-fonts'
+ import { useFontCatalog } from '../font-manager'
+ import { parseLengthEmu } from '@genoffice/ui/measurement'
+ import { unitSuffixes, useMeasurementUnit } from '../measurement-unit'
+-import { GensparkMark, IconAiBeautify, IconAiFactCheck, IconAiImage } from './icons'
++import { GensparkMark, IconAiBeautify } from './icons'
+ import { Fl, Og, Sg, GLYPH_ROW, FL_SMALL } from './ribbon-glyphs'
+ import { SmartArtPreview } from './gallery-previews'
+ import { CONVERT_SMARTART } from '../insert-presets'
+@@ -134,12 +134,6 @@ export function RibbonAiCard({ rb, locked }: { rb: RibbonTabCtx; locked: boolean
+                     <IconAiBeautify key="b" />,
+                     () => onAiPreset(t('aiBeautifyPrompt'), { slideShot: true }),
+                   ],
+-                  [
+-                    'aiFactCheckBtn',
+-                    <IconAiFactCheck key="f" />,
+-                    () => onAiPreset(t('aiFactCheckPrompt')),
+-                  ],
+-                  ['aiImageBtn', <IconAiImage key="i" />, () => onAiPreset(t('aiImagePrompt'))],
+                 ] as const
+               ).map(([label, icon, run]) => (
+                 <button
+diff --git a/apps/slides/src/shared/deck-open-formats.ts b/apps/slides/src/shared/deck-open-formats.ts
+index 2a51da3..0be0aa0 100644
+--- a/apps/slides/src/shared/deck-open-formats.ts
++++ b/apps/slides/src/shared/deck-open-formats.ts
+@@ -5,7 +5,18 @@
+  * instead of drifting apart.
+  */
+ 
+-export const OPENABLE_DECK_EXTENSIONS = ['pptx', 'ppt', 'odp', 'otp'] as const
++export const OPENABLE_DECK_EXTENSIONS = [
++  'pptx',
++  'ppt',
++  'odp',
++  'otp',
++  'pps',
++  'ppsx',
++  'ppsm',
++  'pptm',
++  'potx',
++  'potm',
++] as const
+ 
+ const OPENABLE_DECK_PATTERN = new RegExp(`\\.(${OPENABLE_DECK_EXTENSIONS.join('|')})$`, 'i')
+ 
 diff --git a/packages/agent-core/src/electron-transport.ts b/packages/agent-core/src/electron-transport.ts
 index 3b45db2..2832375 100644
 --- a/packages/agent-core/src/electron-transport.ts
@@ -661,6 +974,33 @@ index 1dde109..8d498d7 100644
  export {
    AI_PROVIDERS,
    DEFAULT_MAX_OUTPUT_TOKENS,
+diff --git a/packages/electron-utils/src/openable-files.ts b/packages/electron-utils/src/openable-files.ts
+index 96c28d0..78ff407 100644
+--- a/packages/electron-utils/src/openable-files.ts
++++ b/packages/electron-utils/src/openable-files.ts
+@@ -4,9 +4,9 @@
+  * sidebar filters all derive from this table, so a format is added once.
+  */
+ export const OPENABLE_FAMILIES = {
+-  docx: ['docx', 'doc', 'dot', 'odt', 'ott', 'hwpx', 'hwp'],
+-  xlsx: ['xlsx', 'xlsm', 'xls', 'csv', 'tsv', 'ods', 'ots'],
+-  pptx: ['pptx', 'ppt', 'odp', 'otp'],
++  docx: ['docx', 'doc', 'dot', 'odt', 'ott', 'hwpx', 'hwp', 'rtf', 'docm', 'dotx', 'dotm'],
++  xlsx: ['xlsx', 'xlsm', 'xls', 'csv', 'tsv', 'ods', 'ots', 'xlsb', 'xltx', 'xltm'],
++  pptx: ['pptx', 'ppt', 'odp', 'otp', 'pps', 'ppsx', 'ppsm', 'pptm', 'potx', 'potm'],
+   pdf: ['pdf'],
+   md: ['md', 'markdown', 'txt', 'json'],
+   html: ['html', 'htm'],
+@@ -19,9 +19,6 @@ export const OPENABLE_EXTENSIONS: readonly string[] = Object.values(OPENABLE_FAM
+ 
+ /** Recognized formats nothing opens: they get an explanation instead of silence. */
+ export const KNOWN_UNSUPPORTED_EXTENSIONS: readonly string[] = [
+-  'rtf',
+-  'pps',
+-  'xlsb',
+   'pages',
+   'key',
+   'numbers',
 diff --git a/packages/ui/src/AiModelPicker.tsx b/packages/ui/src/AiModelPicker.tsx
 index 3e393d3..6d5fabe 100644
 --- a/packages/ui/src/AiModelPicker.tsx

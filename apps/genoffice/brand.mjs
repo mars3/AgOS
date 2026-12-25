@@ -1,20 +1,27 @@
 // Названия и цвета офиса: brand.mjs <исходники> <style/agos.css>.
 // GenOffice и Genspark это чужие знаки, на экране их нет (docs/adr/0028-office.md).
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
 const [src, style] = process.argv.slice(2)
 const agos = Object.fromEntries(
   [...readFileSync(style, 'utf8').matchAll(/--agos-([a-z-]+): (#[0-9a-f]{6});/g)].map((m) => [m[1], m[2]]),
 )
 
+// Вместо знака Genspark четырёхлучевая звезда в той же рамке.
+const STAR = 'M65 6C71 45 85 59 124 65C85 71 71 85 65 124C59 85 45 71 6 65C45 59 59 45 65 6Z'
+
 const text = (s, file) => {
   s = s.replace(/^.*[а-яё].*$/gim, (l) => l.replace(/\bGenOffice\b/g, 'Офис').replace(/\bGenspark\b/g, 'Помощник'))
+  s = s.replace(/"M105\.115 0H24\.6428[^"]*"/g, `"${STAR}"`)
   if (!file.startsWith('apps/')) return s
   s = s
     .replace(/<title>GenOffice[^<]*</g, '<title>Офис<')
     .replace(/title: 'GenOffice'/g, "title: 'Офис'")
+    .replace(/^(\s*)Genspark$/gm, '$1Помощник')
     .replace(/(>|="|: ')Genspark(?=<|"|')/g, '$1Помощник')
+    // Кнопок «свернуть» и «закрыть» у окон AgOS нет, они в полосе экрана.
+    .replace(/^ *titleBarOverlay: \{ color: '#ffffff'.*\n/m, '')
     .replace(/WHITEBOARD_NAME = '[^']*'/, "WHITEBOARD_NAME = 'Доска'")
   // Имя автора пометок, которое остаётся в файле PDF.
   return file.startsWith('apps/pdf/') ? s.replaceAll("'GenOffice'", "'AgOS'") : s
@@ -35,7 +42,11 @@ const COLORS = {
 const color = Object.fromEntries(Object.entries(COLORS).flatMap(([to, from]) => from.map((c) => [`#${c}`, agos[to]])))
 if (Object.values(color).includes(undefined)) throw new Error('в style/agos.css нет нужного цвета')
 
-const dark = (css) => {
+// У каждого вида документа свой цвет: синий, зелёный, оранжевый. Синий Word остаётся синим.
+const BLUE = [...COLORS.accent, ...COLORS['accent-hover']].map((c) => `#${c}`)
+
+const dark = (css, file) => {
+  const own = file.startsWith('apps/docs/') ? BLUE : []
   let depth = 0
   let from = 0
   return css
@@ -48,7 +59,7 @@ const dark = (css) => {
       // Цвета значков обозначают предметы, а не состояние.
       if (!inside || l.includes('--wd-ico-')) return l
       return l
-        .replace(/#[0-9a-f]{3,6}\b/gi, (c) => color[c.toLowerCase()] ?? c)
+        .replace(/#[0-9a-f]{3,6}\b/gi, (c) => (own.includes(c.toLowerCase()) ? c : (color[c.toLowerCase()] ?? c)))
         .replace(/(--(accent|color-ai-action)-text: )#ffffff/, `$1${agos['on-accent']}`)
         .replace(/(--accent-soft: )#\w+/, `$1${agos['surface-selected']}`)
         .replace('rgb(74 158 255 / 40%)', `color-mix(in srgb, ${agos.accent} 40%, transparent)`)
@@ -59,7 +70,7 @@ const dark = (css) => {
 for (const top of ['apps', 'packages'])
   for (const e of readdirSync(join(src, top), { recursive: true, withFileTypes: true })) {
     const path = join(e.parentPath, e.name)
-    const file = path.slice(src.length).replace(/^\//, '')
+    const file = relative(src, path)
     if (!e.isFile() || !/^[a-z]+\/[^/]+\/src\//.test(file) || /node_modules|\.test\./.test(file)) continue
     const edit = /\.(ts|tsx|html|md)$/.test(file) ? text : file.endsWith('.css') ? dark : undefined
     if (!edit) continue

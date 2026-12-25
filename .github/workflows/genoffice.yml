@@ -2,7 +2,17 @@ name: Офис
 
 on:
   push:
-    branches: [claude/project-thread-hzapk7]
+    branches: [main, claude/project-thread-hzapk7]
+  pull_request:
+    paths:
+      - apps/genoffice/**
+      - agent/**
+      - style/agos.css
+      - build/office.sh
+      - build/world
+      - tests/office*
+      - .github/workflows/genoffice.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,3 +35,44 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/office_ai.sh ${{ matrix.part }}/3
+
+  # Сам офис на Alpine: сборка, вид, помощник, границы доступа.
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - id: office
+        run: echo "id=$(apps/genoffice/fetch.sh --id)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: cache
+        with:
+          path: |
+            .packages/genoffice-${{ steps.office.outputs.id }}
+            .packages/edge
+          key: genoffice-${{ steps.office.outputs.id }}-${{ hashFiles('apps/genoffice/electron.lock') }}
+      - run: sudo tests/office_alpine.sh
+      - if: steps.cache.outputs.cache-hit != 'true' && !cancelled()
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            .packages/genoffice-${{ steps.office.outputs.id }}
+            .packages/edge
+          key: genoffice-${{ steps.office.outputs.id }}-${{ hashFiles('apps/genoffice/electron.lock') }}
+      # Снимки в журнале: base64 -d вернёт картинку.
+      - if: always()
+        run: |
+          cd .build/office/shots
+          for f in *.png; do echo "SHOT $f $(base64 -w 0 "$f")"; done
+
+  # Временно: новый список пакетов без LibreOffice.
+  lock:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: sudo make lock && cat packages.lock

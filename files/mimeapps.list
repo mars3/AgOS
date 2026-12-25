@@ -91,3 +91,7 @@ application/vnd.ms-powerpoint.presentation.macroEnabled.12=agos-office.desktop
 application/vnd.oasis.opendocument.text=agos-office.desktop
 application/vnd.oasis.opendocument.spreadsheet=agos-office.desktop
 application/vnd.oasis.opendocument.presentation=agos-office.desktop
+application/vnd.oasis.opendocument.text-template=agos-office.desktop
+application/vnd.oasis.opendocument.spreadsheet-template=agos-office.desktop
+application/vnd.oasis.opendocument.presentation-template=agos-office.desktop
+application/vnd.ms-visio.drawing.main+xml=agos-office.desktop

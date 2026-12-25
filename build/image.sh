@@ -152,6 +152,7 @@ build/ai.sh
 build/filemanager.sh
 build/browser.sh
 build/openers.sh
+build/office.sh
 
 add_svc() {
 	level="$1"

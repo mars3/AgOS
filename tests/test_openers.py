@@ -10,7 +10,7 @@ WANT = {
     "agos-browser": "pdf html htm png jpg jpeg gif webp svg bmp",
     "agos-player": "mp4 m4v mkv webm mov avi mpg mpeg 3gp ogv flv wmv mp3 m4a aac flac ogg oga opus wav wma aiff",
     "agos-editor": "txt md csv log json xml yaml yml sh py css js srt",
-    "agos-office": "doc docx xls xlsx xlsm xlsb ppt pptx ppsx odt ods odp rtf",
+    "agos-office": "doc docx docm dotx xls xlsx xlsm xlsb xltx ppt pps pptx pptm ppsx potx odt ott ods ots odp otp rtf vsdx",
 }
 
 default = {}
@@ -36,6 +36,6 @@ for app, extensions in WANT.items():
             bad.append(f".{ext} ({mime}): {default.get(mime)}, а нужен {app}")
 assert not bad, "\n" + "\n".join(bad)
 for app in WANT:
-    folder = {"agos-browser": "browser", "agos-player": "apps/player", "agos-editor": "apps/editor", "agos-office": "apps/office"}[app]
+    folder = {"agos-browser": "browser", "agos-player": "apps/player", "agos-editor": "apps/editor", "agos-office": "apps/genoffice"}[app]
     assert (ROOT / folder / f"{app}.desktop").is_file()
 print("openers: хорошо")

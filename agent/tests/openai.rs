@@ -105,6 +105,7 @@ fn list_has_own_model_and_connected_agents() {
 fn own_model_gets_only_what_it_can_use() {
     let b = bench("own", false, STREAM, STREAM);
     let ask = json!({"model": "own", "stream": true, "temperature": 1.5, "max_tokens": 99999, "reasoning_effort": "high",
+        "response_format": {"type": "json_schema", "json_schema": {"schema": {"type": "object"}}},
         "tools": [{"type": "function", "function": {"name": "f"}}],
         "messages": [{"role": "user", "content": [{"type": "text", "text": "Раз"}, {"type": "image_url", "image_url": {"url": "data:"}}, {"type": "text", "text": "Два"}]}]});
     assert_eq!(chat(&b, &ask), STREAM);
@@ -113,6 +114,7 @@ fn own_model_gets_only_what_it_can_use() {
     assert_eq!((got["temperature"].as_u64(), got["max_tokens"].as_u64(), got["stream"].as_bool()), (Some(0), Some(2048), Some(true)));
     assert_eq!(got["chat_template_kwargs"]["enable_thinking"], false);
     assert_eq!(got["tools"][0]["function"]["name"], "f");
+    assert_eq!(got["response_format"], ask["response_format"]);
     assert!(got.get("reasoning_effort").is_none());
     // Ничего не ушло с компьютера: в журнал писать нечего, и служба прав для этого не нужна.
     assert!(b.cloud.try_recv().is_err());

@@ -1,14 +1,14 @@
 #!/bin/sh
-# apps/install.sh <корень системы>: программы, которыми «Файлы» открывают видео, музыку, тексты и Office (ADR 0024).
-# Сами mpv, Mousepad и LibreOffice ставятся пакетами Alpine.
+# apps/install.sh <корень системы>: программы, которыми «Файлы» открывают видео, музыку и тексты (ADR 0024).
+# Сами mpv и Mousepad ставятся пакетами Alpine. Офис раскладывает apps/genoffice/install.
 set -eu
 cd "$(dirname "$0")/.."
 root=${1%/}
 apps=$root/usr/share/applications
 share=$root/usr/share/agos
 
-install -D -m 0755 -t "$root/usr/bin" apps/player/agos-player apps/player/agos-speaker apps/editor/agos-editor apps/office/agos-office
-install -D -m 0644 -t "$apps" apps/player/agos-player.desktop apps/editor/agos-editor.desktop apps/office/agos-office.desktop
+install -D -m 0755 -t "$root/usr/bin" apps/player/agos-player apps/player/agos-speaker apps/editor/agos-editor
+install -D -m 0644 -t "$apps" apps/player/agos-player.desktop apps/editor/agos-editor.desktop
 
 install -D -m 0755 apps/player/agos-sound "$root/etc/init.d/agos-sound"
 install -D -m 0644 -t "$share/player" apps/player/mpv.conf apps/player/input.conf
@@ -22,4 +22,4 @@ sed "$colors" apps/editor/agos.xml.in > "$root/usr/share/gtksourceview-4/styles/
 ! grep -n '@' "$root/usr/share/gtksourceview-4/styles/agos.xml" || { echo "в agos.css нет этих цветов" >&2; exit 1; }
 
 # Свои ярлыки программ не нужны: экран и «Файлы» открывают их через наши.
-rm -f "$apps/mpv.desktop" "$apps"/org.xfce.mousepad*.desktop "$apps"/libreoffice*.desktop "$apps"/startcenter.desktop "$apps"/base.desktop "$apps"/calc.desktop "$apps"/draw.desktop "$apps"/impress.desktop "$apps"/math.desktop "$apps"/writer.desktop "$apps"/xsltfilter.desktop
+rm -f "$apps/mpv.desktop" "$apps"/org.xfce.mousepad*.desktop

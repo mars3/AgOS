@@ -49,6 +49,16 @@ jobs:
         with:
           path: .packages/rustyfiles-${{ steps.files.outputs.id }}
           key: rustyfiles-${{ steps.files.outputs.id }}
+      # Офис собирается ещё дольше. Рядом с ним Electron: Alpine edge не хранит старые версии.
+      - id: genoffice
+        run: echo "id=$(apps/genoffice/fetch.sh --id)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: office
+        with:
+          path: |
+            .packages/genoffice-${{ steps.genoffice.outputs.id }}
+            .packages/edge
+          key: genoffice-${{ steps.genoffice.outputs.id }}-${{ hashFiles('apps/genoffice/electron.lock') }}
       - run: tests/files_alpine.sh
       - if: steps.rustyfiles.outputs.cache-hit != 'true' && !cancelled()
         uses: actions/cache/save@v5
@@ -61,6 +71,13 @@ jobs:
             [ -f .build/files/shots/$name.png ] && echo "снимок $name:" && base64 -w 0 .build/files/shots/$name.png && echo || true
           done
       - run: sudo make m2-check
+      - if: steps.office.outputs.cache-hit != 'true' && !cancelled()
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            .packages/genoffice-${{ steps.genoffice.outputs.id }}
+            .packages/edge
+          key: genoffice-${{ steps.genoffice.outputs.id }}-${{ hashFiles('apps/genoffice/electron.lock') }}
       - run: sudo make m3-check
       - if: always()
         run: |
@@ -102,7 +119,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: agos-packages
-          path: .packages/*.apk
+          path: |
+            .packages/*.apk
+            .packages/edge/*.apk
           include-hidden-files: true
           retention-days: 90
           compression-level: 0

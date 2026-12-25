@@ -1,4 +1,4 @@
-name: Видео, тексты, Office
+name: Видео и тексты
 
 on:
   push:

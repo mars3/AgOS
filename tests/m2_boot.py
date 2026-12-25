@@ -516,7 +516,7 @@ def browser(vm: Machine) -> None:
 
 
 def openers(vm: Machine) -> None:
-    """Музыка идёт на звуковую карту, презентация открывается в браузере. Рядом работает модель."""
+    """Музыка идёт на звуковую карту, презентация открывается в офисе. Рядом работает модель."""
     site = OUT / "site"
     shutil.copy(Path(__file__).with_name("data") / "plan.pptx", site / "plan.pptx")
     with wave.open(str(site / "tone.wav"), "wb") as f:
@@ -537,16 +537,20 @@ def openers(vm: Machine) -> None:
     assert "state: RUNNING" in state, f"звук не идёт на карту:\n{state}"
     vm.ok("pkill -x mpv")
     began = time.time()
-    vm.run("(su -s /bin/sh agos -c '. /tmp/env; agos-office plan.pptx' > /dev/null 2>&1 &)")
-    ready = "ls /home/agos/.local/share/agos-browser/open/*/file/plan.pdf"
-    while vm.run(ready)[0]:
-        assert time.time() - began < 180, "презентация не открылась: " + vm.run("cat /run/user/1000/agos-office.log")[1]
+    vm.run("(su -s /bin/sh agos -c '. /tmp/env; agos-office plan.pptx' > /tmp/office.log 2>&1 &)")
+    # Открытая презентация попадает в список недавних.
+    while vm.run("grep -q plan.pptx /home/agos/.local/share/agos-office/GenOffice/recent.json")[0]:
+        assert time.time() - began < 180, "презентация не открылась: " + vm.run("tail -20 /tmp/office.log")[1]
         time.sleep(2)
-    print(f"презентация готова за {time.time() - began:.0f} с")
-    time.sleep(15)
+    print(f"презентация открыта за {time.time() - began:.0f} с")
+    time.sleep(20)
     vm.monitor("screendump /work/office.ppm")
+    office = "$(pgrep -f 'agos-genoffice/agos-office --ozone' | tail -1)"
+    vm.ok(f"ls /proc/{office}/root/run/agos | grep -qx openai.sock")
+    vm.ok(f"[ $(grep -c : /proc/{office}/net/dev) = 1 ]")
+    print(vm.run("free -m; du -sm /usr/lib/agos-genoffice")[1])
     vm.refused("dmesg | grep -i 'out of memory'")
-    vm.ok("pkill -o firefox-esr")
+    vm.ok("pkill -f 'agos-genoffice/agos-office --ozone'")
 
 
 def first_run() -> None:

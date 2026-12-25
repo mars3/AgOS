@@ -1,11 +1,11 @@
 #!/bin/sh
 # apps/genoffice/pack <собранные исходники> <куда>: папка resources для Electron, раскладка из electron-builder.cjs.
-# Обновления, вход в Genspark, распознавание речи и картинки для Windows и macOS сюда не попадают.
+# Обновления, вход в Genspark, распознавание речи, команда genoffice и картинки для Windows и macOS сюда не попадают.
 set -eu
 src=$1
 out=$2
 rm -rf "$out"
-mkdir -p "$out/app" "$out/modules" "$out/wasm" "$out/native" "$out/cli" "$out/licenses"
+mkdir -p "$out/app" "$out/modules" "$out/wasm" "$out/native" "$out/licenses"
 cp -r "$src/apps/shell/out" "$out/app/"
 cp "$src/apps/shell/package.json" "$out/app/"
 for m in docs sheets slides pdf markdown html whiteboard; do
@@ -14,7 +14,6 @@ done
 cp "$src/node_modules/@embedpdf/pdfium/dist/pdfium.wasm" "$src/apps/pdf/node_modules/harfbuzzjs/hb-subset.wasm" \
 	"$src/node_modules/@rhwp/core/rhwp_bg.wasm" "$out/wasm/"
 cp "$src/apps/sheets/native/xlsx-engine/target/release/xlsx-sidecar" "$out/native/"
-cp -r "$src/packages/cli/dist/genoffice.cjs" "$src/packages/cli/dist/node_modules" "$src/packages/cli/package.json" "$out/cli/"
 cp "$src/LICENSE" "$src/apps/shell/build/THIRD-PARTY-NOTICES.txt" "$out/licenses/"
 [ ! -f "$src/NOTICE" ] || cp "$src/NOTICE" "$out/licenses/"
 find "$out" -name '*.map' -type f -delete
