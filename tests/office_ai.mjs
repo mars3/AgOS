@@ -136,7 +136,7 @@ const cases = [
   [DOCS, 'Допиши в конец абзац с благодарностью сотрудникам', docs(), (s, c) => { only(3)(s, c); say(/благодар|спасибо/i)(c[0].input.html); assert(!c[0].input.html.includes('120 поставок')) }],
   [DOCS, 'Удали абзац про Алматы', docs(), only(2)],
   [DOCS, 'Исправь ошибки', docs([['p', 'Мы палучили ваше писмо и ответем завтра.']]), say(/получили ваше письмо и ответим завтра/i)],
-  [DOCS, 'Перепиши официально', picked, (s, c) => assert.equal(c[0].name, 'replace_selection')],
+  [DOCS, 'Перепиши официально', picked, (s, c) => { assert.equal(c[0].name, 'replace_selection'); assert.match(c[0].input.html, /^[^:«]*два дня[^:»]*$/) }],
   [DOCS, 'Напиши короткое письмо клиенту: доставка задержится на два дня, извинись', 'The document is currently blank.', say(/два дня|2 дня/i)],
   [NOTES, 'Добавь пункт: зайти в аптеку', notes, say(/аптек/i)],
   [NOTES, 'Что мне нужно сделать в пятницу?', notes, say(/асель/i)],

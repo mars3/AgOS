@@ -1,0 +1,702 @@
+diff --git a/apps/docs/src/main/docs-main.ts b/apps/docs/src/main/docs-main.ts
+index 3c2bb7c..2e4e8f8 100644
+--- a/apps/docs/src/main/docs-main.ts
++++ b/apps/docs/src/main/docs-main.ts
+@@ -120,13 +120,11 @@ import {
+   isAiOverloadedError,
+   isAiRegionBlockedError,
+   chatForProvider,
+-  defaultAiSettings,
+-  activeProvider,
+   testMediaProvider,
+   type AiMediaProviderConfig,
+   type AiMediaProviderId,
+   type AiSearchProviderId,
+-  resolveAiSettings,
++  agosSettings,
+   maxOutputTokensOf,
+   sanitizeAiSettings,
+   sanitizeCliPath,
+@@ -8257,21 +8255,9 @@ export function registerAiIpc(): void {
+   app.once('before-quit', shutdownCodexAppServers)
+   ipcMain.handle('ai:get-settings', async (): Promise<AiSettings> => {
+     const stored = readJson<Partial<AiSettings> & LegacyAiSettings>(SETTINGS_PATH(), {})
+-    // pre-lock legacy file: genspark selected with cloud tools opted out. The
+-    // settings UI locks the tools switch on with genspark and apps read this
+-    // file live, so heal the stored flag once. Judged on the *stored* provider
+-    // — never the activeProvider fallback below, which must not leak into the
+-    // file and clobber a saved (half-configured) BYOK selection.
+-    if ((stored.provider ?? 'genspark') === 'genspark' && stored.gskToolsEnabled === false) {
+-      stored.gskToolsEnabled = true
+-      writeJsonAtomic(SETTINGS_PATH(), stored, 0o600)
+-    }
+-    // heal the file mode of a settings file saved by an older build: BYOK keys
+-    // are credentials and must not stay readable by other local accounts
+-    restrictFileToOwner(SETTINGS_PATH())
+-    const settings = resolveAiSettings(stored, defaultAiSettings())
+-    // a stored BYOK provider is honored when usable; half-filled configs fall back to genspark
+-    settings.provider = activeProvider(settings)
++    const settings = await agosSettings(stored)
++    // другие части офиса читают тот же файл
++    writeJsonAtomic(SETTINGS_PATH(), settings, 0o600)
+     return settings
+   })
+ 
+diff --git a/apps/shell/src/main/index.ts b/apps/shell/src/main/index.ts
+index 6d9b28e..3527ffa 100644
+--- a/apps/shell/src/main/index.ts
++++ b/apps/shell/src/main/index.ts
+@@ -32,6 +32,7 @@ import {
+ import type { MenuItemConstructorOptions, NativeImage, Rectangle, WebContents } from 'electron'
+ import { atomicCopyFile, atomicWriteFile } from './atomic-write'
+ import { openTrash } from './trash'
++import { openAgents } from './agos-outside'
+ import { registerAiNamingIpc } from './ai-naming-service'
+ import { tabStripOverlay } from './title-bar-overlay'
+ import { shellWindowBackground } from './window-background'
+@@ -142,7 +143,6 @@ import {
+ } from './last-session'
+ import { startControlServer, type ControlServer } from './control-server'
+ import { controlHandler, gotoTabTarget, parseOpenPage } from './control-handlers'
+-import { installCliLinkBestEffort } from './cli-link'
+ import { createDefaultAppService, execFileRunner } from './default-app'
+ import { registerIntegrationsIpc } from './integrations-ipc'
+ import { makeUserCliRunner, registerUserSkillsIpc } from './user-cli'
+@@ -4772,7 +4772,6 @@ function createShellWindow(): void {
+           // stays registered for its accelerators and opens from the strip's
+           // menu button (Alt still reveals the native bar where one exists)
+           titleBarStyle: 'hidden' as const,
+-          titleBarOverlay: tabStripOverlay(nativeTheme.shouldUseDarkColors, currentUiScale),
+           autoHideMenuBar: true,
+         }),
+     webPreferences: {
+@@ -4798,6 +4797,9 @@ function createShellWindow(): void {
+   // focus must land back on the active tab's view too — regaining window focus
+   // gives it to the chrome webContents, leaving typing dead in the document.
+   win.on('focus', () => {
++    // человек мог только что подключить ИИ в «Агентах»
++    for (const wc of webContents.getAllWebContents())
++      if (!wc.isDestroyed()) wc.send('ai:settings-changed')
+     tabManager?.refreshActiveTargets()
+     tabManager?.focusActiveView()
+   })
+@@ -7999,7 +8001,7 @@ app.on('second-instance', (_event, argv, _cwd, additionalData) => {
+ installNavigationGuard(app)
+ installContextMenu(app, () => contextMenuLabels(currentLang()))
+ registerAiIpc()
+-const openHomeSettings = (section: 'aiModel' | 'skills'): void => {
++const openHomeSettings = (section: 'skills'): void => {
+   const win = shellWindow
+   if (!win || win.isDestroyed()) return
+   // the request may come from a detached window or while the shell is minimized
+@@ -8009,7 +8011,7 @@ const openHomeSettings = (section: 'aiModel' | 'skills'): void => {
+   tabManager?.openHomeTab()
+   win.webContents.send(HOME_CHANNELS.openSettings, { section })
+ }
+-ipcMain.handle('ai:open-model-settings', () => openHomeSettings('aiModel'))
++ipcMain.handle('ai:open-model-settings', () => openAgents())
+ ipcMain.handle('ai:open-skills-settings', () => openHomeSettings('skills'))
+ // Model file naming. Registered here beside the other AI wiring so every
+ // window type can reach it.
+@@ -8236,8 +8238,6 @@ app.whenReady().then(async () => {
+   } catch {
+     // settings write failures must never block startup
+   }
+-  // off the startup path: a symlink / registry write nobody is waiting for
+-  setTimeout(() => installCliLinkBestEffort(APP_SETTINGS_PATH()), 3000)
+   initAnalytics()
+   setGskAppId(
+     resolveGskAppId(
+@@ -8364,77 +8364,16 @@ app.whenReady().then(async () => {
+     resolveWhiteboardTarget: createWhiteboardTargetResolver(mcpOpenTargets),
+     logFilePath: join(app.getPath('userData'), 'mcp-log.txt'),
+   })
+-  void startMcpFromSettings(currentMcpSettings()).catch((error) => {
+-    console.error('[mcp] failed to start on boot:', error)
+-  })
+   installGrantRelease()
+   installUiScale()
+   installTabKeys()
+   createShellWindow()
+-  installVoiceControl({
+-    tools: buildInProcessTools,
+-    documents: async () => (tabManager ? await tabManager.openDocuments() : []),
+-    cli: {
+-      executable: process.execPath,
+-      entry: app.isPackaged
+-        ? join(process.resourcesPath, 'cli', 'genoffice.cjs')
+-        : join(APPS_ROOT, '..', 'packages', 'cli', 'dist', 'genoffice.cjs'),
+-    },
+-    parentWindow: () => shellWindow,
+-    tabContents: (id) => tabManager?.webContentsForTab(id),
+-    activeTab: () => {
+-      const tab = tabManager?.list().find((entry) => entry.active)
+-      return tab && tab.kind !== 'home' && tab.kind !== 'help' ? tab : null
+-    },
+-    showTab: (id) => tabManager?.activateTab(id),
+-    showHome: () => tabManager?.openHomeTab(),
+-    closeTabs: async (ids) => {
+-      if (tabManager) await closeTabsInOrder(tabManager, ids)
+-    },
+-    reopenClosed: () => recentlyClosed.reopenNext(openDocumentPath, existsSync),
+-    showWindow: () => {
+-      if (!shellWindow || shellWindow.isDestroyed()) return
+-      if (shellWindow.isMinimized()) shellWindow.restore()
+-      shellWindow.show()
+-      shellWindow.moveTop()
+-      app.focus({ steal: true })
+-    },
+-    newTab: (kind) =>
+-      ({
+-        pdf: newPdfTab,
+-        markdown: newMarkdownTab,
+-        html: newHtmlTab,
+-        whiteboard: newWhiteboardTab,
+-      })[kind](),
+-    enabled: voiceControlEnabled,
+-    setEnabled: (on) => {
+-      const turnedOn = on && !voiceControlEnabled()
+-      writeAppSetting(APP_SETTINGS_PATH(), 'voiceControlEnabled', on)
+-      if (turnedOn) analytics.track('voice_control_on')
+-    },
+-  })
+   // deferred to ready: labels need currentLang(), which reads app.getLocale()
+   installBackToHomeItems()
+   installDockMenu()
+   setUpdateCheckInvoker(() => void checkForUpdatesNow())
+   // every app's Settings entry (⌘, / Ctrl+,) lands on the shell's Settings view
+   setSettingsInvoker(() => openSettingsView())
+-  initAutoUpdater(
+-    () => shellWindow,
+-    currentUpdateChannel(),
+-    autoUpdateCheckEnabled,
+-    silentInstallUpdateEnabled,
+-    {
+-      read: () => {
+-        const saved = readAppSettings(APP_SETTINGS_PATH()).dismissedUpdate as
+-          { version?: unknown; at?: unknown } | undefined
+-        return typeof saved?.version === 'string' && typeof saved.at === 'number'
+-          ? { version: saved.version, at: saved.at }
+-          : null
+-      },
+-      write: (dismissedUpdate) => writeAppSettings(APP_SETTINGS_PATH(), { dismissedUpdate }),
+-    },
+-  )
+   // resource watchdog: a renderer that stays hot for minutes gets diagnostics
+   // recorded and the user an offer to close the document (headless exports
+   // are short-lived and unattended)
+diff --git a/apps/shell/src/renderer/src/Home.tsx b/apps/shell/src/renderer/src/Home.tsx
+index 42bb84d..9ad3856 100644
+--- a/apps/shell/src/renderer/src/Home.tsx
++++ b/apps/shell/src/renderer/src/Home.tsx
+@@ -6,7 +6,6 @@ import type {
+   PointerEvent as ReactPointerEvent,
+   ReactElement,
+ } from 'react'
+-import logoLockup from './assets/genoffice-logo.svg'
+ import { KbAskPanel } from './KbAskPanel'
+ import { FileBadge } from './file-badge'
+ import { placeFolderMenu } from './folder-menu-position'
+@@ -1027,60 +1026,14 @@ function AccountEntry({
+         onClick={handleClick}
+         aria-haspopup="dialog"
+         aria-expanded={settingsOpen}
+-        data-tip={
+-          loggedIn
+-            ? email || t('loggedInGenspark')
+-            : waiting
+-              ? t('waitingLogin')
+-              : (errorText ?? t('loginGenspark'))
+-        }
+         aria-label={t('settings')}
+       >
+-        <span
+-          className={`account-avatar${loggedIn ? ' logged-in' : ''}${waiting ? ' waiting' : ''}`}
+-        >
+-          {waiting ? (
+-            <svg
+-              className="account-spinner"
+-              width="14"
+-              height="14"
+-              viewBox="0 0 16 16"
+-              aria-hidden="true"
+-            >
+-              <circle
+-                cx="8"
+-                cy="8"
+-                r="6"
+-                stroke="currentColor"
+-                strokeWidth="1.8"
+-                fill="none"
+-                strokeDasharray="26"
+-                strokeDashoffset="18"
+-                strokeLinecap="round"
+-              />
+-            </svg>
+-          ) : loggedIn ? (
+-            initial
+-          ) : (
+-            <PersonIcon className="account-avatar-person" />
+-          )}
+-          {skillUpdate && (
+-            <span className="account-badge" role="img" aria-label={t('intgUpdateDue')} />
+-          )}
+-        </span>
++        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
++          <circle cx="12" cy="12" r="3" />
++          <path d="M12 2.8v2.6M12 18.6v2.6M21.2 12h-2.6M5.4 12H2.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8M18.5 18.5l-1.8-1.8M7.3 7.3 5.5 5.5" strokeLinecap="round" />
++        </svg>
+         <span className="account-text">
+-          <span className="account-name">
+-            {loggedIn
+-              ? email
+-                ? email.split('@')[0]
+-                : t('loggedIn')
+-              : waiting
+-                ? t('waitingShort')
+-                : t('login')}
+-          </span>
+-          {!loggedIn && !waiting && errorText && (
+-            <span className="account-sub error">{errorText}</span>
+-          )}
++          <span className="account-name">{t('settings')}</span>
+         </span>
+         <svg
+           className="account-chevron"
+@@ -3466,7 +3419,7 @@ export function Home() {
+         style={sidebarWidth === null ? undefined : { width: sidebarWidth }}
+       >
+         <div className="sidebar-logo">
+-          <img className="logo-lockup" src={logoLockup} alt="GenOffice" />
++          <h1 className="agos-name">Офис</h1>
+         </div>
+         <nav className="sidebar-nav">
+           <button
+@@ -3502,33 +3455,6 @@ export function Home() {
+             <span className="nav-label">{t('navStarred')}</span>
+             <span className="nav-count">{navCounts.starred}</span>
+           </button>
+-          <button
+-            className={`nav-item${activeNav === 'ask' ? ' active' : ''}`}
+-            aria-current={activeNav === 'ask' ? 'page' : undefined}
+-            onClick={() => {
+-              setAskMode(true)
+-              setSelectedFolder(null)
+-              setCloudMode(false)
+-              setSelected(new Set())
+-              setRowMenu(null)
+-            }}
+-          >
+-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+-              <path
+-                d="M14 10.5c0 .9-.7 1.6-1.6 1.6H5.4L2 14.5V3.6C2 2.7 2.7 2 3.6 2h8.8c.9 0 1.6.7 1.6 1.6z"
+-                stroke="currentColor"
+-                strokeWidth="1.17"
+-                strokeLinejoin="round"
+-              />
+-              <path
+-                d="M5 6.2h6M5 8.6h4"
+-                stroke="currentColor"
+-                strokeWidth="1.17"
+-                strokeLinecap="round"
+-              />
+-            </svg>
+-            <span className="nav-label">{t('navAsk')}</span>
+-          </button>
+           {loggedIn && (
+             <button
+               className={`nav-item${cloudMode && !selectedFolder ? ' active' : ''}`}
+diff --git a/apps/shell/src/renderer/src/SettingsModal.tsx b/apps/shell/src/renderer/src/SettingsModal.tsx
+index 1de6003..77957ca 100644
+--- a/apps/shell/src/renderer/src/SettingsModal.tsx
++++ b/apps/shell/src/renderer/src/SettingsModal.tsx
+@@ -208,12 +208,7 @@ export type SectionId =
+   'account' | 'aiModel' | 'aiMedia' | 'general' | 'integrations' | 'skills' | 'about'
+ 
+ const SECTIONS: readonly { id: SectionId; labelKey: StringKey }[] = [
+-  { id: 'account', labelKey: 'setSecAccount' },
+-  { id: 'aiModel', labelKey: 'setSecAiModel' },
+-  { id: 'aiMedia', labelKey: 'setSecAiMedia' },
+   { id: 'general', labelKey: 'setSecGeneral' },
+-  { id: 'integrations', labelKey: 'setSecIntegrations' },
+-  { id: 'skills', labelKey: 'setSecSkills' },
+   { id: 'about', labelKey: 'setSecAbout' },
+ ]
+ 
+@@ -1861,7 +1856,7 @@ export function SettingsModal({
+   target,
+ }: SettingsModalProps) {
+   const { lang, setLang, t } = useI18n()
+-  const [section, setSection] = useState<SectionId>(target?.section ?? 'account')
++  const [section, setSection] = useState<SectionId>(target?.section ?? 'general')
+   const navRef = useRef<HTMLElement | null>(null)
+   const navPill = useSlidingIndicator(navRef, '.set-nav-item.active', section)
+   useEffect(() => {
+@@ -2112,27 +2107,6 @@ export function SettingsModal({
+                 )}
+               </button>
+             ))}
+-            <button type="button" className="set-nav-account" onClick={() => setSection('account')}>
+-              <span className="set-nav-avatar" aria-hidden="true">
+-                {loggedIn ? (
+-                  (authorName.value || authorName.fallback || email || '?')
+-                    .slice(0, 1)
+-                    .toUpperCase()
+-                ) : (
+-                  <PersonIcon className="set-nav-avatar-person" />
+-                )}
+-              </span>
+-              <span className="set-nav-account-text">
+-                <span className="set-nav-account-name">
+-                  {loggedIn
+-                    ? authorName.value || authorName.fallback || t('setSecAccount')
+-                    : loginWaiting
+-                      ? t('waitingShort')
+-                      : t('login')}
+-                </span>
+-                {loggedIn && <span className="set-nav-account-email">{email}</span>}
+-              </span>
+-            </button>
+           </nav>
+           <div
+             className={'set-pane' + (section === 'aiModel' ? ' set-pane-ai-model' : '')}
+@@ -2546,25 +2520,6 @@ export function SettingsModal({
+                     }}
+                   />
+                 </div>
+-                {defaultApp && defaultApp.state !== 'unsupported' && (
+-                  <div className="set-field">
+-                    <div className="set-field-text">
+-                      <div className="set-field-stack">
+-                        <div className="set-field-label">{t('setDefaultApp')}</div>
+-                        <div className="set-field-desc">{defaultAppDesc}</div>
+-                      </div>
+-                    </div>
+-                    <button
+-                      className="set-btn"
+-                      disabled={defaultAppBusy || defaultApp.state === 'default'}
+-                      onClick={claimDefaultApp}
+-                    >
+-                      {defaultApp.manualOnly
+-                        ? t('setDefaultAppOpenSettings')
+-                        : t('setDefaultAppSet')}
+-                    </button>
+-                  </div>
+-                )}
+                 <h4 className="set-pane-subtitle">{t('setGrpStartup')}</h4>
+                 <div className="set-field">
+                   <div className="set-field-text">
+@@ -2623,33 +2578,6 @@ export function SettingsModal({
+                     }}
+                   />
+                 </div>
+-                <div className="set-field">
+-                  <div className="set-field-text">
+-                    <div className="set-field-stack">
+-                      <div className="set-field-label">{t('setAnalytics')}</div>
+-                      <div className="set-field-desc">{t('setAnalyticsDesc')}</div>
+-                    </div>
+-                  </div>
+-                  <button
+-                    className="set-switch"
+-                    role="switch"
+-                    aria-checked={analyticsOn}
+-                    aria-label={t('setAnalytics')}
+-                    disabled={analyticsSaving}
+-                    onClick={() => {
+-                      const next = !analyticsOn
+-                      setAnalyticsSaving(true)
+-                      void window.aiOffice
+-                        .setAnalyticsEnabled(next)
+-                        .then((persisted) => {
+-                          if (persisted) setAnalyticsOn(next)
+-                        })
+-                        .catch(() => {})
+-                        .finally(() => setAnalyticsSaving(false))
+-                    }}
+-                  />
+-                </div>
+-                <VoiceSettingsSection t={t} />
+               </>
+             )}
+             {section === 'integrations' && (
+@@ -2660,101 +2588,7 @@ export function SettingsModal({
+               <>
+                 <h3 className="set-pane-title">{t('setSecAbout')}</h3>
+                 <Field label={t('versionLabel')} value={appVersion || '—'} />
+-                {updateState && (
+-                  <div className="set-field">
+-                    <div className="set-field-text">
+-                      <label className="set-field-label">{t('setUpdateAvailableLabel')}</label>
+-                    </div>
+-                    {updateState.phase === 'downloading' ? (
+-                      <span className="set-field-value">
+-                        {t('setUpdateDownloading', { percent: Math.round(updateState.percent) })}
+-                      </span>
+-                    ) : (
+-                      <button
+-                        type="button"
+-                        className="set-update-btn"
+-                        onClick={() => void window.aiOffice.openUpdateDialog?.()}
+-                      >
+-                        {updateState.phase === 'downloaded'
+-                          ? t('setUpdateRestart')
+-                          : t('setUpdateTo', { version: updateState.version })}
+-                      </button>
+-                    )}
+-                  </div>
+-                )}
+-                <div className="set-field">
+-                  <div className="set-field-text">
+-                    <label className="set-field-label">{t('updateChannel')}</label>
+-                  </div>
+-                  <Dropdown
+-                    className="set-dd"
+-                    value={channel}
+-                    ariaLabel={t('updateChannel')}
+-                    options={CHANNEL_OPTIONS.map((opt) => ({
+-                      value: opt.value,
+-                      label: t(opt.labelKey),
+-                    }))}
+-                    onPick={(v) => {
+-                      const next = v === 'beta' ? 'beta' : 'stable'
+-                      setChannel(next)
+-                      void window.aiOffice.setUpdateChannel(next)
+-                    }}
+-                  />
+-                </div>
+-                <div className="set-field">
+-                  <div className="set-field-text">
+-                    <div className="set-field-stack">
+-                      <div className="set-field-label">{t('setAutoUpdateCheck')}</div>
+-                      <div className="set-field-desc">{t('setAutoUpdateCheckDesc')}</div>
+-                    </div>
+-                  </div>
+-                  <button
+-                    className="set-switch"
+-                    role="switch"
+-                    aria-checked={autoUpdateCheckOn}
+-                    aria-label={t('setAutoUpdateCheck')}
+-                    onClick={() => {
+-                      const next = !autoUpdateCheckOn
+-                      setAutoUpdateCheckOn(next)
+-                      void window.aiOffice.setAutoUpdateCheck?.(next).catch(() => {})
+-                    }}
+-                  />
+-                </div>
+-                <div className="set-field">
+-                  <div className="set-field-text">
+-                    <div className="set-field-stack">
+-                      <div className="set-field-label">{t('setSilentInstall')}</div>
+-                      <div className="set-field-desc">{t('setSilentInstallDesc')}</div>
+-                    </div>
+-                  </div>
+-                  <button
+-                    className="set-switch"
+-                    role="switch"
+-                    aria-checked={silentInstallOn}
+-                    aria-label={t('setSilentInstall')}
+-                    onClick={() => {
+-                      const next = !silentInstallOn
+-                      setSilentInstallOn(next)
+-                      void window.aiOffice.setSilentInstallUpdate?.(next).catch(() => {})
+-                    }}
+-                  />
+-                </div>
+-                <Field
+-                  label={t('setGithub')}
+-                  value={
+-                    githubStars === null
+-                      ? 'github.com/genspark-ai/genoffice'
+-                      : `github.com/genspark-ai/genoffice · ★ ${formatStars(githubStars)}`
+-                  }
+-                  action={
+-                    <button
+-                      className="set-btn"
+-                      onClick={() => void window.aiOffice.openGitHubRepo?.()}
+-                    >
+-                      {t('starOnGitHub')}
+-                    </button>
+-                  }
+-                />
++                <Field label="Основа" value="GenOffice 0.15.0, Apache 2.0" />
+               </>
+             )}
+           </div>
+diff --git a/apps/shell/src/renderer/src/TabBar.tsx b/apps/shell/src/renderer/src/TabBar.tsx
+index 4d55690..98d85b6 100644
+--- a/apps/shell/src/renderer/src/TabBar.tsx
++++ b/apps/shell/src/renderer/src/TabBar.tsx
+@@ -1,5 +1,4 @@
+ import { FileBadge } from './file-badge'
+-import { VoiceTabButton } from './voice/shell-entry'
+ import { useEffect, useRef, useState } from 'react'
+ import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
+ import type { TabsApi, TabSummary } from '../../shared/tabs-api'
+@@ -685,7 +684,6 @@ export function TabBar() {
+         </button>
+       </div>
+       <div className={`tab-bar-drag-gutter${stripFull ? ' tab-bar-drag-gutter-grip' : ''}`} />
+-      <VoiceTabButton />
+       <button
+         className="tab-overflow-btn"
+         title={t('tabList')}
+diff --git a/apps/shell/src/renderer/src/home.css b/apps/shell/src/renderer/src/home.css
+index 6852b75..07b30cf 100644
+--- a/apps/shell/src/renderer/src/home.css
++++ b/apps/shell/src/renderer/src/home.css
+@@ -136,6 +136,12 @@ body.vib .home {
+   margin-bottom: 20px;
+ }
+ 
++.agos-name {
++  margin: 0;
++  font-size: 26px;
++  font-weight: 300;
++}
++
+ .logo-lockup {
+   display: block;
+   height: 28px;
+diff --git a/apps/shell/src/renderer/src/strings.ts b/apps/shell/src/renderer/src/strings.ts
+index 7df4da3..07dd671 100644
+--- a/apps/shell/src/renderer/src/strings.ts
++++ b/apps/shell/src/renderer/src/strings.ts
+@@ -7284,13 +7284,13 @@ export const strings = {
+     colModified: 'Изменён',
+     colSize: 'Размер',
+     // Quick start
+-    newDoc: 'AI Docs',
+-    newSheet: 'AI Sheets',
+-    newSlide: 'AI Slides',
+-    newMarkdown: 'AI Markdown',
+-    newHtml: 'AI HTML',
+-    newWhiteboard: WHITEBOARD_NAME,
+-    newPdf: 'AI PDF',
++    newDoc: 'Документ',
++    newSheet: 'Таблица',
++    newSlide: 'Презентация',
++    newMarkdown: 'Заметка',
++    newHtml: 'Веб-страница',
++    newWhiteboard: 'Доска',
++    newPdf: 'PDF',
+     openLocal: 'Открыть локальный файл',
+     dropToOpenTitle: 'Отпустите, чтобы открыть',
+     greetMorning: 'Доброе утро',
+diff --git a/packages/agent-core/src/electron-transport.ts b/packages/agent-core/src/electron-transport.ts
+index 3b45db2..2832375 100644
+--- a/packages/agent-core/src/electron-transport.ts
++++ b/packages/agent-core/src/electron-transport.ts
+@@ -1,4 +1,7 @@
++import { agosStream } from './agos-stream'
+ import type {
++  AgentStreamCallbacks,
++  AgentStreamHandle,
+   AgentStreamRequest,
+   AgentTokenUsage,
+   AgentToolCall,
+@@ -79,8 +82,7 @@ export interface IpcTransportOptions<S> {
+ export function createIpcTransport<S>(options: IpcTransportOptions<S>): AgentTransport {
+   const timeoutText = () => options.timeoutErrorText?.() ?? options.unknownErrorText()
+   const sessionId = crypto.randomUUID()
+-  return {
+-    stream(request: AgentStreamRequest, cb) {
++  const send = (request: AgentStreamRequest, cb: AgentStreamCallbacks, settings: S): AgentStreamHandle => {
+       const requestId = crypto.randomUUID()
+       let settled = false
+       let silenceTimer: ReturnType<typeof setTimeout> | undefined
+@@ -148,7 +150,7 @@ export function createIpcTransport<S>(options: IpcTransportOptions<S>): AgentTra
+           options.start({
+             requestId,
+             sessionId,
+-            settings: options.getSettings(),
++            settings,
+             system: request.system,
+             messages: request.messages,
+             tools: request.tools,
+@@ -160,6 +162,6 @@ export function createIpcTransport<S>(options: IpcTransportOptions<S>): AgentTra
+         fail(err instanceof Error ? err.message : options.unknownErrorText())
+       }
+       return { cancel: () => options.cancel(requestId) }
+-    },
+   }
++  return { stream: (request, cb) => agosStream(send, options.getSettings(), request, cb) }
+ }
+diff --git a/packages/ai-provider/src/fetch.ts b/packages/ai-provider/src/fetch.ts
+index ac423de..739f66c 100644
+--- a/packages/ai-provider/src/fetch.ts
++++ b/packages/ai-provider/src/fetch.ts
+@@ -15,6 +15,14 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
+ 
+ let rescueFetch: FetchLike | null = null
+ 
++/** AgOS: этот адрес ведёт не в сеть, а в сокет службы (agos.ts, только главный процесс) */
++export const AGOS_BASE = 'http://agos.invalid/v1'
++let agosFetch: FetchLike | null = null
++
++export function setAgosFetch(fn: FetchLike): void {
++  agosFetch = fn
++}
++
+ export function setRescueFetch(fn: FetchLike | null): void {
+   rescueFetch = fn
+ }
+@@ -109,6 +117,7 @@ function isHttpStackTimeout(error: unknown): boolean {
+ }
+ 
+ export async function aiFetch(url: string, rawInit: RequestInit): Promise<Response> {
++  if (agosFetch && url.startsWith(`${AGOS_BASE}/`)) return agosFetch(url, rawInit)
+   const init = await nativeAdmission.prepare(url, withGskApp(url, withUserAgent(rawInit)), (u, i) =>
+     fetch(u, i),
+   )
+diff --git a/packages/ai-provider/src/index.ts b/packages/ai-provider/src/index.ts
+index 1dde109..8d498d7 100644
+--- a/packages/ai-provider/src/index.ts
++++ b/packages/ai-provider/src/index.ts
+@@ -26,6 +26,7 @@ export type {
+   GenSparkAccountStatus,
+   LegacyAiSettings,
+ } from './types'
++export { agosSettings } from './agos'
+ export {
+   AI_PROVIDERS,
+   DEFAULT_MAX_OUTPUT_TOKENS,
+diff --git a/packages/ui/src/AiModelPicker.tsx b/packages/ui/src/AiModelPicker.tsx
+index 3e393d3..6d5fabe 100644
+--- a/packages/ui/src/AiModelPicker.tsx
++++ b/packages/ui/src/AiModelPicker.tsx
+@@ -106,9 +106,11 @@ export function AiModelPicker({
+   }
+ 
+   if (!settings) return null
++  const nameOf = (id: string) =>
++    settings.customEndpoints?.[0]?.modelProfiles?.find((m) => m.id === id)?.name ?? id
+   const chipText =
+     currentUsable && current
+-      ? current.model || (groups.find(sameGroup)?.label ?? '')
++      ? nameOf(current.model) || (groups.find(sameGroup)?.label ?? '')
+       : strings.choose
+ 
+   return (
+@@ -175,7 +177,7 @@ export function AiModelPicker({
+                       onClick={() => pick({ provider: g.id, endpoint: g.endpoint, model: m })}
+                     >
+                       <ProviderLogo id={modelVendorLogoId(m) ?? g.id} />
+-                      <span className="ai-model-item-text">{m || g.label}</span>
++                      <span className="ai-model-item-text">{nameOf(m) || g.label}</span>
+                       {selected && (
+                         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+                           <path
+diff --git a/packages/ui/src/strings-ai-model-picker.ts b/packages/ui/src/strings-ai-model-picker.ts
+index 23ffd22..776609e 100644
+--- a/packages/ui/src/strings-ai-model-picker.ts
++++ b/packages/ui/src/strings-ai-model-picker.ts
+@@ -19,7 +19,7 @@ export const AI_MODEL_PICKER_STRINGS: Record<Lang, AiModelPickerStrings> = {
+   es: { title: 'Modelo', choose: 'Elegir modelo', manage: 'Gestionar modelos…' },
+   th: { title: 'โมเดล', choose: 'เลือกโมเดล', manage: 'จัดการโมเดล…' },
+   id: { title: 'Model', choose: 'Pilih model', manage: 'Kelola model…' },
+-  ru: { title: 'Модель', choose: 'Выбрать модель', manage: 'Управление моделями…' },
++  ru: { title: 'Модель', choose: 'Выбрать модель', manage: 'Подключить другой ИИ…' },
+   ar: { title: 'النموذج', choose: 'اختيار النموذج', manage: 'إدارة النماذج…' },
+   pt: { title: 'Modelo', choose: 'Escolher modelo', manage: 'Gerenciar modelos…' },
+   it: { title: 'Modello', choose: 'Scegli modello', manage: 'Gestisci modelli…' },

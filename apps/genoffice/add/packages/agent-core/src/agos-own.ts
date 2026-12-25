@@ -278,7 +278,7 @@ function askPaper(paper: Paper, ask: string, before: AgentMessage[], blocks: Blo
         const known = blocks.map((b) => b.text).join('\n')
         const fresh = v.text
           .split('\n')
-          .map((l) => l.split(/(?<=[.!?])\s+/).filter((s) => s.length < 25 || !known.includes(s.replace(/[.!?]+$/, ''))).join(' '))
+          .map((l) => l.split(/(?<=[.!?])\s+/).filter((s) => s.length < 8 || !known.includes(s.replace(/[.!?]+$/, ''))).join(' '))
           .join('\n')
           .trim()
         return fresh ? [paper.insert(after, fresh)] : []
@@ -443,9 +443,11 @@ export function ownStep(system: string, messages: AgentMessage[], tools: AgentTo
           return {
             kind: 'ask',
             system: `${editor(ask)} text: только новый текст, без пояснений.`,
-            messages: [...before, { role: 'user', text: `Текст (часть предложения):\n${cut(words)}\n\nПросьба: ${ask}` }],
+            messages: [...before, { role: 'user', text: `${ask.replace(/[.!:]+$/, '')}: «${cut(words)}»` }],
             schema: line({ text: TEXT }),
-            read: parsed<{ text: string }>((v) => [{ name: 'replace_selection', input: { html: html(v.text) } }]),
+            read: parsed<{ text: string }>((v) => [
+              { name: 'replace_selection', input: { html: html(v.text.replace(/^«([^»]*)»$/, '$1')) } },
+            ]),
           }
         const blocks = words !== undefined && intent === 'talk'
           ? [{ from, to, kind: 'текст', text: words }]

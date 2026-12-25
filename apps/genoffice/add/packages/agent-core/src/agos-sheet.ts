@@ -268,8 +268,13 @@ export function askSheet(
   }
 
   const title = 'Названия столбцов'
-  const names = cols.map((c) => `${c.letter}. ${c.name}`)
-  const places = [...(head ? [title] : []), ...ROWS]
+  // Названные строка и столбец известны заранее: выбирать другие модели не даём.
+  const renamed = has(ask, 'переимен|назван|перевед|translate')
+  const rowHit = mentioned(ask, ROWS)
+  const colHit = about.length ? about.map((i) => cols[i]!) : renamed ? cols : cols.filter((c) => c.number)
+  const names = (colHit.length ? colHit : cols).map((c) => `${c.letter}. ${c.name}`)
+  const places = rowHit.length ? rowHit.map((i) => ROWS[i]!) : renamed && head ? [title, ...ROWS] : ROWS
+  if (!places.length) return { kind: 'say', text: 'Не понял, что изменить. Назовите строку и столбец.' }
   return {
     kind: 'ask',
     system: `${BASE} Человек просит изменить ячейки таблицы. Верни только те ячейки, о которых он сказал. row: строка, column: столбец, value: новое значение.`,
