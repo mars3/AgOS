@@ -291,23 +291,25 @@ function rewrite(
     const form = single ? 'text: только новый текст, без пояснений.' : 'n: номер куска в квадратных скобках, text: его новый текст целиком, без номера и пояснений.'
     const nudge = to
       ? // Просьба целиком по-английски: русские пояснения модель принимает за текст и переводит их.
-        { system: `You are a translator. Reply with the ${to.name} translation.`, text: `Text:\n${body}\n\nTranslate this text into ${to.name}.` }
+        { system: `You are a translator. Reply with the ${to.name} translation.`, text: single ? `How do you say this in ${to.name}: "${body}"` : `Text:\n${body}\n\nTranslate this text into ${to.name}.` }
       : { system: `${editor(ask)} Исходный текст не подходит, его нужно изменить по просьбе. ${form}`, text: `Текст:\n${body}\n\nПросьба: ${ask}` }
     return step(nudge.system, [{ role: 'user', text: nudge.text }], got)
   }
+  // Во второй раз язык назван и в самом ответе: {"English": "…"}.
+  const key = (before?: Got) => (before && to ? to.name : 'text')
   const step = (system: string, messages: AgentMessage[], before?: Got): OwnStep => ({
     kind: 'ask',
     system,
     messages,
     schema: single
-      ? line({ text: TEXT })
+      ? line({ [key(before)]: TEXT })
       : line({ changes: list(line({ n: { type: 'integer', minimum: 1, maximum: old.length }, text: TEXT }), old.length) }),
     read: (reply) => {
       const got: Got = new Map(before)
       let changes: Change[] = []
       try {
-        const v = JSON.parse(reply) as { text: string; changes: Change[] }
-        changes = single ? [{ n: 1, text: v.text }] : v.changes
+        const v = JSON.parse(reply) as Record<string, string> & { changes: Change[] }
+        changes = single ? [{ n: 1, text: v[key(before)]! }] : v.changes
       } catch {
         if (!got.size) return LONG
       }
