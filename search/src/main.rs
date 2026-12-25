@@ -19,7 +19,8 @@ fn main() {
             return Err(Error::other("служба не работает от root"));
         }
         // Группа у сокета audio: в ней agos-tools и диктовка. Кто именно пришёл, сверяет uid.
-        let socket = start::listen(SEARCH_SOCKET, me, tools)?;
+        // У инструментов группа audio, в ней же и человек. Поэтому сокет их собственный, а не группы.
+        let socket = start::listen(SEARCH_SOCKET, tools, me)?;
         peer::become_user(me)?;
         service::serve(&socket, &get(), tools.uid);
         Ok(())
