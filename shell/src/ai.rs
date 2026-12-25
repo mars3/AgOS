@@ -30,9 +30,10 @@ pub struct Talk {
 }
 
 impl Talk {
-    pub fn start(question: String) -> (Talk, Task<Piece>) {
+    /// `find`: ответ обязательно искать в интернете.
+    pub fn start(question: String, find: bool) -> (Talk, Task<Piece>) {
         let (tx, rx) = mpsc::unbounded();
-        let request = format!("ask\n{question}");
+        let request = format!("{}\n{question}", if find { "find" } else { "ask" });
         std::thread::spawn(move || {
             // Экран перестал слушать: выходим, сокет закрывается, модель замолкает.
             let end = wire::call(Path::new(SOCKET), &request, |t| tx.unbounded_send(Piece::Text(t.into())).is_ok());
@@ -65,6 +66,44 @@ impl Talk {
     }
 }
 
+/// Ответ и адреса источников под ним. Список пишет служба: название, под ним адрес (`agent/src/search.rs`).
+pub fn sources(answer: &str) -> (&str, Vec<(&str, &str)>) {
+    let Some((text, list)) = answer.rsplit_once("\n\nИсточники:\n") else { return (answer, vec![]) };
+    let lines: Vec<&str> = list.lines().collect();
+    let found = lines.chunks(2).filter_map(|p| Some((*p.first()?, *p.get(1).filter(|u| u.starts_with("https://"))?))).collect();
+    (text, found)
+}
+
+/// Имя сайта из адреса.
+pub fn site(url: &str) -> &str {
+    let host = url.trim_start_matches("https://").split(['/', '?', '#']).next().unwrap_or("");
+    host.strip_prefix("www.").unwrap_or(host)
+}
+
+/// Настройки ответов хранит agos-agent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    pub short: bool,
+    pub web: bool,
+}
+
+/// Без просьбы только читает, с просьбой вида `web=0` ещё и меняет.
+pub fn settings(change: Option<&'static str>) -> Option<Settings> {
+    let mut line = String::new();
+    let request = change.map_or("settings\n".into(), |c| format!("set\n{c}"));
+    wire::call(Path::new(SOCKET), &request, |t| {
+        line += t;
+        true
+    })
+    .ok()?;
+    read(&line)
+}
+
+fn read(line: &str) -> Option<Settings> {
+    let on = |name: &str| line.split_whitespace().find_map(|w| w.strip_prefix(name)?.strip_prefix('=')).map(|v| v == "1");
+    Some(Settings { short: on("short")?, web: on("web")? })
+}
+
 pub fn state() -> State {
     wire::call(Path::new(SOCKET), "status\n", |_| true).unwrap_or(State::Loading)
 }
@@ -92,7 +131,7 @@ mod tests {
 
     #[test]
     fn answer_is_collected() {
-        let (mut t, _task) = Talk::start("Привет".into());
+        let (mut t, _task) = Talk::start("Привет".into(), false);
         assert!(t.running());
         t.hear(Piece::Text("Доб".into()));
         t.hear(Piece::Text("рый день".into()));
@@ -102,8 +141,19 @@ mod tests {
     }
 
     #[test]
+    fn sources_become_links() {
+        let answer = "Ищу в интернете: курс\n\n512,4 тенге\n\nИсточники:\nБанк\nhttps://www.bank.kz/usd?x=1\nОбман\njavascript:alert(1)";
+        let (text, list) = sources(answer);
+        assert_eq!((text, list), ("Ищу в интернете: курс\n\n512,4 тенге", vec![("Банк", "https://www.bank.kz/usd?x=1")]));
+        assert_eq!(site("https://www.bank.kz/usd?x=1"), "bank.kz");
+        assert_eq!(sources("Просто ответ"), ("Просто ответ", vec![]));
+        assert_eq!(read("short=1 web=0"), Some(Settings { short: true, web: false }));
+        assert_eq!(read(""), None);
+    }
+
+    #[test]
     fn broken_answer_says_so() {
-        let (mut t, _task) = Talk::start("Привет".into());
+        let (mut t, _task) = Talk::start("Привет".into(), false);
         t.hear(Piece::Text("Доб".into()));
         t.hear(Piece::End(Err("Ответ оборвался")));
         assert_eq!((t.answer.as_str(), t.error), ("Доб", Some("Ответ оборвался")));

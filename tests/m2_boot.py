@@ -362,13 +362,13 @@ def loudness(said: str) -> int:
 
 def rights(vm: Machine) -> None:
     """M4: ИИ просит, служба прав решает, человек отвечает на экране доверия."""
-    for name in ("agos-journal", "agos-broker", "agos-tools", "agos-trust", "agos-agent"):
+    for name in ("agos-journal", "agos-broker", "agos-tools", "agos-trust", "agos-agent", "agos-search"):
         status = vm.ok(f"grep -E '^(Uid|CapEff)' /proc/$(pidof {name})/status; echo user $(id -u {name})")
         uid = status.split("user ")[1].strip()
         assert uid != "0" and f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}" in status and "CapEff:\t0000000000000000" in status, f"{name}: {status}"
     # Ответить за человека или позвать инструмент мимо службы прав некому.
     for who in ("agos", "agos-agent", "agos-llm"):
-        for name in ("trust", "tools"):
+        for name in ("trust", "tools", "search"):
             vm.refused(f"su -s /bin/sh {who} -c 'test -w /run/agos/{name}.sock'")
     vm.refused("su -s /bin/sh agos-agent -c agos-log")
 
