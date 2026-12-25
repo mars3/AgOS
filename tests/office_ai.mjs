@@ -2,7 +2,13 @@
 // node tests/office_ai.mjs           только разбор, без модели
 // node tests/office_ai.mjs <адрес>   ещё и ответы настоящей модели
 import assert from 'node:assert/strict'
-import { formula, intentOf, ownStep, toHtml } from '../apps/genoffice/add/packages/agent-core/src/agos-own.ts'
+import { registerHooks } from 'node:module'
+
+// В программе эти файлы собирает vite, поэтому пути в них без окончания.
+registerHooks({ resolve: (path, context, next) => next(path.startsWith('./agos-') ? `${path}.ts` : path, context) })
+const src = '../apps/genoffice/add/packages/agent-core/src'
+const { intentOf, named, ownStep, toHtml } = await import(`${src}/agos-own.ts`)
+const { formula } = await import(`${src}/agos-sheet.ts`)
 
 const tools = (...names) => names.map((name) => ({ name, description: '', inputSchema: {} }))
 const DOCS = tools('read_blocks', 'insert_content', 'replace_blocks', 'replace_selection', 'apply_ops')
@@ -19,6 +25,7 @@ const paper = [
   ['p', 'Предлагаем нанять ещё одного водителя.'],
 ]
 const chars = paper.reduce((n, [, t]) => n + t.length, 0)
+let now = paper
 const docs = (list = paper, tail = 'No selection; cursor is in block 0') =>
   `Document block list:\nThe document has ${list.length} blocks, listed below (index|type|content preview):\n${list.map(([k, t], i) => `${i}|${k}|${t.slice(0, 60)}…`).join('\n')}\nFull-text stats: words 48, characters (no spaces) 250, characters (with spaces) ${list.reduce((n, [, t]) => n + t.length, 0)}\n${tail}`
 const html = (list) => list.map(([k, t]) => `<${k}>${t}</${k}>`).join('\n')
@@ -37,7 +44,7 @@ const notes = `## Document state\n3 top-level blocks:\n\n0 | h1 | Заметки
 const letter = 'Договор аренды. Арендатор платит 200000 тенге в месяц до 5 числа. Договор действует до 31 декабря 2027 года. За просрочку пеня 0,5 процента в день.'
 
 function run(name, input) {
-  if (name === 'read_blocks') return 'startIndex' in input ? '# Заметки\n\nКупить молоко и хлеб.\n\nПозвонить Асель в пятницу.' : html(paper.slice(input.startBlockIndex, input.endBlockIndex + 1))
+  if (name === 'read_blocks') return 'startIndex' in input ? '# Заметки\n\nКупить молоко и хлеб.\n\nПозвонить Асель в пятницу.' : html(now.slice(input.startBlockIndex, input.endBlockIndex + 1))
   if (name === 'read_range') return `Read metadata: requested range ${input.range}.\n\tA\tB\tC\n${rows.map((r, i) => `${i + 1}\t${r.join('\t')}`).join('\n')}`
   if (name === 'aggregate_range') return stats(input.range[0])
   if (name === 'read_pages') return `[Page 1]\n${letter}`
@@ -45,12 +52,12 @@ function run(name, input) {
 
 /** Доводит просьбу до вопроса модели или до готового шага. */
 function open(kit, ask, context) {
+  now = context.includes('Мы палучили') ? [['p', 'Мы палучили ваше писмо и ответем завтра.']] : paper
   const messages = [{ role: 'user', text: `${ask}\n\n${context}` }]
   for (;;) {
     const step = ownStep('', messages, kit)
-    if (step.kind !== 'call') return step
+    if (step.kind !== 'call' || step.calls.some((c) => !/^(read|aggregate)_/.test(c.name))) return step
     const results = step.calls.map((c, i) => ({ id: `${i}`, name: c.name, output: run(c.name, c.input) }))
-    assert(results.every((r) => r.output), 'до вопроса офис только читает')
     messages.push({ role: 'assistant', text: '', toolCalls: [] }, { role: 'tool', results })
   }
 }
@@ -65,30 +72,49 @@ for (const [ask, want] of [
 assert.equal(formula('=СУММ(B2:B4;C2)'), '=SUM(B2:B4,C2)')
 assert.equal(toHtml('# А\n- б\n- <в>\nг'), '<h1>А</h1><ul><li>б</li><li>&lt;в&gt;</li></ul><p>г</p>')
 
+const kinds = ['заголовок', 'абзац', 'абзац', 'заголовок', 'абзац']
+for (const [ask, want] of [
+  ['Сделай второй абзац короче', [2]], ['Удали последний абзац', [4]], ['Сократи 3-й абзац', [4]], ['Перепиши абзац 1', [1]], ['Убери предпоследний абзац', [2]],
+  ['Переведи заголовок', [0]], ['Переведи все заголовки', [0, 3]], ['Удали десятый абзац', []], ['Сделай этот абзац короче', undefined], ['Исправь ошибки', undefined],
+]) assert.deepEqual(named(ask, kinds), want, ask)
+
 let step = open(DOCS, 'Сделай второй абзац короче', docs())
-assert(step.messages.at(-1).text.includes('[3] абзац 2: Проблемы'))
-assert.deepEqual(step.read('{"changes":[{"n":2,"text":"Раз"},{"n":3,"text":"Два"}]}').calls.map((c) => [c.name, c.input.startBlockIndex, c.input.html]), [['replace_blocks', 2, '<p>Два</p>'], ['replace_blocks', 1, '<p>Раз</p>']])
-assert(step.read('{"changes":[{"n":2,"te').text.startsWith('Не получилось'))
+assert(step.messages.at(-1).text.startsWith('Текст (абзац):\nПроблемы'))
+assert.deepEqual(step.read('{"text":"Раз"}').calls, [{ name: 'replace_blocks', input: { startBlockIndex: 2, endBlockIndex: 2, html: '<p>Раз</p>' } }])
+assert(step.read('{"text":"Ра').text.startsWith('Не получилось'))
+assert.deepEqual(open(DOCS, 'Удали последний абзац', docs()).calls, [{ name: 'apply_ops', input: { ops: [{ op: 'deleteBlocks', target: { blockIndexes: [3] } }] } }])
+step = open(DOCS, 'Сделай тон мягче', docs())
+assert.deepEqual(step.read('{"changes":[{"n":1,"text":"Раз"},{"n":2,"text":"Два"}]}').calls.map((c) => [c.input.startBlockIndex, c.input.html]), [[2, '<p>Два</p>'], [1, '<p>Раз</p>']])
 step = open(DOCS, 'Сделай официальнее', picked)
 assert.deepEqual(step.read('{"text":"задержка <2 дня"}').calls, [{ name: 'replace_selection', input: { html: 'задержка &lt;2 дня' } }])
 step = open(DOCS, 'Напиши объявление', 'The document is currently blank.')
-assert.deepEqual(step.read('{"after":0,"text":"Ура"}').calls, [{ name: 'insert_content', input: { html: '<p>Ура</p>', afterBlockIndex: -1 } }])
+assert.deepEqual(step.read('{"text":"Ура"}').calls, [{ name: 'insert_content', input: { html: '<p>Ура</p>', afterBlockIndex: -1 } }])
 assert.equal(open(DOCS, 'Сделай заголовок красным', docs()).kind, 'say')
 // Длинный документ читается вокруг курсора.
 const long = Array.from({ length: 200 }, (_, i) => ['p', `Абзац ${i}. ${'слово '.repeat(30)}`])
 const first = ownStep('', [{ role: 'user', text: `О чём текст?\n\n${docs(long, 'No selection; cursor is in block 100')}` }], DOCS).calls[0].input
 assert(first.startBlockIndex > 80 && first.startBlockIndex <= 100 && first.endBlockIndex < 130, JSON.stringify(first))
-step = open(SHEETS, 'Посчитай итог', sheet)
-assert(step.messages.at(-1).text.includes('Столбец B: сумма 600000, среднее 200000'), step.messages.at(-1).text)
-assert.deepEqual(step.read('{"cells":[{"address":"A5","value":"Итого"},{"address":"B5","value":"=СУММ(B2:B4)"},{"address":"C5","value":"1 500,5"}]}').calls[0].input.operations, [
-  { op: 'set_cell', sheetId: 'sheet-1', address: 'A5', value: 'Итого' },
-  { op: 'set_formula', sheetId: 'sheet-1', address: 'B5', formula: '=SUM(B2:B4)' },
-  { op: 'set_cell', sheetId: 'sheet-1', address: 'C5', value: 1500.5 },
-])
+const ops = (s) => s.calls.flatMap((c) => c.input.operations).map((o) => (o.address ? `${o.address}=${o.formula ?? o.value}` : `${o.op} ${o.row ?? o.column ?? `${o.range} ${o.byColumn} ${o.order}`}`)).join(' ')
+assert(open(SHEETS, 'Сколько потратили в феврале?', sheet).messages.at(-1).text.includes('Февраль: сумма 645000, среднее 215000, меньше всего 55000 (Реклама), больше всего 470000 (Зарплата)'))
+for (const [ask, want] of [
+  ['Посчитай итог по январю', 'A5=Итого B5==SUM(B2:B4)'],
+  ['Посчитай среднее', 'A5=Среднее B5==AVERAGE(B2:B4) C5==AVERAGE(C2:C4)'],
+  ['Добавь столбец с разницей между февралём и январём', 'D1=Разница D2==C2-B2 D3==C3-B3 D4==C4-B4'],
+  ['Отсортируй по январю по убыванию', 'sort_range A2:C4 B desc'],
+  ['Удали строку с рекламой', 'delete_rows 4'],
+  ['Удали столбец Февраль', 'delete_cols C'],
+]) assert.equal(ops(open(SHEETS, ask, sheet)), want, ask)
+step = open(SHEETS, 'Добавь столбец с налогом 12 процентов от января', sheet)
+assert.equal(ops(step.read('{"title":"Налог","formula":"=B2*0.12"}')), 'D1=Налог D2==B2*0.12 D3==B3*0.12 D4==B4*0.12')
+assert.equal(step.read('{"title":"Налог","formula":"=1"}').kind, 'say')
+step = open(SHEETS, 'Добавь интернет, 15000 в январе', sheet)
+assert.equal(ops(step.read('{"Статья":"Интернет","Январь":15000,"Февраль":null}')), 'A5=Интернет B5=15000')
+step = open(SHEETS, 'Поменяй аренду в январе на 130 000', sheet)
+assert.equal(ops(step.read('{"changes":[{"row":"2. Аренда","column":"B. Январь","value":"130 000"},{"row":"2. Аренда","column":"C. Февраль","value":"120000"}]}')), 'B2=130000')
 step = open(SLIDES, 'Сократи заголовок', deck)
 assert.deepEqual(step.read('{"changes":[{"n":1,"text":"План \\"27\\""}]}').calls[0].input, { slideIndex: 0, code: 'setText("e_2", "План \\"27\\"");' })
 step = open(NOTES, 'Добавь пункт', notes)
-assert.deepEqual(step.read('{"after":3,"text":"Аптека"}').calls[0].input.ops, [{ op: 'insertContent', after: 2, markdown: 'Аптека' }])
+assert.deepEqual(step.read('{"text":"Аптека"}').calls[0].input.ops, [{ op: 'insertContent', after: 2, markdown: 'Аптека' }])
 assert(open(PDF, 'Сколько платить?', 'Current document: "a.pdf", 1 pages; the user is viewing page 1.').messages.at(-1).text.includes('200000'))
 // После правки модель не спрашивают.
 assert.equal(ownStep('', [{ role: 'user', text: 'Сократи' }, { role: 'assistant', text: '', toolCalls: [] }, { role: 'tool', results: [{ id: '1', name: 'replace_blocks', output: 'ok' }] }], DOCS).kind, 'say')
@@ -109,12 +135,15 @@ const cases = [
   [DOCS, 'Переведи заголовок на английский', docs(), (s, c) => { only(0)(s, c); say(/warehouse/i)(s) }],
   [DOCS, 'Удали последний абзац', docs(), only(3)],
   [DOCS, 'Допиши в конец абзац с благодарностью сотрудникам', docs(), (s, c) => { only(3)(s, c); say(/благодар|спасибо/i)(s) }],
+  [DOCS, 'Удали абзац про Алматы', docs(), only(2)],
+  [DOCS, 'Исправь ошибки', docs([['p', 'Мы палучили ваше писмо и ответем завтра.']]), say(/получили ваше письмо и ответим завтра/i)],
   [DOCS, 'Перепиши официально', picked, (s, c) => assert.equal(c[0].name, 'replace_selection')],
   [DOCS, 'Напиши короткое письмо клиенту: доставка задержится на два дня, извинись', 'The document is currently blank.', say(/два дня|2 дня/i)],
   [NOTES, 'Добавь пункт: зайти в аптеку', notes, say(/аптек/i)],
   [NOTES, 'Что мне нужно сделать в пятницу?', notes, say(/асель/i)],
-  [SHEETS, 'Посчитай итог по январю', sheet, cells(/B5==SUM\(B2:B4\)/)],
-  [SHEETS, 'Добавь столбец с разницей между февралём и январём', sheet, cells(/D2==C2-B2/)],
+  [SHEETS, 'Добавь столбец с налогом 12 процентов от января', sheet, cells(/D2==B2\*(0\.12|12\/100)/)],
+  [SHEETS, 'Поменяй аренду в январе на 130000', sheet, cells(/^B2=130000$/)],
+  [SHEETS, 'Составь таблицу: молоко 500 тенге, хлеб 200 тенге', 'Active sheet: Лист1 (id=sheet-1)\nThe active sheet is empty.', cells(/A2=молоко B2=500.* A3=хлеб B3=200/i)],
   [SHEETS, 'На что ушло больше всего денег в январе?', sheet, say(/зарплат/i)],
   [SHEETS, 'Сколько всего потратили в феврале?', sheet, say(/645[\s.,  ]?000/)],
   [SHEETS, 'Запиши в новой строке расходы на интернет: 15000 в январе и 16000 в феврале', sheet, cells(/A5=Интернет.*B5=15000.*C5=16000/i)],
@@ -127,6 +156,7 @@ let bad = 0
 for (const [i, [kit, ask, context, check]] of cases.entries()) {
   if (i % parts !== part) continue
   const s = open(kit, ask, context)
+  assert.equal(s.kind, 'ask', ask)
   const began = Date.now()
   const body = {
     messages: [{ role: 'system', content: s.system }, ...s.messages.map((m) => ({ role: m.role, content: m.text }))],

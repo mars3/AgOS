@@ -8,10 +8,12 @@
  */
 import type { AgentMessage, AgentToolCall, AgentToolDef } from './types'
 
+import { askSheet } from './agos-sheet'
+
 export const OWN_MODEL = 'own'
 
-type Json = Record<string, unknown>
-type Call = { name: string; input: Json }
+export type Json = Record<string, unknown>
+export type Call = { name: string; input: Json }
 
 export type OwnStep =
   /** офис сам вызывает свои функции, модель не спрашивает */
@@ -22,18 +24,17 @@ export type OwnStep =
 
 /** Столько букв документа помещается вместе с ответом. */
 const ROOM = 4000
-const MAX_ROWS = 40
 
-const cut = (s: string, n = ROOM) => (s.length > n ? `${s.slice(0, n)}…` : s)
+export const cut = (s: string, n = ROOM) => (s.length > n ? `${s.slice(0, n)}…` : s)
 
 // Слова просьбы. Начала слов, как в службе ИИ (agent/src/skills.rs).
-const has = (s: string, stems: string) =>
+export const has = (s: string, stems: string) =>
   new RegExp(`(^|[^а-яёa-z])(${stems})`, 'i').test(s.replace(/ё/g, 'е'))
-const INSERT =
+export const INSERT =
   'добав|допиш|допол|продолж|встав|впиш|напиш|напеч|состав|придум|сочин|созда|add |append|write|continue|insert|create|draft'
-const DELETE = 'удал|убер|убра|сотр|вычеркн|delete|remove'
+export const DELETE = 'удал|убер|убра|сотри|стер|очист|вычеркн|delete|remove'
 const REPLACE =
-  'сократ|сокращ|короч|укорот|перепиш|переписа|переформул|перефраз|исправ|поправ|замен|измен|поменя|перевед|перевест|улучш|сдела|упрост|расшир|разверн|офици|вежлив|заполн|отредакт|оформ|посчита|подсчита|вычисл|рассчита|сложи|просумм|запиш|постав|shorten|rewrite|rephrase|fix|correct|replace|change|translate|improve|make |simplify|expand|polish|fill|edit|calculate|compute|sum '
+  'сократ|сокращ|короч|укорот|перепиш|переписа|переформул|перефраз|исправ|поправ|замен|измен|поменя|перевед|перевест|улучш|сдела|упрост|расшир|разверн|офици|вежлив|заполн|отредакт|оформ|посчита|отсорт|упоряд|подсчита|вычисл|рассчита|сложи|просумм|запиш|постав|shorten|rewrite|rephrase|fix|correct|replace|change|translate|improve|make |simplify|expand|polish|fill|edit|calculate|compute|sum '
 /** «Сделай выводы», «какой пункт добавить?»: человек ждёт ответа, а не правки. */
 const TALK = 'сделай вывод|сделай выжим|сделай обзор|какие|какой|какая|какое|как |что |почему|зачем|сколько|кто |где |когда|есть ли|объясн|расскаж|излож|перечисл|назов|найди|проанализ|what|why|how|who|when|where|which|is |are |does |explain|summar|list '
 
@@ -55,7 +56,7 @@ export function intentOf(ask: string): Intent {
   return 'talk'
 }
 
-const BASE =
+export const BASE =
   'Ты помощник в офисной программе AgOS. Отвечай на языке просьбы, коротко и простыми словами. Опирайся только на данный текст, ничего не выдумывай.'
 
 /** Просьба и то, что офис добавил к ней сам. */
@@ -66,21 +67,21 @@ function split(text: string): { ask: string; context: string } {
   return at < 0 ? { ask: text.trim(), context: '' } : { ask: text.slice(0, at).trim(), context: text.slice(at).trim() }
 }
 
-const line = (properties: Json): Json => ({
+export const line = (properties: Json): Json => ({
   type: 'object',
   properties,
   required: Object.keys(properties),
   additionalProperties: false,
 })
-const list = (items: Json, maxItems: number): Json => ({ type: 'array', items, minItems: 1, maxItems })
-const TEXT: Json = { type: 'string', minLength: 1 }
+export const list = (items: Json, maxItems: number): Json => ({ type: 'array', items, minItems: 1, maxItems })
+export const TEXT: Json = { type: 'string', minLength: 1 }
 
 const LONG: OwnStep = {
   kind: 'say',
   text: 'Не получилось: для своей модели это слишком большой кусок. Выделите часть текста и попросите ещё раз или выберите подключённый ИИ.',
 }
 /** Ответ по схеме. Оборванный (не хватило места) разобрать нельзя, и правок по нему нет. */
-function parsed<T>(use: (v: T) => Call[]): (text: string) => OwnStep {
+export function parsed<T>(use: (v: T) => Call[]): (text: string) => OwnStep {
   return (text) => {
     let v: T
     try {
@@ -209,7 +210,46 @@ const MARKDOWN: Paper = {
   }),
 }
 
-function askPaper(paper: Paper, ask: string, before: AgentMessage[], blocks: Block[], part: boolean): OwnStep {
+const ORDINALS = ['перв', 'втор', 'трет', 'четв', 'пят', 'шест', 'седьм', 'восьм', 'девят', 'десят']
+
+/**
+ * О каких кусках просьба: «второй абзац», «последний пункт», «заголовок», «3 абзац».
+ * Считает офис: маленькая модель путает номера и правит соседнее. undefined: в просьбе не сказано.
+ */
+export function named(ask: string, kinds: string[]): number[] | undefined {
+  const s = ask.toLowerCase().replace(/ё/g, 'е')
+  const noun = /(^|[^а-я])(абзац|заголов|пункт|цитат|таблиц)([а-я]*)/.exec(s)
+  if (!noun) return undefined
+  const kind = { абзац: 'абзац', заголов: 'заголовок', пункт: 'пункт', цитат: 'цитата', таблиц: 'таблица' }[noun[2]!]
+  const same = kinds.flatMap((k, i) => (k === kind || (kind === 'пункт' && k === 'список') ? [i] : []))
+  const before = s.slice(Math.max(0, noun.index - 25), noun.index + 1)
+  const near = `${before} ${/^\s*№?\s*\d+/.exec(s.slice(noun.index + noun[0].length))?.[0] ?? ''}`
+  const pick = (i: number | undefined) => (i === undefined ? [] : [i])
+  if (/предпоследн/.test(near)) return pick(same.at(-2))
+  if (/последн/.test(near)) return pick(same.at(-1))
+  const word = ORDINALS.findIndex((o) => new RegExp(`(^|[^а-я])${o}[а-я]*\\s*$`).test(before))
+  const digit = Number(/(\d+)(-?[а-я]{1,2})?\s*$/.exec(near)?.[1] ?? 0)
+  if (word >= 0 || digit) return pick(same[word >= 0 ? word : digit - 1])
+  if (/(все|кажд)[а-я]*\s*$/.test(before)) return same
+  // «Заголовок» без номера это первый; «этот абзац» без выделения угадывать нельзя.
+  return kind === 'заголовок' && /^(ок|ка|ку|ке)?$/.test(noun[3]!) ? same.slice(0, 1) : undefined
+}
+
+/** Маленькой модели «короче» и «переведи» нужно пояснить. */
+function hint(ask: string): string {
+  if (has(ask, 'сократ|сокращ|короч|укорот|shorten')) return ' Оставь главное: новый текст примерно вдвое короче.'
+  if (has(ask, 'перевед|перевест|translate')) return ' Переведи каждое слово, ничего не пропускай.'
+  if (has(ask, 'исправ|поправ|fix|correct')) return ' Исправь ошибки и знаки препинания, остальное не меняй.'
+  return ''
+}
+
+const NOWHERE: OwnStep = { kind: 'say', text: 'Не нашёл это место в документе. Выделите нужный текст и попросите ещё раз.' }
+const FAR: OwnStep = {
+  kind: 'say',
+  text: 'Документ длинный, своя модель видит только его часть. Выделите нужный текст и попросите ещё раз.',
+}
+
+function askPaper(paper: Paper, ask: string, before: AgentMessage[], blocks: Block[], part: boolean, count: number): OwnStep {
   const intent = intentOf(ask)
   const text = shown(blocks)
   const about = part ? 'Часть документа' : 'Документ'
@@ -218,40 +258,55 @@ function askPaper(paper: Paper, ask: string, before: AgentMessage[], blocks: Blo
     const note = part ? ' Ты видишь только часть документа, скажи об этом.' : ''
     return { kind: 'ask', system: BASE + note, messages: user(`${about}:\n${text || '(пусто)'}\n\n${ask}`) }
   }
+  const place = named(ask, blocks.map((b) => b.kind))
+  if (place && part && (intent !== 'insert' || has(ask, 'после'))) return FAR
   if (intent === 'insert' || !blocks.length) {
-    const last = blocks.length
+    const after = has(ask, 'в начал|в самое начал') ? -1 : has(ask, 'после') && place?.length ? blocks[place[0]!]!.to : count - 1
     return {
       kind: 'ask',
-      system: `${BASE} Напиши новый текст для документа по просьбе. text: только новый текст, без пояснений и без того, что в документе уже есть. after: номер куска, после которого его вставить (${last} это конец, 0 это начало).`,
+      system: `${BASE} Напиши новый текст для документа по просьбе. text: только новый текст, без пояснений и без того, что в документе уже есть.`,
       messages: user(`${about}:\n${text || '(пусто)'}\n\nПросьба: ${ask}`),
-      schema: line({ after: { type: 'integer', minimum: 0, maximum: last }, text: TEXT }),
-      read: parsed<{ after: number; text: string }>((v) => [
-        paper.insert(v.after > 0 ? (blocks[Math.min(v.after, last) - 1]?.to ?? -1) : -1, v.text),
-      ]),
+      schema: line({ text: TEXT }),
+      read: parsed<{ text: string }>((v) => [paper.insert(after, v.text)]),
     }
   }
-  const n: Json = { type: 'integer', minimum: 1, maximum: blocks.length }
-  // С конца: номера ещё не изменённых кусков остаются верными.
-  const down = <T extends { n: number }>(v: T[]) =>
-    [...new Map(v.map((c) => [c.n, c])).values()].filter((c) => blocks[c.n - 1]).sort((a, b) => b.n - a.n)
+  if (place && !place.length) return NOWHERE
+  const n = (max: number): Json => ({ type: 'integer', minimum: 1, maximum: max })
   if (intent === 'delete') {
+    // С конца: номера ещё не удалённых кусков остаются верными.
+    if (place) return { kind: 'call', calls: place.reverse().map((i) => paper.remove(blocks[i]!)) }
     return {
       kind: 'ask',
-      system: `${BASE} Выбери, какие куски документа человек просит удалить. n: номер куска в квадратных скобках.`,
+      system: `${BASE} Выбери один кусок документа, который человек просит удалить. n: его номер в квадратных скобках.`,
       messages: user(`${about}:\n${text}\n\nПросьба: ${ask}`),
-      schema: line({ blocks: list(line({ n }), blocks.length) }),
-      read: parsed<{ blocks: { n: number }[] }>((v) => down(v.blocks).map((c) => paper.remove(blocks[c.n - 1]!))),
+      schema: line({ n: n(blocks.length) }),
+      read: parsed<{ n: number }>((v) => (blocks[v.n - 1] ? [paper.remove(blocks[v.n - 1]!)] : [])),
+    }
+  }
+  // Заголовки меняются, только если о них сказано или меняется весь текст.
+  const whole = has(ask, 'перевед|перевест|translate|исправ|fix')
+  const use = place?.map((i) => blocks[i]!) ?? blocks.filter((b) => whole || b.kind !== 'заголовок')
+  if (!use.length) return NOWHERE
+  if (use.length === 1) {
+    const b = use[0]!
+    return {
+      kind: 'ask',
+      system: `${BASE} Перепиши текст по просьбе.${hint(ask)} text: только новый текст, без пояснений.`,
+      messages: user(`Текст (${b.kind}):\n${b.text}\n\nПросьба: ${ask}`),
+      schema: line({ text: TEXT }),
+      read: parsed<{ text: string }>((v) => (v.text.trim() === b.text ? [] : [paper.replace(b, v.text)])),
     }
   }
   return {
     kind: 'ask',
-    system: `${BASE} Перепиши по просьбе куски документа. Верни только те куски, которых касается просьба. n: номер куска в квадратных скобках, text: его новый текст целиком, без номера и пояснений.`,
-    messages: user(`${about}:\n${text}\n\nПросьба: ${ask}`),
-    schema: line({ changes: list(line({ n, text: TEXT }), blocks.length) }),
+    system: `${BASE} Перепиши по просьбе куски документа.${hint(ask)} Верни только те куски, которых касается просьба. n: номер куска в квадратных скобках, text: его новый текст целиком, без номера и пояснений.`,
+    messages: user(`${about}:\n${shown(use)}\n\nПросьба: ${ask}`),
+    schema: line({ changes: list(line({ n: n(use.length), text: TEXT }), use.length) }),
     read: parsed<{ changes: { n: number; text: string }[] }>((v) =>
-      down(v.changes)
-        .filter((c) => c.text.trim() !== blocks[c.n - 1]!.text)
-        .map((c) => paper.replace(blocks[c.n - 1]!, c.text)),
+      [...new Map(v.changes.map((c) => [c.n, c])).values()]
+        .filter((c) => use[c.n - 1] && use[c.n - 1]!.text !== c.text.trim())
+        .sort((a, b) => b.n - a.n)
+        .map((c) => paper.replace(use[c.n - 1]!, c.text)),
     ),
   }
 }
@@ -264,72 +319,6 @@ function range(context: string, count: number): [number, number] {
   const cursor = Number(/cursor is in block (\d+)/.exec(context)?.[1] ?? 0)
   const from = Math.max(0, Math.min(cursor - Math.floor(fit / 3), count - fit))
   return [from, from + fit - 1]
-}
-
-// ---- таблица ----
-
-const letters = (n: number): string => (n > 26 ? letters(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
-const column = (s: string) => [...s].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0)
-const RUSSIAN: Record<string, string> = {
-  СУММ: 'SUM', СРЗНАЧ: 'AVERAGE', МАКС: 'MAX', МИН: 'MIN', СЧЁТ: 'COUNT', СЧЕТ: 'COUNT', ЕСЛИ: 'IF', ОКРУГЛ: 'ROUND',
-}
-export const formula = (s: string) =>
-  s.replace(/[А-ЯЁ]+(?=\()/g, (w) => RUSSIAN[w] ?? w).replace(/;/g, ',').trim()
-
-function askSheet(ask: string, context: string, before: AgentMessage[], results: { name: string; output: string }[]): OwnStep {
-  const sheet = /Active sheet: .*\(id=([^,)]+)/.exec(context)?.[1] ?? ''
-  const area = /data area: ([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?/.exec(context)
-  const right = column(area?.[3] ?? area?.[1] ?? 'A')
-  const bottom = Number(area?.[4] ?? area?.[2] ?? 0)
-  if (!results.length && area) {
-    const rows = Math.min(bottom, MAX_ROWS)
-    const calls: Call[] = [{ name: 'read_range', input: { range: `A1:${letters(Math.min(right, 12))}${rows}` } }]
-    // Складывать модель не умеет, итоги по столбцам считает офис.
-    for (let c = 1; c <= Math.min(right, 8); c += 1)
-      calls.push({ name: 'aggregate_range', input: { range: `${letters(c)}1:${letters(c)}${bottom}`, topValues: 0 } })
-    return { kind: 'call', calls }
-  }
-  const grid = results.find((r) => r.name === 'read_range')?.output.replace(/^Read metadata[^\n]*\n/, '') ?? ''
-  const totals = results
-    .filter((r) => r.name === 'aggregate_range')
-    .flatMap((r) => {
-      const m = /Statistics for ([A-Z]+)\d[\s\S]*numeric cells: (\d+), sum: ([^\s]+), average: ([^\s]+), min: ([^\s]+), max: ([^\s]+)/.exec(r.output)
-      const plain = (s: string) => s.replace(/,(?=\d{3})/g, '').replace(/,$/, '')
-      return m && m[2] !== '0'
-        ? [`Столбец ${m[1]}: сумма ${plain(m[3]!)}, среднее ${plain(m[4]!)}, меньше всего ${plain(m[5]!)}, больше всего ${plain(m[6]!)}`]
-        : []
-    })
-  const table = [
-    `Таблица (сверху буквы столбцов, слева номера строк)${bottom > MAX_ROWS ? `, показаны первые ${MAX_ROWS} строк из ${bottom}` : ''}:`,
-    cut(grid) || '(пусто)',
-    ...(totals.length ? ['Посчитано по всей таблице:', ...totals] : []),
-  ].join('\n')
-  if (intentOf(ask) === 'talk')
-    return {
-      kind: 'ask',
-      system: `${BASE} Сам не складывай и не считай: бери готовые числа из «Посчитано».`,
-      messages: [...before, { role: 'user', text: `${table}\n\n${ask}` }],
-    }
-  const free = `Первая свободная строка: ${bottom + 1}. Первый свободный столбец: ${letters(area ? right + 1 : 1)}.`
-  return {
-    kind: 'ask',
-    system: `${BASE} Ты меняешь таблицу. Верни ячейки, которые нужно записать: address это буква столбца и номер строки, value это текст, число или формула. Всё, что можно посчитать, пиши формулой с английскими именами: =SUM(B2:B4), =AVERAGE(B2:B4), =C2-B2. Рядом с новым числом подпиши, что это. Не трогай ячейки, о которых не просили. Пустое value очищает ячейку.`,
-    messages: [...before, { role: 'user', text: `${table}\n${free}\n\nПросьба: ${ask}` }],
-    schema: line({
-      cells: list(line({ address: { type: 'string', pattern: '^[A-Z]{1,2}[1-9][0-9]{0,4}$' }, value: { type: 'string' } }), 60),
-    }),
-    read: parsed<{ cells: { address: string; value: string }[] }>((v) => {
-      const operations = v.cells.map(({ address, value }) => {
-        const s = value.trim()
-        const at = { sheetId: sheet, address }
-        if (s.startsWith('=')) return { op: 'set_formula', ...at, formula: formula(s) }
-        if (!s) return { op: 'clear_cell', ...at }
-        const number = /^-?\d[\d\s]*([.,]\d+)?$/.test(s) ? Number(s.replace(/\s/g, '').replace(',', '.')) : Number.NaN
-        return { op: 'set_cell', ...at, value: Number.isNaN(number) ? s : number }
-      })
-      return [{ name: 'propose_operations', input: { operations, summary: cut(ask, 80) } }]
-    }),
-  }
 }
 
 // ---- презентация ----
@@ -347,7 +336,8 @@ function askSlides(ask: string, context: string, before: AgentMessage[]): OwnSte
   }
   const selected = items.filter((i) => i.slide === now - 1 && picked.includes(i.el))
   const intent = intentOf(ask)
-  const near = selected.length ? selected : items.filter((i) => i.slide === now - 1)
+  const here = items.filter((i) => i.slide === now - 1)
+  const near = selected.length ? selected : has(ask, 'заголовок|заголовка|название|title') ? here.slice(0, 1) : here
   const use = intent === 'talk' ? items : near
   let page = -1
   const text = cut(
@@ -364,7 +354,7 @@ function askSlides(ask: string, context: string, before: AgentMessage[]): OwnSte
     return { kind: 'ask', system: BASE, messages: user(`Презентация:\n${text || '(пусто)'}\n\n${ask}`) }
   return {
     kind: 'ask',
-    system: `${BASE} Перепиши по просьбе надписи на слайде. Надписи короткие. n: номер надписи в квадратных скобках, text: её новый текст целиком. Верни только те, которых касается просьба.`,
+    system: `${BASE} Перепиши по просьбе надписи на слайде.${hint(ask)} Надписи короткие. n: номер надписи в квадратных скобках, text: её новый текст целиком. Верни только те, которых касается просьба.`,
     messages: user(`${text}\n\nПросьба: ${ask}`),
     schema: line({ changes: list(line({ n: { type: 'integer', minimum: 1, maximum: use.length }, text: TEXT }), use.length) }),
     read: parsed<{ changes: { n: number; text: string }[] }>((v) => {
@@ -402,7 +392,7 @@ function done(results: { output: string }[]): OwnStep {
 }
 
 export function ownStep(system: string, messages: AgentMessage[], tools: AgentToolDef[]): OwnStep {
-  const at = messages.findLastIndex((m) => m.role === 'user')
+  const at = messages.map((m) => m.role).lastIndexOf('user')
   const last = messages[at]
   if (last?.role !== 'user') return { kind: 'say', text: 'Напишите, что сделать.' }
   // Просьбы без функций (мастер текстов, доска) офис составил сам, у них свои правила.
@@ -420,7 +410,7 @@ export function ownStep(system: string, messages: AgentMessage[], tools: AgentTo
   if (edits.length) return done(edits)
 
   const tool = (name: string) => tools.some((t) => t.name === name)
-  if (tool('propose_operations')) return askSheet(ask, context, before, results)
+  if (tool('propose_operations')) return askSheet(ask, context, before, results, intentOf(ask) === 'talk')
   if (tool('execute_slide_script')) return askSlides(ask, context, before)
 
   if (tool('replace_blocks') || tool('read_frontmatter')) {
@@ -443,11 +433,11 @@ export function ownStep(system: string, messages: AgentMessage[], tools: AgentTo
         const blocks = words !== undefined && intent === 'talk'
           ? [{ from, to, kind: 'текст', text: words }]
           : htmlBlocks(sel[4]!, from, to - from + 1)
-        return askPaper(paper, ask, before, blocks, false)
+        return askPaper(paper, ask, before, blocks, false, to + 1)
       }
     }
     const count = Number(/^(?:The document has )?(\d+) (?:top-level )?blocks/m.exec(context)?.[1] ?? 0)
-    if (!count) return askPaper(paper, ask, before, [], false)
+    if (!count) return askPaper(paper, ask, before, [], false, 0)
     const [from, to] = range(context, count)
     const read = results.find((r) => r.name === 'read_blocks')
     if (!read)
@@ -459,7 +449,7 @@ export function ownStep(system: string, messages: AgentMessage[], tools: AgentTo
     let room = ROOM * 1.2
     const fit = blocks.filter((b) => (room -= b.text.length) > 0)
     if (!fit.length) fit.push({ ...blocks[0]!, text: cut(blocks[0]!.text) })
-    return askPaper(paper, ask, before, fit, fit.length < blocks.length || to - from + 1 < count)
+    return askPaper(paper, ask, before, fit, fit.length < blocks.length || to - from + 1 < count, count)
   }
 
   if (tool('read_pages')) {
