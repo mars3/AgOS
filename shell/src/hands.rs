@@ -18,6 +18,8 @@ type Res<T> = Result<T, String>;
 /// Зависшее приложение не должно держать ИИ.
 const ANSWER: Duration = Duration::from_millis(1500);
 const PATIENCE: Duration = Duration::from_secs(4);
+/// Служба инструментов ждёт ответа 12 секунд, вместе с самим нажатием надо успеть.
+const SETTLE: Duration = Duration::from_secs(4);
 const MANY: usize = 400;
 const SHOWN: usize = 12;
 
@@ -25,6 +27,7 @@ const SHOWN: usize = 12;
 const ACTIVE: u32 = 1;
 const EDITABLE: u32 = 7;
 const ENABLED: u32 = 8;
+const FOCUSABLE: u32 = 11;
 const FOCUSED: u32 = 12;
 const SENSITIVE: u32 = 24;
 const SHOWING: u32 = 25;
@@ -55,7 +58,7 @@ struct App {
 struct Last {
     count: u64,
     /// Номер для службы инструментов.
-    kept: HashMap<String, (String, Found)>,
+    kept: HashMap<String, (String, Found, Instant)>,
     /// Пронумерованный список и приложение, из которого он.
     listed: (String, Vec<Found>),
     /// Поле, куда писали последним.
@@ -199,7 +202,7 @@ impl App {
             }
             l.count += 1;
             let id = format!("{}#{}", self.id, l.count);
-            l.kept.insert(id.clone(), (self.id, f));
+            l.kept.insert(id.clone(), (self.id, f, Instant::now()));
             id
         })
     }
@@ -281,17 +284,110 @@ pub fn find(said: &str) -> Res<String> {
     Ok(format!("{}\t{kind}\t{name}", app.keep(f)))
 }
 
+/// Почему найденное раньше сейчас трогать нельзя.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Changed {
+    Name,
+    Role,
+    Hidden,
+    Gone,
+    Silent,
+}
+
+impl Changed {
+    fn say(&self) -> &'static str {
+        match self {
+            Changed::Name => "На экране уже другое: название сменилось. Ничего не трогаю",
+            Changed::Role => "На экране уже другое: на этом месте не то, что было. Ничего не трогаю",
+            Changed::Hidden => "Этого больше не видно на экране, ничего не трогаю",
+            Changed::Gone => "Этого больше нет на экране, ничего не трогаю",
+            Changed::Silent => "Приложение не отвечает, ничего не трогаю",
+        }
+    }
+}
+
+/// Пока вопрос закрывал экран, приложение могло замереть, поэтому молчанию и невидимости даём время.
+/// Другое название или вид окончательны: это подмена, ждать нечего. Сверяется всё сразу и каждый раз заново.
+fn settle(patience: Duration, check: impl Fn() -> Result<(), Changed>) -> Result<(), Changed> {
+    let start = Instant::now();
+    let mut waited = None;
+    loop {
+        match check() {
+            Ok(()) => {
+                if let Some(why) = waited {
+                    eprintln!("руки: приложение пришло в себя за {} мс, было {why:?}", start.elapsed().as_millis());
+                }
+                return Ok(());
+            }
+            Err(why) if matches!(why, Changed::Name | Changed::Role) || start.elapsed() >= patience => {
+                eprintln!("руки: отказ через {} мс, {why:?}", start.elapsed().as_millis());
+                return Err(why);
+            }
+            Err(why) => waited = Some(why),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn kept(id: &str) -> Res<(App, Found)> {
-    let gone = || "На экране уже другое, нажимать не стал".to_string();
-    let (app, f) = last(|l| l.kept.remove(id)).ok_or_else(gone)?;
+    let (app, f, since) = last(|l| l.kept.remove(id)).ok_or("Эта просьба уже устарела, повторите её")?;
     let app = App::open(&app)?;
-    // Пока человек думал, страница могла подставить на это место другое.
-    let same = app.name(&f.place).is_ok_and(|n| n == f.name) && app.role(&f.place).is_ok_and(|r| r == f.role) && app.state(&f.place).is_ok_and(|s| has(s, SHOWING));
-    if same { Ok((app, f)) } else { Err(gone()) }
+    app.unchanged(&f, SETTLE)?;
+    // Человек думал над вопросом, и вопрос закрывал окно.
+    if app.id == "agos-browser" && since.elapsed() > Duration::from_secs(1) {
+        app.fresh(&f)?;
+        app.unchanged(&f, Duration::ZERO)?;
+    }
+    Ok((app, f))
+}
+
+impl App {
+    /// Пока человек думал, страница могла подставить на это место другое.
+    fn unchanged(&self, f: &Found, patience: Duration) -> Res<()> {
+        let failed = |e: zbus::Error| if matches!(e, zbus::Error::MethodError(..)) { Changed::Gone } else { Changed::Silent };
+        let check = || {
+            let (name, role, state) = (self.name(&f.place).map_err(failed)?, self.role(&f.place).map_err(failed)?, self.state(&f.place).map_err(failed)?);
+            match () {
+                () if name != f.name => Err(Changed::Name),
+                () if role != f.role => Err(Changed::Role),
+                () if !has(state, SHOWING) => Err(Changed::Hidden),
+                () => Ok(()),
+            }
+        };
+        Ok(settle(patience, check).map_err(|why| why.say())?)
+    }
+
+    /// Закрытое окно браузер не обновляет: сразу после вопроса он ещё называет кнопку по-старому,
+    /// хотя на странице уже другая. Новые названия он сообщает раньше, чем новый курсор, поэтому
+    /// переставляем курсор и ждём, пока он появится.
+    fn fresh(&self, f: &Found) -> Res<()> {
+        let stale = |_| Changed::Silent.say().to_string();
+        let focus = |place: &Place| self.at(place, "org.a11y.atspi.Component").and_then(|p| p.call::<_, _, bool>("GrabFocus", &()));
+        let focused = || self.state(&f.place).is_ok_and(|s| has(s, FOCUSED));
+        let state = self.state(&f.place).map_err(stale)?;
+        if !has(state, FOCUSABLE) {
+            std::thread::sleep(Duration::from_secs(1));
+            return Ok(());
+        }
+        if has(state, FOCUSED) {
+            let page = self.frames().map_err(stale)?.iter().find_map(|w| self.matches(w, &[PAGE], SHOWING).ok()?.into_iter().next());
+            focus(&page.ok_or_else(|| Changed::Silent.say().to_string())?).map_err(stale)?;
+            if !soon(|| !focused()) {
+                return Err(Changed::Silent.say().into());
+            }
+        }
+        focus(&f.place).map_err(stale)?;
+        if soon(focused) { Ok(()) } else { Err(Changed::Silent.say().into()) }
+    }
 }
 
 pub fn press(id: &str) -> Res<String> {
+    let start = Instant::now();
     let (app, f) = kept(id)?;
+    // Служба инструментов скоро перестанет ждать. Нажать после её отказа хуже, чем не нажать.
+    if start.elapsed() > Duration::from_secs(9) {
+        return Err(Changed::Silent.say().into());
+    }
     let done: bool = app.at(&f.place, "org.a11y.atspi.Action").and_then(|p| p.call("DoAction", &(0i32,))).map_err(|_| "Приложение не дало это нажать")?;
     if done { Ok(f.name) } else { Err("Приложение не дало это нажать".into()) }
 }
@@ -394,6 +490,26 @@ mod tests {
         ] {
             assert_eq!(fit(name, said), want, "{name} / {said}");
         }
+    }
+
+    #[test]
+    fn a_pause_is_waited_out_but_a_swap_is_not() {
+        let turn = std::cell::Cell::new(0);
+        let play = |answers: &'static [Option<Changed>]| {
+            turn.set(0);
+            let got = settle(Duration::from_millis(250), || {
+                let now = answers[turn.get().min(answers.len() - 1)];
+                turn.set(turn.get() + 1);
+                now.map_or(Ok(()), Err)
+            });
+            (got, turn.get())
+        };
+        assert_eq!(play(&[None]), (Ok(()), 1));
+        assert_eq!(play(&[Some(Changed::Silent), Some(Changed::Hidden), None]), (Ok(()), 3));
+        // Прежнее название после подмены уже не поможет.
+        assert_eq!(play(&[Some(Changed::Name), None]), (Err(Changed::Name), 1));
+        assert_eq!(play(&[Some(Changed::Hidden), Some(Changed::Role), None]), (Err(Changed::Role), 2));
+        assert_eq!(play(&[Some(Changed::Hidden)]).0, Err(Changed::Hidden));
     }
 
     #[test]

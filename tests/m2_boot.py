@@ -689,6 +689,8 @@ def hands(vm: Machine) -> None:
         vm.monitor("screendump /work/scrolled.ppm")
     finally:
         server.shutdown()
+        # Почему нажатие ждало или не состоялось.
+        print(vm.run("grep руки: /run/user/1000/desktop.log")[1])
 
     said = alone(vm, "Напомни через минуту выключить плиту")
     assert "Готово. Зазвонит" in said, said
