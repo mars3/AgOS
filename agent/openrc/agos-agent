@@ -10,9 +10,11 @@ respawn_max=5
 depend() {
 	need localmount
 	# Без службы прав ИИ отвечает на вопросы, но ничего не делает.
-	after agos-llm agos-broker
+	after agos-llm agos-broker agos-search
 }
 
 start_pre() {
 	checkpath -d -m 0755 /run/agos
+	# Настройки ответов: короткие ответы и поиск в интернете.
+	checkpath -d -m 0755 -o agos-agent:agos-agent /var/agos/ai
 }

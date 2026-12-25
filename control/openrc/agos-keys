@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# Клавиши для ИИ: листать, назад, вкладки. Enter, Esc и мыши на этой клавиатуре нет.
+
+name="Клавиши для ИИ"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-keys
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need localmount
+	after udev-settle
+}
+
+start_pre() {
+	checkpath -d -m 0755 /run/agos
+	modprobe -q uinput
+	return 0
+}

@@ -29,6 +29,9 @@ pref("browser.tabs.unloadOnLowMemory", true);
 // Дополнения человека по-прежнему ставятся только с подписью.
 pref("extensions.langpacks.signatures.required", false);
 
+// Озвучки в системе пока нет: не сообщать об этом на каждом сайте.
+pref("media.webspeech.synth.dont_notify_on_error", true);
+
 // Плитки новой вкладки: без рекламы и без ссылок на магазин дополнений.
 pref("browser.topsites.useRemoteSetting", false);
 pref("browser.newtabpage.activity-stream.default.sites", "https://ru.wikipedia.org/,https://www.youtube.com/,https://www.openstreetmap.org/");

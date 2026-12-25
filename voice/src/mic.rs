@@ -3,6 +3,7 @@
 use crate::wire::{MAX_SAMPLES, samples};
 use std::io::{self, Read};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 /// `arecord` из alsa-utils. Он работает и с голым ALSA, и поверх PipeWire.
@@ -10,7 +11,8 @@ pub const COMMAND: &[&str] = &["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r
 
 pub struct Mic {
     child: Child,
-    reader: Option<JoinHandle<Vec<u8>>>,
+    heard: Arc<Mutex<Vec<u8>>>,
+    reader: Option<JoinHandle<()>>,
 }
 
 impl Mic {
@@ -23,20 +25,32 @@ impl Mic {
             .stderr(Stdio::null())
             .spawn()?;
         let out = child.stdout.take().expect("вывод перенаправлен");
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let to = heard.clone();
         let reader = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
             // Больше предела не читаем: запись остановится сама.
-            let _ = out.take(MAX_SAMPLES as u64 * 2).read_to_end(&mut bytes);
-            bytes
+            let mut out = out.take(MAX_SAMPLES as u64 * 2);
+            let mut part = [0; 4096];
+            while let Ok(n @ 1..) = out.read(&mut part) {
+                to.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&part[..n]);
+            }
         });
-        Ok(Mic { child, reader: Some(reader) })
+        Ok(Mic { child, heard, reader: Some(reader) })
+    }
+
+    /// Записанное после первых `from` отсчётов.
+    pub fn since(&self, from: usize) -> Vec<i16> {
+        let all = self.heard.lock().unwrap_or_else(|e| e.into_inner());
+        samples(all.get(from * 2..all.len() & !1).unwrap_or_default())
     }
 
     /// Закрывает микрофон и отдаёт записанное. Пусто, если микрофона нет.
     pub fn finish(mut self) -> Vec<i16> {
         self.close();
-        let bytes = self.reader.take().and_then(|r| r.join().ok()).unwrap_or_default();
-        samples(&bytes)
+        if let Some(r) = self.reader.take() {
+            let _ = r.join();
+        }
+        self.since(0)
     }
 
     fn close(&mut self) {

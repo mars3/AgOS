@@ -73,7 +73,27 @@ grim "$out/deleted.png"
 press_until "файлы вернулись из корзины" "wtype -M ctrl z -m ctrl" test -f Бюджет.csv
 [ "$(cat Бюджет.csv)" = "1;2;3" ] || fail "файл вернулся другим"
 kill -0 $app || fail "программа закрылась"
+# Архив открывается как папка, файл из него открывает программа из mimeapps.list.
+# Пробел на песне запускает проигрыватель. Вместо программ здесь записки о том, что им передали.
+mkdir -p "$HOME/.local/share/applications" "$HOME/Архив" "$HOME/Песня" "$HOME/внутри"
+for name in editor player; do
+	printf '#!/bin/sh\ncp "$1" "%s"\n' "$HOME/$name.got" > "$HOME/$name"
+	chmod +x "$HOME/$name"
+	printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s %%f\n' "$name" "$HOME/$name" > "$HOME/.local/share/applications/agos-$name.desktop"
+done
+echo "из архива" > "$HOME/внутри/текст.txt"
+tar -C "$HOME/внутри" -czf "$HOME/Архив/архив.tar.gz" .
+echo "звук" > "$HOME/Песня/песня.mp3"
+agos-files "$HOME/Архив" >> "$log" 2>&1
+sleep 2
+wtype -M ctrl a -m ctrl; sleep 0.5; wtype -k Return
+sleep 2
+grim "$out/archive.png"
+press_until "файл из архива открыт" "wtype -M ctrl a -m ctrl; sleep 0.5; wtype -k Return" cmp "$HOME/внутри/текст.txt" "$HOME/editor.got"
+agos-files "$HOME/Песня" >> "$log" 2>&1
+sleep 2
+press_until "пробел запустил проигрыватель" "wtype -M ctrl a -m ctrl; sleep 0.5; wtype -k space" cmp "$HOME/Песня/песня.mp3" "$HOME/player.got"
 # Одно окно на все запуски.
 # (--directlook: окно быстрого просмотра, его держит наготове первая копия)
 [ "$(pgrep -ax rustyfiles | grep -vc directlook)" = 1 ] || fail "открылась вторая копия программы"
-echo "files-ui: хорошо. Открывается, удаляет в корзину и возвращает"
+echo "files-ui: хорошо. Открывается, удаляет в корзину и возвращает, заходит в архив, по пробелу играет"
