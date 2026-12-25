@@ -368,8 +368,59 @@ index 6d9b28e..89d38c7 100644
    // resource watchdog: a renderer that stays hot for minutes gets diagnostics
    // recorded and the user an offer to close the document (headless exports
    // are short-lived and unattended)
+diff --git a/apps/shell/src/renderer/src/AppFrame.tsx b/apps/shell/src/renderer/src/AppFrame.tsx
+index 2ada85d..4a1737b 100644
+--- a/apps/shell/src/renderer/src/AppFrame.tsx
++++ b/apps/shell/src/renderer/src/AppFrame.tsx
+@@ -1,7 +1,6 @@
+ import { useEffect, useState } from 'react'
+ import { Home } from './Home'
+ import { Onboarding } from './Onboarding'
+-import { StarPromptCard } from './StarPromptCard'
+ import { TabBar } from './TabBar'
+ 
+ interface AppFrameProps {
+@@ -12,7 +11,6 @@ interface AppFrameProps {
+ export function AppFrame({ initialOnboardingSeen }: AppFrameProps) {
+   const [homeActive, setHomeActive] = useState(true)
+   const [showOnboarding, setShowOnboarding] = useState(!initialOnboardingSeen)
+-  const [starPromptDocOpens, setStarPromptDocOpens] = useState<number | null>(null)
+ 
+   useEffect(() => {
+     const applyTabs = (tabs: Awaited<ReturnType<typeof window.aiOfficeTabs.list>>) => {
+@@ -23,20 +21,6 @@ export function AppFrame({ initialOnboardingSeen }: AppFrameProps) {
+     return window.aiOfficeTabs.onChanged(applyTabs)
+   }, [])
+ 
+-  // The "star us" invitation is decided (and counted as shown) by the main
+-  // process; ask once per session, and never while onboarding is up — a
+-  // first-run user can't have met the value threshold anyway.
+-  useEffect(() => {
+-    if (showOnboarding) return
+-    let alive = true
+-    void window.aiOffice.starPromptShouldShow?.().then((result) => {
+-      if (alive && result.show) setStarPromptDocOpens(result.docOpens)
+-    })
+-    return () => {
+-      alive = false
+-    }
+-  }, [showOnboarding])
+-
+   // The update card is a window of its own and would land on top of the
+   // guide; the main process keeps it back for as long as the guide is on
+   // screen, and brings it out once the guide is finished or skipped.
+@@ -67,9 +51,6 @@ export function AppFrame({ initialOnboardingSeen }: AppFrameProps) {
+       {/* editor WebContentsViews paint above ALL shell DOM, so the overlay only
+        * renders while the home tab is active — it comes back when home does */}
+       {showOnboarding && homeActive && <Onboarding onDone={finishOnboarding} />}
+-      {starPromptDocOpens !== null && !showOnboarding && homeActive && (
+-        <StarPromptCard docOpens={starPromptDocOpens} onClose={() => setStarPromptDocOpens(null)} />
+-      )}
+     </div>
+   )
+ }
 diff --git a/apps/shell/src/renderer/src/Home.tsx b/apps/shell/src/renderer/src/Home.tsx
-index 42bb84d..9ad3856 100644
+index 42bb84d..4748383 100644
 --- a/apps/shell/src/renderer/src/Home.tsx
 +++ b/apps/shell/src/renderer/src/Home.tsx
 @@ -6,7 +6,6 @@ import type {
@@ -380,7 +431,27 @@ index 42bb84d..9ad3856 100644
  import { KbAskPanel } from './KbAskPanel'
  import { FileBadge } from './file-badge'
  import { placeFolderMenu } from './folder-menu-position'
-@@ -1027,60 +1026,14 @@ function AccountEntry({
+@@ -816,19 +815,6 @@ function AccountEntry({
+     }
+   }, [])
+ 
+-  // the skill state is a few file reads; re-probe after the modal closes so an
+-  // update done inside it clears the dot
+-  useEffect(() => {
+-    if (settingsOpen) return
+-    let alive = true
+-    void window.aiOfficeIntegrations?.status().then((st) => {
+-      if (alive) setSkillUpdate(skillUpdateDue(st))
+-    })
+-    return () => {
+-      alive = false
+-    }
+-  }, [settingsOpen])
+-
+   // login progress pushed from main (gsk login CLI output)
+   useEffect(() => {
+     const off = window.aiOffice.onAccountLogin?.((ev) => {
+@@ -1027,60 +1013,14 @@ function AccountEntry({
          onClick={handleClick}
          aria-haspopup="dialog"
          aria-expanded={settingsOpen}
@@ -446,7 +517,7 @@ index 42bb84d..9ad3856 100644
          </span>
          <svg
            className="account-chevron"
-@@ -3466,7 +3419,7 @@ export function Home() {
+@@ -3466,7 +3406,7 @@ export function Home() {
          style={sidebarWidth === null ? undefined : { width: sidebarWidth }}
        >
          <div className="sidebar-logo">
@@ -455,7 +526,7 @@ index 42bb84d..9ad3856 100644
          </div>
          <nav className="sidebar-nav">
            <button
-@@ -3502,33 +3455,6 @@ export function Home() {
+@@ -3502,33 +3442,6 @@ export function Home() {
              <span className="nav-label">{t('navStarred')}</span>
              <span className="nav-count">{navCounts.starred}</span>
            </button>
