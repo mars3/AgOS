@@ -44,7 +44,8 @@ no() { ! "$@"; }
 wtype -s 200000 -k Shift_L &
 docs=$HOME/Документы
 
-agos-player "$HOME/Видео/Поездка.mp4" > /tmp/player.log 2>&1 &
+ls -l "$HOME" "$HOME/Видео"
+sh -x /usr/bin/agos-player "$HOME/Видео/Поездка.mp4" > /tmp/player.log 2>&1 &
 sleep 5
 check "окно проигрывателя" sh -c 'wlrctl toplevel list | grep "^agos-player: Поездка в Алматы"'
 p=$(pgrep -x mpv)
@@ -59,6 +60,7 @@ check "проигрыватель один" [ "$(pgrep -xc mpv)" = 1 ]
 check "место в видео запомнено" sh -c 'grep -hq "^start=" "$HOME"/.local/state/agos-player/*'
 agos-player "$HOME/Видео/Сломан.mkv" > /tmp/player3.log 2>&1 &
 shot 3-broken 3
+check "вместо сломанного файла не включился другой" sh -c 'wlrctl toplevel list | grep "^agos-player: Видео и музыка"'
 pkill -x mpv
 cat /tmp/player.log | tr '\r' '\n' | grep -v '^A' | head -30
 check "все настройки mpv понятны" no grep -q 'rror parsing\|failed\. *$\|not found' /tmp/player.log
@@ -70,11 +72,9 @@ sleep 2
 check "второй файл во вкладке того же окна" [ "$(wlrctl toplevel list | grep -c '^agos-editor: ')" = 1 ]
 agos-editor "$docs/заметка.txt" >> /tmp/editor.log 2>&1
 sleep 1
-wtype -M ctrl -k End -m ctrl; sleep 0.5; wtype "Купить билеты"; sleep 0.5; wtype -M ctrl s -m ctrl
-shot 4-editor 2
-check "текст сохранён" grep -q "Купить билеты" "$docs/заметка.txt"
-wtype -M ctrl f -m ctrl; shot 5-search 1; wtype -k Escape
-wtype -M alt -k f -m alt; shot 6-menu 1; wtype -k Escape -k Escape
+wtype "Купить билеты"; shot 4-editor 2
+check "текст набирается" sh -c 'wlrctl toplevel list | grep -q "^agos-editor: [*]заметка.txt"'
+# Сочетания клавиш от wtype Mousepad не принимает. Ctrl+S проверяет tests/m2_boot.py клавиатурой виртуальной машины.
 cat /tmp/editor.log
 pkill -x mousepad
 

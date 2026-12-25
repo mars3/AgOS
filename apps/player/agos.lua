@@ -233,14 +233,17 @@ mp.add_forced_key_binding("MBTN_LEFT_DBL", "agos-double", function()
     if y < H - BAR then mp.command("cycle fullscreen") end
 end)
 
-local opening = ""
+local opening, asked = "", nil
 mp.register_event("start-file", function()
     failed = false
     opening = (mp.get_property("path") or ""):match("[^/]*$")
+    asked = asked or opening
     redraw()
 end)
 mp.register_event("end-file", function(e)
-    if e.reason == "error" then
+    -- Не открылся файл, который выбрал человек: говорим об этом, а не включаем следующий.
+    if e.reason == "error" and opening == asked then
+        mp.command("stop keep-playlist")
         failed = opening
         redraw()
     end

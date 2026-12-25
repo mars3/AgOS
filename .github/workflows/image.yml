@@ -57,7 +57,7 @@ jobs:
           key: rustyfiles-${{ steps.files.outputs.id }}
       - if: always()
         run: |
-          for name in home folder deleted fail; do
+          for name in home folder deleted archive fail; do
             [ -f .build/files/shots/$name.png ] && echo "снимок $name:" && base64 -w 0 .build/files/shots/$name.png && echo || true
           done
       - run: sudo make m2-check

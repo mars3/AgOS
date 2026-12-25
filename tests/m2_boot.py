@@ -440,7 +440,13 @@ def file_manager(vm: Machine) -> None:
             break
     vm.ok(opened)
     time.sleep(5)
+    vm.monitor("sendkey ctrl-end")
+    vm.keys("abc")
     vm.monitor("screendump /work/opened.ppm")
+    vm.monitor("sendkey ctrl-s")
+    time.sleep(2)
+    vm.ok(f"echo '{where}; cat doc.txt' > /tmp/doc")
+    assert "abc" in vm.ok("su -s /bin/sh agos /tmp/doc"), "редактор не сохранил файл"
     vm.ok("pkill mousepad")
     vm.ok("pkill -x rustyfiles")
     time.sleep(3)

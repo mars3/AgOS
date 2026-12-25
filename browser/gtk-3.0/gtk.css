@@ -60,7 +60,7 @@ notebook > header tabs { margin: 0; }
 notebook > header > tabs > tab { background: transparent; color: @agos_muted; border: none; border-radius: 14px; box-shadow: none; padding: 4px 12px; min-height: 34px; }
 notebook > header > tabs > tab:hover { background: @agos_surface_hover; box-shadow: none; }
 notebook > header.top > tabs > tab:checked { background: @agos_surface_selected; color: @agos_text; box-shadow: none; }
-notebook > stack { padding: 12px 16px 0 16px; }
+notebook > stack:not(:only-child) { background: @agos_bg; padding: 12px 16px 0 16px; }
 textview, textview text { background: @agos_bg; color: @agos_text; caret-color: @agos_accent; }
 textview text selection { background: @agos_surface_selected; color: @agos_text; }
 statusbar { background: @agos_bar; color: @agos_muted; border-top: 1px solid @agos_line; padding: 4px 14px; }
