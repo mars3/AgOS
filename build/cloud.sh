@@ -38,7 +38,11 @@ install -D -m 0644 -t "$ROOTFS/usr/share/licenses/magpie" "$READY/LICENSE.txt" "
 install -m 0755 "$TOOL/cloud/target/release/agos-cloud" "$ROOTFS/usr/libexec/agos-cloud"
 install -m 0755 cloud/openrc/agos-cloud "$ROOTFS/etc/init.d/agos-cloud"
 install -m 0755 "$TOOL/shell/target/release/agos-agents" "$ROOTFS/usr/bin/agos-agents"
-install -D -m 0644 cloud/desktop/agos-agents.desktop "$ROOTFS/usr/share/applications/agos-agents.desktop"
+install -D -m 0644 -t "$ROOTFS/usr/share/applications" cloud/desktop/agos-agents.desktop cloud/desktop/agos-code.desktop
+# Claude Code и Codex в образ не входят (ADR 0031): их ставит человек, а это только окно и песочница.
+install -m 0755 "$TOOL/shell/target/release/agos-code" "$ROOTFS/usr/bin/agos-code"
+install -D -m 0755 cloud/code/xdg-open "$ROOTFS/usr/libexec/agos/code/xdg-open"
+install -D -m 0644 cloud/code/foot.ini "$ROOTFS/usr/share/agos/foot.ini"
 
 chroot "$ROOTFS" /usr/sbin/addgroup -S agos-cloud
 chroot "$ROOTFS" /usr/sbin/adduser -S -D -H -h /var/empty -s /sbin/nologin -G agos-cloud agos-cloud

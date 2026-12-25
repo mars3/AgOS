@@ -40,6 +40,10 @@ office-check:
 cloud-check:
 	tests/cloud_alpine.sh
 
+# Настоящие Claude Code и Codex в песочнице под Alpine. Нужны Docker и интернет.
+code-check:
+	tests/code_alpine.sh
+
 image:
 	build/image.sh
 

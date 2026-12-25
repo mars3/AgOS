@@ -10,6 +10,7 @@ pub mod crash;
 #[allow(dead_code)]
 pub mod rules;
 
+use crate::code::{self, Account};
 use cloud::{Agent, Ask, Reply};
 use crash::Crash;
 use std::fs;
@@ -42,10 +43,17 @@ pub fn manage(ask: &Ask) -> Result<Reply, String> {
     }
 }
 
-/// Главный агент. Не выбран или уже отключён: первый подключённый, а без них ИИ компьютера.
+/// Главный агент. Не выбран или уже отключён: первый подключённый, затем первый аккаунт
+/// Claude Code или Codex, а без них ИИ компьютера.
 pub fn main_agent(agents: &[Agent]) -> String {
-    let chosen = rules::main_agent().filter(|id| id == OWN || agents.iter().any(|a| a.id == *id));
-    chosen.or_else(|| agents.first().map(|a| a.id.clone())).unwrap_or_else(|| OWN.into())
+    let chosen = rules::main_agent().filter(|id| id == OWN || agents.iter().any(|a| a.id == *id) || account(id).is_some());
+    let first = || agents.first().map(|a| a.id.clone()).or_else(|| code::accounts().first().map(Account::id));
+    chosen.or_else(first).unwrap_or_else(|| OWN.into())
+}
+
+/// Аккаунт Claude Code или Codex, если он ещё есть.
+pub fn account(id: &str) -> Option<Account> {
+    Account::from_id(id).filter(Account::exists)
 }
 
 /// 950, 12 тыс., 3,4 млн.
@@ -101,6 +109,24 @@ impl Show {
         match child {
             Ok(mut c) => drop(std::thread::spawn(move || c.wait())),
             Err(e) => eprintln!("agos-agents: {e}"),
+        }
+    }
+
+    /// Просьба к Claude Code или Codex: они живут в своём окне, а не в «Агентах».
+    pub fn elsewhere(&self) -> Option<(Account, code::Task)> {
+        let id = match self {
+            Show::Ask(id) if id != "main" => id.clone(),
+            Show::Ask(_) | Show::Crash(_) | Show::Game => rules::main_agent()?,
+            _ => return None,
+        };
+        Some((account(&id)?, self.task()))
+    }
+
+    pub fn task(&self) -> code::Task {
+        match self {
+            Show::Crash(id) => code::Task::Crash(id.clone()),
+            Show::Game => code::Task::Game,
+            _ => code::Task::Talk,
         }
     }
 

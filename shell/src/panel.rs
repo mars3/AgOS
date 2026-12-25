@@ -4,9 +4,10 @@
 use crate::{blocking, thin};
 use agos_shell::agents::cloud::{Agent, Ask, Reply, Spent};
 use agos_shell::agents::{self, OWN, Show, crash::Crash, rules};
+use agos_shell::code::{self, Account, Limits};
 use agos_shell::ui::{self, ACCENT, BODY, Look, MUTED, RED, SMALL, TEXT, divider, icon, label, press, small, title};
 use iced::keyboard::{Key, key::Named};
-use iced::widget::{column, container, row, scrollable, text};
+use iced::widget::{column, container, progress_bar, row, scrollable, text};
 use iced::{Alignment, Color, Element, Event, Length, Padding, Subscription, Task, border, event, keyboard, time};
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer};
 use iced_layershell::settings::LayerShellSettings;
@@ -23,6 +24,7 @@ enum Message {
     Tick,
     Agents(Result<Reply, String>),
     Spent(Result<Reply, String>),
+    Accounts(Vec<(Account, Option<Limits>)>),
     Main(String),
     Open(Show),
     Seen(String),
@@ -36,6 +38,7 @@ struct Panel {
     trouble: Option<String>,
     loaded: bool,
     spent: Vec<Spent>,
+    accounts: Vec<(Account, Option<Limits>)>,
     main: String,
     crashes: Vec<Crash>,
     muted: Vec<String>,
@@ -47,14 +50,14 @@ fn load() -> Task<Message> {
 
 impl Panel {
     fn new() -> (Panel, Task<Message>) {
-        let panel = Panel { agents: vec![], trouble: None, loaded: false, spent: vec![], main: OWN.into(), crashes: agents::crashes(), muted: agents::muted() };
-        (panel, load())
+        let panel = Panel { agents: vec![], trouble: None, loaded: false, spent: vec![], accounts: accounts(), main: OWN.into(), crashes: agents::crashes(), muted: agents::muted() };
+        (panel, Task::batch([load(), blocking(fresh, Message::Accounts)]))
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick => {
-                self.crashes = agents::crashes();
+                (self.crashes, self.accounts) = (agents::crashes(), accounts());
                 return load();
             }
             Message::Agents(reply) => {
@@ -66,6 +69,7 @@ impl Panel {
                 }
             }
             Message::Spent(Ok(Reply::Spent(all))) => self.spent = all,
+            Message::Accounts(all) => self.accounts = all,
             Message::Main(id) => {
                 if let Err(e) = rules::set_main_agent(&id) {
                     self.trouble = Some(format!("Не записалось: {e}"));
@@ -105,6 +109,9 @@ impl Panel {
             list = list.push(self.crash(c));
         }
         list = list.push(self.bot(OWN, "ИИ компьютера", "без интернета, бесплатно".into()));
+        for (a, limits) in &self.accounts {
+            list = list.push(self.account(a, limits.as_ref()));
+        }
         for a in &self.agents {
             let spent = self.spent.iter().find(|s| s.model == a.model).filter(|s| s.week > 0);
             let note = spent.map_or_else(|| a.model_name().to_string(), |s| format!("Токены: {} сегодня, {} за 7 дней", agents::short(s.today), agents::short(s.week)));
@@ -112,7 +119,7 @@ impl Panel {
         }
         if let Some(why) = &self.trouble {
             list = list.push(text(why).size(SMALL).color(RED));
-        } else if self.loaded && self.agents.is_empty() {
+        } else if self.loaded && self.agents.is_empty() && self.accounts.is_empty() {
             list = list.push(container(small("Подключите ChatGPT, Claude, Gemini или другой ИИ. Он сможет отвечать, делать файлы и игры, разбирать сбои.")).padding([6, 4]));
         } else if self.loaded {
             list = list.push(container(small("Звезда: главный агент, его зовёт Super+Shift+Ctrl+A. Деньги за токены видны на сайте сервиса.")).padding([6, 4]));
@@ -124,7 +131,7 @@ impl Panel {
         let line = |name: &str, words: &'static str, show: Show| {
             press(row![icon(name, 20.0, ACCENT), label(words)].spacing(12).align_y(Alignment::Center), Look::Row { selected: false }, Some(Message::Open(show))).width(Length::Fill)
         };
-        let some = !self.agents.is_empty();
+        let some = !self.agents.is_empty() || !self.accounts.is_empty();
         let mut foot = column![divider()].spacing(2);
         if some {
             foot = foot.push(line("agents", "Спросить главного", Show::Ask("main".into()))).push(line("star", "Сделать игру", Show::Game));
@@ -145,6 +152,26 @@ impl Panel {
         let words = column![text(name).size(BODY).font(ui::MEDIUM).color(TEXT), text(note).size(SMALL).color(MUTED).wrapping(text::Wrapping::None)].spacing(2);
         let open = press(container(words).width(Length::Fill).clip(true), Look::Row { selected: main }, Some(Message::Open(Show::Ask(id.into())))).width(Length::Fill);
         row![open, star].spacing(4).align_y(Alignment::Center).into()
+    }
+
+    fn account<'a>(&self, a: &'a Account, limits: Option<&Limits>) -> Element<'a, Message> {
+        let now = code::now();
+        let mut row = column![self.bot(&a.id(), a.kind.name, a.name.clone())].spacing(6);
+        if limits.is_none() {
+            row = row.push(container(small("Пределы появятся после входа и первого ответа")).padding(Padding::from([0, 14]).bottom(6)));
+        }
+        for (name, w) in limits.iter().flat_map(|l| l.windows()) {
+            let used = w.percent(now);
+            let color = if used >= 90 { RED } else { ACCENT };
+            let bar = progress_bar(0.0..=100.0, f32::from(used)).girth(6).length(Length::Fill).style(move |_| progress_bar::Style {
+                background: Color { a: 0.12, ..Color::WHITE }.into(),
+                bar: color.into(),
+                border: border::rounded(3),
+            });
+            let words = row![container(small(format!("{name}: {used} %"))).width(Length::Fill), small(w.left(now))];
+            row = row.push(container(column![words, bar].spacing(5)).padding(Padding::from([0, 14]).bottom(6)));
+        }
+        row.into()
     }
 
     fn crash<'a>(&self, c: &'a Crash) -> Element<'a, Message> {
@@ -170,6 +197,16 @@ impl Panel {
         });
         Subscription::batch([escape, time::every(Duration::from_secs(5)).map(|_| Message::Tick)])
     }
+}
+
+fn accounts() -> Vec<(Account, Option<Limits>)> {
+    code::accounts().into_iter().map(|a| { let l = a.limits(); (a, l) }).collect()
+}
+
+/// Codex о пределах можно спросить, но это несколько секунд.
+fn fresh() -> Vec<(Account, Option<Limits>)> {
+    code::accounts().iter().for_each(Account::refresh);
+    accounts()
 }
 
 /// `true`: панель уже была открыта и теперь закроется.

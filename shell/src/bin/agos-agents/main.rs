@@ -8,6 +8,7 @@ mod servers;
 mod talk;
 
 use agos_shell::agents::{self, Show};
+use agos_shell::code::{self, Account};
 use agos_shell::windows;
 use agos_shell::ui::{self, ACCENT, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, card, divider, icon, label, press, small, title};
 use connect::Connect;
@@ -38,6 +39,8 @@ struct App {
     connect: Option<Connect>,
     servers: Option<Servers>,
     rules: Option<Rules>,
+    /// Аккаунты Claude Code и Codex.
+    accounts: Vec<Account>,
     /// Кого зовёт сочетание клавиш.
     main: String,
     /// Сведения о сбое: уйдут вместе с вопросом, человек их видит.
@@ -69,6 +72,8 @@ enum Message {
     Rules,
     Ruling(rules::Message),
     Main(String),
+    Open(Account),
+    RemoveAccount(Account),
     Show(Show),
     Detach,
 }
@@ -118,6 +123,7 @@ impl App {
             connect: None,
             servers: None,
             rules: None,
+            accounts: code::accounts(),
             main: agents::main_agent(&[]),
             attached: None,
             wanted: Some(show),
@@ -226,7 +232,17 @@ impl App {
                 }
                 self.main = agents::main_agent(&self.agents);
             }
+            Message::Open(a) => a.open(code::Task::Talk),
+            Message::RemoveAccount(a) => {
+                self.removing = None;
+                if let Err(e) = a.remove() {
+                    self.trouble = Some(format!("Аккаунт не удалился: {e}"));
+                }
+                self.accounts = code::accounts();
+                self.main = agents::main_agent(&self.agents);
+            }
             Message::Show(show) => {
+                self.accounts = code::accounts();
                 // Список мог измениться, а мог ещё и не прийти.
                 self.wanted = Some(show);
                 return manage(Ask::Agents).map(Message::Agents);
@@ -247,6 +263,12 @@ impl App {
                 return match c.update(m, &self.agents) {
                     connect::Next::Stay(task) => task.map(Message::Connecting),
                     connect::Next::Added(agents) => self.update(Message::Agents(Ok(Reply::Agents(agents)))),
+                    connect::Next::Account(a) => {
+                        a.open(code::Task::Talk);
+                        (self.connect, self.accounts) = (None, code::accounts());
+                        self.main = agents::main_agent(&self.agents);
+                        Task::none()
+                    }
                     connect::Next::Close => {
                         self.connect = None;
                         operation::focus(LINE)
@@ -262,12 +284,21 @@ impl App {
         if show == Show::Window {
             return operation::focus(LINE);
         }
+        // Человек ничего главным не назначал, а внешний агент есть только в своём окне.
+        if self.agents.is_empty()
+            && let Some(a) = agents::account(&self.main)
+            && !matches!(show, Show::Connect | Show::Rules)
+        {
+            a.open(show.task());
+            return Task::none();
+        }
         (self.connect, self.servers, self.rules) = (None, None, None);
         let id = match &show {
             Show::Connect => return self.update(Message::Connect),
             Show::Rules => return self.update(Message::Rules),
             // Маленькой модели компьютера это не по силам.
             Show::Crash(_) | Show::Game if self.agents.is_empty() => return self.update(Message::Connect),
+            _ if agents::account(&self.main).is_some() => self.agents[0].id.clone(),
             Show::Crash(_) | Show::Game if self.main == OWN => self.agents[0].id.clone(),
             Show::Ask(id) if self.bots().iter().any(|b| b.id == *id) => id.clone(),
             _ => self.main.clone(),
@@ -303,6 +334,12 @@ impl App {
         for bot in self.bots() {
             list = list.push(self.bot(bot));
         }
+        if !self.accounts.is_empty() {
+            list = list.push(container(small("В своём окне")).padding(iced::Padding::from([4, 4]).top(14)));
+        }
+        for a in &self.accounts {
+            list = list.push(self.account(a));
+        }
         if let Some(why) = &self.trouble {
             list = list.push(container(text(why).size(SMALL).color(RED)).padding(8));
         }
@@ -312,7 +349,7 @@ impl App {
         let shared = row![icon("document", 20.0, TEXT), label("Правила и навыки")].spacing(10).align_y(Alignment::Center);
         let fresh = row![icon("reload", 20.0, TEXT), label("Новый разговор")].spacing(10).align_y(Alignment::Center);
         let side = column![
-            scrollable(list).height(Length::Fill),
+            scrollable(container(list).padding(iced::Padding::ZERO.right(12))).direction(thin()).height(Length::Fill),
             press(add, Look::Glass, more.then_some(Message::Connect)).width(Length::Fill),
             press(tools, Look::Glass, (self.servers.is_none() && self.trouble.is_none()).then_some(Message::Servers)).width(Length::Fill),
             press(shared, Look::Glass, self.rules.is_none().then_some(Message::Rules)).width(Length::Fill),
@@ -351,6 +388,27 @@ impl App {
             line = line.push(press(icon("trash", 18.0, MUTED), Look::Row { selected: false }, Some(Message::AskRemove(Some(id)))).padding([13, 8]));
         }
         line.into()
+    }
+
+    fn account<'a>(&'a self, a: &'a Account) -> Element<'a, Message> {
+        let id = a.id();
+        if self.removing.as_ref() == Some(&id) {
+            let sure = column![
+                text(format!("Удалить «{}»? Вход и история этого аккаунта сотрутся с компьютера.", a.title())).size(BODY).font(ui::MEDIUM),
+                row![
+                    press(label("Удалить"), Look::Danger, Some(Message::RemoveAccount(a.clone()))).padding([10, 16]),
+                    press(label("Нет"), Look::Glass, Some(Message::AskRemove(None))).padding([10, 16]),
+                ]
+                .spacing(8),
+            ];
+            return container(sure.spacing(10)).padding(12).into();
+        }
+        let words = column![text(a.kind.name).size(BODY).font(ui::MEDIUM).color(TEXT), text(&a.name).size(SMALL).color(MUTED).wrapping(text::Wrapping::None)].spacing(2);
+        let open = press(container(words).width(Length::Fill).clip(true), Look::Row { selected: false }, Some(Message::Open(a.clone()))).width(Length::Fill);
+        let main = self.main == id;
+        let star = press(icon("star", 18.0, if main { ACCENT } else { MUTED }), Look::Row { selected: false }, Some(Message::Main(id.clone()))).padding([13, 8]);
+        let trash = press(icon("trash", 18.0, MUTED), Look::Row { selected: false }, Some(Message::AskRemove(Some(id)))).padding([13, 8]);
+        row![open, star, trash].align_y(Alignment::Center).into()
     }
 
     fn page(&self) -> Element<'_, Message> {
@@ -489,6 +547,12 @@ fn main() -> iced::Result {
         eprintln!("agos-agents [ask [АГЕНТ] | connect | rules | crash НОМЕР | game]");
         std::process::exit(2);
     };
+    if let Some((account, task)) = show.elsewhere() {
+        account.open(task);
+        // Ждать нечего: окно агента живёт само.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        return Ok(());
+    }
     if show.send() {
         windows::raise(agents::WINDOW);
         return Ok(());

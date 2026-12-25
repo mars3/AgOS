@@ -509,6 +509,16 @@ def agents(vm: Machine) -> None:
     time.sleep(5)
     vm.ok("pkill -x agos-agents")
 
+    # Claude Code и Codex (ADR 0031): в образе их нет, окно предлагает поставить. Без согласия ничего не скачивается.
+    vm.refused("ls /home/agos/.local/share/agos/code/programs")
+    vm.ok("echo '. /tmp/env; exec foot --config=/usr/share/agos/foot.ini --app-id=agos-code agos-code run claude:Проба > /run/user/1000/code.log 2>&1' > /tmp/code")
+    vm.run("(su -s /bin/sh agos /tmp/code &)")
+    time.sleep(6)
+    vm.ok("pgrep -x agos-code")
+    vm.monitor("screendump /work/code.ppm")
+    vm.ok("pkill -x foot; sleep 1")
+    vm.refused("ls /home/agos/.local/share/agos/code/programs/claude/current")
+
     # Настоящий сбой: ядро отдаёт его agos-crash, на полосе и в панели видно, что упало (ADR 0030).
     vm.ok("su -s /bin/sh agos -c 'sleep 60 & kill -SEGV $!; wait $!; true'; sleep 3")
     found = vm.ok("cat /run/agos/crashes/*.json")
