@@ -17,9 +17,9 @@ export type Call = { name: string; input: Json }
 
 export type OwnStep =
   /** офис сам вызывает свои функции, модель не спрашивает */
-  | { kind: 'call'; calls: Call[] }
+  | { kind: 'call'; calls: Call[]; note?: string }
   | { kind: 'say'; text: string }
-  /** вопрос модели; со схемой ответ целиком разбирает `read` */
+  /** вопрос модели; со схемой ответ целиком разбирает `read`, он же может спросить ещё раз */
   | { kind: 'ask'; system: string; messages: AgentMessage[]; schema?: Json; read?: (text: string) => OwnStep }
 
 /** Столько букв документа помещается вместе с ответом. */
@@ -237,10 +237,94 @@ export function named(ask: string, kinds: string[]): number[] | undefined {
 
 const TRANSLATE = 'перевед|перевест|translate'
 /** Правило «отвечай на языке просьбы» мешает переводу: просят по-русски, а нужен другой язык. */
-const editor = (ask: string) =>
-  has(ask, TRANSLATE)
-    ? 'Ты переводчик. Переведи текст на язык, который назван в просьбе. Переведи каждое слово, ничего не пропускай и не добавляй.'
-    : `${BASE}${hint(ask)}`
+const editor = (ask: string) => {
+  if (!has(ask, TRANSLATE)) return `${BASE}${hint(ask)}`
+  const to = language(ask)
+  return `Ты переводчик. Переведи текст на язык, который назван в просьбе${to ? `: ${to.name}` : ''}. Переведи каждое слово, ничего не пропускай и не добавляй.`
+}
+
+const LANGUAGES: [string, string][] = [
+  ['английск', 'English'], ['немецк', 'German'], ['французск', 'French'], ['испанск', 'Spanish'], ['итальянск', 'Italian'], ['португальск', 'Portuguese'],
+  ['турецк', 'Turkish'], ['китайск', 'Chinese'], ['японск', 'Japanese'], ['корейск', 'Korean'], ['арабск', 'Arabic'], ['польск', 'Polish'],
+  ['русск', 'Russian'], ['казахск', 'Kazakh'], ['украинск', 'Ukrainian'], ['киргизск|кыргызск', 'Kyrgyz'],
+]
+const CYRILLIC = ['Russian', 'Kazakh', 'Ukrainian', 'Kyrgyz']
+
+/** На какой язык переводить. `foreign`: кириллицы в переводе быть не должно. */
+export function language(ask: string): { name: string; foreign: boolean } | undefined {
+  const s = ask.toLowerCase()
+  const name =
+    LANGUAGES.find(([stem]) => new RegExp(`(^|[^а-яё])(на|по)[ -]+(${stem})`).test(s))?.[1] ??
+    LANGUAGES.find(([, n]) => new RegExp(`\\b(in)?to ${n}\\b`, 'i').test(s))?.[1]
+  return name ? { name, foreign: !CYRILLIC.includes(name) } : undefined
+}
+
+const letters = (s: string, re: RegExp) => s.match(re)?.length ?? 0
+const cyrillic = (s: string) => letters(s, /[а-яёәғқңөұүһі]/gi)
+const SAME = 'Не получилось: своя модель вернула тот же текст. Попросите другими словами или выберите подключённый ИИ.'
+
+interface Change {
+  n: number
+  text: string
+}
+
+/**
+ * Правка кусков текста `old` (номера с единицы). Своя модель иногда возвращает текст как был,
+ * чаще всего при переводе. Тогда спрашиваем ещё раз иначе и только о том, что не изменилось,
+ * а если не вышло и это, говорим прямо. `single`: кусок один, модель отдаёт просто текст.
+ */
+function rewrite(
+  ask: string,
+  old: string[],
+  single: boolean,
+  first: { system: string; messages: AgentMessage[] },
+  apply: (changes: Change[]) => Call[],
+): OwnStep {
+  const to = has(ask, TRANSLATE) ? language(ask) : undefined
+  // «Переведи слово …»: остальное и не должно меняться.
+  const all = to?.foreign && !has(ask, 'слов[оа]|фраз')
+  type Got = Map<number, string>
+  const left = (got: Got) => old.flatMap((t, i) => (!got.has(i + 1) && (all ? cyrillic(t) : /\p{L}/u.test(t)) ? [i + 1] : []))
+  const again = (got: Got): OwnStep => {
+    const rest = left(got)
+    const body = single ? old[0]! : rest.map((n) => `[${n}] ${old[n - 1]}`).join('\n')
+    const form = single ? 'text: только новый текст, без пояснений.' : 'n: номер куска в квадратных скобках, text: его новый текст целиком, без номера и пояснений.'
+    const nudge = to
+      ? { system: `Translate the text into ${to.name}. Write every "text" only in ${to.name}. ${form}`, text: body }
+      : { system: `${editor(ask)} Исходный текст не подходит, его нужно изменить по просьбе. ${form}`, text: `Текст:\n${body}\n\nПросьба: ${ask}` }
+    return step(nudge.system, [{ role: 'user', text: nudge.text }], got)
+  }
+  const step = (system: string, messages: AgentMessage[], before?: Got): OwnStep => ({
+    kind: 'ask',
+    system,
+    messages,
+    schema: single
+      ? line({ text: TEXT })
+      : line({ changes: list(line({ n: { type: 'integer', minimum: 1, maximum: old.length }, text: TEXT }), old.length) }),
+    read: (reply) => {
+      const got: Got = new Map(before)
+      let changes: Change[] = []
+      try {
+        const v = JSON.parse(reply) as { text: string; changes: Change[] }
+        changes = single ? [{ n: 1, text: v.text }] : v.changes
+      } catch {
+        if (!got.size) return LONG
+      }
+      for (const { n, text } of changes) {
+        const was = old[n - 1]
+        if (was === undefined || text.replace(/^«([^»]*)»$/, '$1').trim() === was.trim()) continue
+        if (to?.foreign && cyrillic(was) && cyrillic(text) > letters(text, /\p{L}/gu) / 2) continue
+        got.set(n, text)
+      }
+      const rest = left(got).length
+      if (!before && (all ? rest : rest && !got.size && !has(ask, 'исправ|поправ|fix|correct'))) return again(got)
+      if (!got.size) return { kind: 'say', text: rest && !has(ask, 'исправ|поправ|fix|correct') ? SAME : 'Менять здесь нечего.' }
+      const calls = apply([...got].map(([n, text]) => ({ n, text })))
+      return all && rest ? { kind: 'call', calls, note: 'Своя модель перевела не всё, часть текста осталась как была. ' } : { kind: 'call', calls }
+    },
+  })
+  return step(first.system, first.messages)
+}
 
 /** Маленькой модели «короче» и «исправь» нужно пояснить. */
 function hint(ask: string): string {
@@ -304,26 +388,25 @@ function askPaper(paper: Paper, ask: string, before: AgentMessage[], blocks: Blo
   if (!use.length) return NOWHERE
   if (use.length === 1) {
     const b = use[0]!
-    return {
-      kind: 'ask',
-      system: `${editor(ask)} text: только новый текст, без пояснений.`,
-      messages: user(`Текст (${b.kind}):\n${b.text}\n\nПросьба: ${ask}`),
-      schema: line({ text: TEXT }),
-      read: parsed<{ text: string }>((v) => (v.text.trim() === b.text ? [] : [paper.replace(b, v.text)])),
-    }
+    return rewrite(
+      ask,
+      [b.text],
+      true,
+      { system: `${editor(ask)} text: только новый текст, без пояснений.`, messages: user(`Текст (${b.kind}):\n${b.text}\n\nПросьба: ${ask}`) },
+      ([c]) => [paper.replace(b, c!.text)],
+    )
   }
-  return {
-    kind: 'ask',
-    system: `${editor(ask)} Текст разбит на куски. Верни только те куски, которых касается просьба. n: номер куска в квадратных скобках, text: его новый текст целиком, без номера и пояснений.`,
-    messages: user(`${about}:\n${shown(use)}\n\nПросьба: ${ask}`),
-    schema: line({ changes: list(line({ n: n(use.length), text: TEXT }), use.length) }),
-    read: parsed<{ changes: { n: number; text: string }[] }>((v) =>
-      [...new Map(v.changes.map((c) => [c.n, c])).values()]
-        .filter((c) => use[c.n - 1] && use[c.n - 1]!.text !== c.text.trim())
-        .sort((a, b) => b.n - a.n)
-        .map((c) => paper.replace(use[c.n - 1]!, c.text)),
-    ),
-  }
+  return rewrite(
+    ask,
+    use.map((b) => b.text),
+    false,
+    {
+      system: `${editor(ask)} Текст разбит на куски. Верни только те куски, которых касается просьба. n: номер куска в квадратных скобках, text: его новый текст целиком, без номера и пояснений.`,
+      messages: user(`${about}:\n${shown(use)}\n\nПросьба: ${ask}`),
+    },
+    // С конца: номера остальных кусков остаются верными.
+    (changes) => changes.sort((a, b) => b.n - a.n).map((c) => paper.replace(use[c.n - 1]!, c.text)),
+  )
 }
 
 /** Какие куски прочитать: всё, если помещается, иначе вокруг курсора. */
@@ -367,19 +450,19 @@ function askSlides(ask: string, context: string, before: AgentMessage[]): OwnSte
   const user = (body: string): AgentMessage[] => [...before, { role: 'user', text: body }]
   if (intent === 'talk' || !use.length)
     return { kind: 'ask', system: BASE, messages: user(`Презентация:\n${text || '(пусто)'}\n\n${ask}`) }
-  return {
-    kind: 'ask',
-    system: `${editor(ask)} Это надписи на слайде. Надписи короткие. n: номер надписи в квадратных скобках, text: её новый текст целиком. Верни только те, которых касается просьба.`,
-    messages: user(`${text}\n\nПросьба: ${ask}`),
-    schema: line({ changes: list(line({ n: { type: 'integer', minimum: 1, maximum: use.length }, text: TEXT }), use.length) }),
-    read: parsed<{ changes: { n: number; text: string }[] }>((v) => {
-      const code = v.changes
-        .filter((c) => use[c.n - 1] && use[c.n - 1]!.text !== c.text)
-        .map((c) => `setText(${JSON.stringify(use[c.n - 1]!.el)}, ${JSON.stringify(c.text)});`)
-        .join('\n')
-      return code ? [{ name: 'execute_slide_script', input: { slideIndex: now - 1, code } }] : []
-    }),
-  }
+  return rewrite(
+    ask,
+    use.map((i) => i.text),
+    false,
+    {
+      system: `${editor(ask)} Это надписи на слайде. Надписи короткие. n: номер надписи в квадратных скобках, text: её новый текст целиком. Верни только те, которых касается просьба.`,
+      messages: user(`${text}\n\nПросьба: ${ask}`),
+    },
+    (changes) => {
+      const code = changes.map((c) => `setText(${JSON.stringify(use[c.n - 1]!.el)}, ${JSON.stringify(c.text)});`).join('\n')
+      return [{ name: 'execute_slide_script', input: { slideIndex: now - 1, code } }]
+    },
+  )
 }
 
 // ---- шаг разговора ----
@@ -440,15 +523,16 @@ export function ownStep(system: string, messages: AgentMessage[], tools: AgentTo
         if (words !== undefined && intent === 'delete' && from === to && tool('replace_selection'))
           return { kind: 'call', calls: [{ name: 'replace_selection', input: { html: '' } }] }
         if (words !== undefined && from === to && intent !== 'talk' && intent !== 'insert' && tool('replace_selection'))
-          return {
-            kind: 'ask',
-            system: `${editor(ask)} text: только новый текст, без пояснений.`,
-            messages: [...before, { role: 'user', text: `${ask.replace(/[.!:]+$/, '')}: «${cut(words)}»` }],
-            schema: line({ text: TEXT }),
-            read: parsed<{ text: string }>((v) => [
-              { name: 'replace_selection', input: { html: html(v.text.replace(/^«([^»]*)»$/, '$1')) } },
-            ]),
-          }
+          return rewrite(
+            ask,
+            [cut(words)],
+            true,
+            {
+              system: `${editor(ask)} text: только новый текст, без пояснений.`,
+              messages: [...before, { role: 'user', text: `${ask.replace(/[.!:]+$/, '')}: «${cut(words)}»` }],
+            },
+            ([c]) => [{ name: 'replace_selection', input: { html: html(c!.text.replace(/^«([^»]*)»$/, '$1')) } }],
+          )
         const blocks = words !== undefined && intent === 'talk'
           ? [{ from, to, kind: 'текст', text: words }]
           : htmlBlocks(sel[4]!, from, to - from + 1)
