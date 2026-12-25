@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+# Отметка удачной загрузки (ADR 0023).
+
+description="Отметка удачной загрузки"
+command=/usr/sbin/agos-health-check
+command_background=yes
+pidfile=/run/agos-health.pid
+
+depend() {
+	need sysfs
+	# Запускается последней и останавливается первой: пока seatd и labwc живы.
+	after *
+}
+
+stop() {
+	start-stop-daemon --stop --quiet --pidfile "$pidfile"
+	# Человек выключил компьютер раньше отметки, но экран работал.
+	/usr/sbin/agos-health-check --now
+	return 0
+}

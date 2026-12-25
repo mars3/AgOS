@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+# Инструменты: громкость, яркость, заметки, сведения. Команды только от службы прав.
+
+name="Инструменты"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-tools
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need localmount
+	after udev-settle networkmanager
+}
+
+start_pre() {
+	checkpath -d -m 0755 /run/agos
+	# Заметки пишет служба, а читает и правит их человек.
+	checkpath -d -m 2775 -o agos-tools:agos /home/agos/Заметки
+	# Яркость ядро даёт менять только root. Отдаём службе одну эту настройку.
+	for light in /sys/class/backlight/*/brightness; do
+		[ -e "$light" ] && chown agos-tools "$light"
+	done
+	return 0
+}

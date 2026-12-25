@@ -3,3 +3,4 @@
 /usr/sbin/setfont
 /usr/share/agos/console16.psfu
 /usr/share/agos/console32.psfu
+/usr/share/agos/boot.sh

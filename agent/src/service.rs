@@ -1,7 +1,8 @@
-//! Работа `agos-agent`: принять вопрос, спросить модель, отдать ответ.
+//! Работа `agos-agent`: принять вопрос, спросить модель, передать её просьбы брокеру, отдать ответ.
 
 use crate::wire::{self, Request, State};
-use crate::{llm, model, peer};
+use crate::{llm, model, peer, skills};
+use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -11,17 +12,21 @@ use std::time::{Duration, Instant};
 /// Дольше модель не грузится даже с медленной флешки: значит, она не запустилась.
 const PATIENCE: Duration = Duration::from_secs(300);
 
+/// Прочитать, прочитать ещё и ответить. Дальше модель ходит по кругу.
+const ROUNDS: usize = 3;
+
 pub struct Agent {
     pub client: u32,
     pub models: PathBuf,
     pub llm: PathBuf,
+    pub broker: PathBuf,
     waiting: Mutex<Option<Instant>>,
     talking: Mutex<()>,
 }
 
 impl Agent {
-    pub fn new(client: u32, models: PathBuf, llm: PathBuf) -> Agent {
-        Agent { client, models, llm, waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
+    pub fn new(client: u32, models: PathBuf, llm: PathBuf, broker: PathBuf) -> Agent {
+        Agent { client, models, llm, broker, waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
     }
 
     pub fn state(&self) -> State {
@@ -53,8 +58,46 @@ impl Agent {
         if state != State::Ready {
             return Ok(());
         }
-        llm::ask(&self.llm, &question, |text| s.write_all(text.as_bytes()))?;
+        self.talk(&mut s, &question)?;
         s.write_all(&[0])
+    }
+
+    /// Модель отвечает или просит. Что получилось из просьбы, говорит служба, а не модель:
+    /// модель могла бы назвать сделанным то, что человек запретил.
+    fn talk(&self, s: &mut UnixStream, question: &str) -> io::Result<()> {
+        let functions = skills::functions(question);
+        let mut messages = vec![llm::system(!functions.is_empty()), json!({"role": "user", "content": question})];
+        for _ in 0..ROUNDS {
+            let mut wrote = false;
+            let calls = llm::ask(&self.llm, &messages, &functions, |text| {
+                // Перед вызовом функции модель любит вставить пустые строки.
+                let text = if wrote { text } else { text.trim_start() };
+                wrote |= !text.is_empty();
+                s.write_all(text.as_bytes())
+            })?;
+            let mut read: Vec<Value> = vec![];
+            for (i, call) in calls.iter().enumerate() {
+                if wrote || i > 0 {
+                    s.write_all(b"\n")?;
+                }
+                wrote = true;
+                match skills::ask(&self.broker, call, question, s)? {
+                    skills::End::Said(text) => s.write_all(text.as_bytes())?,
+                    // Прочитанное человеку пересказывает модель.
+                    skills::End::Read(text) => {
+                        wrote = false;
+                        let id = format!("call_{i}");
+                        read.push(json!({"role": "assistant", "content": "", "tool_calls": [{"id": id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}}]}));
+                        read.push(json!({"role": "tool", "tool_call_id": id, "content": text}));
+                    }
+                }
+            }
+            if read.is_empty() {
+                return Ok(());
+            }
+            messages.append(&mut read);
+        }
+        s.write_all("Не получилось ответить. Спросите иначе".as_bytes())
     }
 
     pub fn serve(self: Arc<Agent>, listener: &UnixListener) {

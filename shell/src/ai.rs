@@ -8,6 +8,7 @@ use iced::Task;
 use iced::futures::channel::mpsc;
 use iced::task::Handle;
 use std::path::Path;
+use std::sync::LazyLock;
 pub use wire::State;
 
 const SOCKET: &str = "/run/agos/agent.sock";
@@ -68,8 +69,13 @@ pub fn state() -> State {
     wire::call(Path::new(SOCKET), "status\n", |_| true).unwrap_or(State::Loading)
 }
 
+/// Загрузчик запустил безопасный режим: служб ИИ в нём нет (ADR 0023).
+static SAFE: LazyLock<bool> =
+    LazyLock::new(|| std::fs::read_to_string("/proc/cmdline").is_ok_and(|line| line.split_whitespace().any(|word| word == "agos.safe=1")));
+
 pub fn explain(state: State) -> &'static str {
     match state {
+        State::Loading if *SAFE => "Безопасный режим: ИИ и диктовка выключены",
         State::Ready => "ИИ готов",
         State::Loading => "ИИ загружается, это до минуты",
         State::NoModel => "Модели ИИ нет в этом образе",
