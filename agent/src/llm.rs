@@ -42,16 +42,25 @@ const ACT: &str = "Когда просят изменить громкость �
 Открывать программы, ставить будильники, видеть файлы и время ты не умеешь. \
 Если просят о таком, честно скажи, что пока этого не умеешь. Если не знаешь ответа, так и скажи и посоветуй сказать «найди в интернете».";
 
-fn instruction(short: bool, rest: &str) -> Value {
-    json!({"role": "system", "content": format!("{SYSTEM}\n{}{rest}", if short { SHORT } else { FULL })})
+/// Рядом с функциями стиль один и короткий. Примеры из caveman.txt учат модель отвечать
+/// словами, и она перестаёт вызывать функции: проверено на Qwen3.5-2B.
+const NEAR_FUNCTIONS: &str = "Отвечай коротко, сначала сам ответ.\n";
+const ONE_PHRASE: &str = " Ответь одной фразой и только на то, о чём спросили.";
+
+fn instruction(style: &str, rest: &str) -> Value {
+    json!({"role": "system", "content": format!("{SYSTEM}\n{style}{rest}")})
+}
+
+fn style(short: bool) -> &'static str {
+    if short { SHORT } else { FULL }
 }
 
 pub fn system(functions: bool, short: bool) -> Value {
-    instruction(short, if functions { ACT } else { TALK })
+    if functions { instruction(NEAR_FUNCTIONS, ACT) } else { instruction(style(short), TALK) }
 }
 
 pub fn from_web(short: bool) -> Value {
-    instruction(short, WEB)
+    instruction(style(short), &format!("{WEB}{}", if short { ONE_PHRASE } else { "" }))
 }
 
 fn bad(what: impl Into<String>) -> Error {
