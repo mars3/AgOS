@@ -9,6 +9,7 @@
 
 pub mod llm;
 pub mod model;
+pub mod openai;
 pub mod outside;
 pub mod service;
 pub mod skills;
@@ -21,6 +22,8 @@ pub mod peer;
 pub const AGENT_SOCKET: &str = "/run/agos/agent.sock";
 /// Вопросы внешним агентам (ADR 0027).
 pub const OUTSIDE_SOCKET: &str = "/run/agos/outside.sock";
+/// ИИ для программ человека в формате OpenAI (ADR 0028).
+pub const OPENAI_SOCKET: &str = "/run/agos/openai.sock";
 pub const LLM_DIR: &str = "/run/agos-llm";
 pub const LLM_SOCKET: &str = "/run/agos-llm/llm.sock";
 pub const MODELS: &str = "/var/agos/models/llm";

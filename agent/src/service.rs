@@ -21,7 +21,7 @@ pub struct Agent {
     pub llm: PathBuf,
     pub broker: PathBuf,
     waiting: Mutex<Option<Instant>>,
-    talking: Mutex<()>,
+    pub(crate) talking: Mutex<()>,
 }
 
 impl Agent {
