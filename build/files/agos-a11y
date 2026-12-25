@@ -1,0 +1,13 @@
+#!/bin/sh
+# agos-a11y <каталог сеанса приложения>: своя шина доступности (ADR 0026) и её адрес.
+# По ней приложение рассказывает о кнопках и полях, а голосовая панель их нажимает. Шина у каждого
+# приложения отдельная: захваченный сайтом браузер не дотянется до других программ.
+set -eu
+bus=$1/a11y
+# Адрес нужен и самой шине: из неё запускается служба, которая ведёт список окон.
+export AT_SPI_BUS_ADDRESS="unix:path=$bus"
+if ! DBUS_SESSION_BUS_ADDRESS=$AT_SPI_BUS_ADDRESS dbus-send --session --dest=org.freedesktop.DBus / org.freedesktop.DBus.Peer.Ping 2>/dev/null; then
+	rm -f "$bus"
+	dbus-daemon --config-file=/usr/share/defaults/at-spi2/accessibility.conf --fork --nopidfile --address="$AT_SPI_BUS_ADDRESS" >&2
+fi
+echo "$AT_SPI_BUS_ADDRESS"

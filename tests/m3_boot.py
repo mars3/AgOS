@@ -50,7 +50,7 @@ def safe_mode() -> None:
         assert "agos.safe=1" in vm.ok("cat /proc/cmdline")
         time.sleep(15)
         print(vm.run("rc-status -a; ps -o user,args; cat /run/user/1000/desktop.log")[1])
-        for name in ("agos-llm", "agos-agent", "agos-stt", "agos-voice", "llama-server"):
+        for name in ("agos-llm", "agos-agent", "agos-cloud", "agos-stt", "agos-voice", "llama-server"):
             vm.refused(f"pidof {name}")
         vm.ok("pidof agos-shell labwc")
         vm.ok("rc-service networkmanager status")

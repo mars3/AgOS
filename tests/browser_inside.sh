@@ -1,9 +1,10 @@
 # Выполняется внутри контейнера Alpine, см. tests/browser_alpine.sh
 apk add --no-cache -q firefox-esr icu-data-full font-liberation gtk+3.0-lang adwaita-icon-theme bubblewrap dbus \
-	labwc mesa-dri-gallium mesa-egl mesa-gles grim wtype python3 rsvg-convert procps-ng wlrctl
+	labwc mesa-dri-gallium mesa-egl mesa-gles grim wtype python3 gcc musl-dev rsvg-convert procps-ng wlrctl
 mkdir -p /work /usr/share/fonts/inter
 cp /repo/shell/fonts/*.ttf /usr/share/fonts/inter/; fc-cache
 cp /out/ru.xpi /out/darkreader.tgz /work/
+gcc -shared -fPIC -O2 -Wall -Werror -o /work/typing.so /repo/browser/typing.c
 for s in 16 22 24 32 48 64 128 192 256 384; do rsvg-convert -w $s -h $s /repo/browser/icon.svg -o /work/$s.png; done
 /repo/browser/install.sh / /work
 # Прошлый образ, в котором тёмного режима ещё не было: браузер той же версии без дополнения.
@@ -80,6 +81,9 @@ check "в домашней папке видны только загрузки" 
 check "система только для чтения" no touch "$root/usr/x" "$root/home/agos/x" 2>/dev/null
 check "прав администратора нет" grep -q 'CapEff:.0000000000000000' "$proc/status"
 check "страницы в песочнице" [ "$(for p in $(pgrep -f isForBrowser); do grep '^Seccomp:' /proc/$p/status; done | sort -u | tr -d '\t')" = Seccomp:2 ]
+# Голосовая панель видит окно браузера на его собственной шине, и других программ на ней нет.
+a11y="env DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/agos-browser/a11y dbus-send --session --print-reply"
+check "браузер рассказывает о кнопках" sh -c "$a11y --dest=org.a11y.atspi.Registry /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible.GetChildren | grep -q /org/a11y/atspi/accessible"
 timeout 20 $b $site/file.bin; shot 3-download 4
 check "файл в «Загрузках»" cmp /www/file.bin "$HOME/Загрузки/file.bin"
 go 127.0.0.1:8000/typed; sleep 2; go about:preferences; shot 4-preferences 5

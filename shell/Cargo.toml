@@ -4,6 +4,7 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.92"
 publish = false
+default-run = "agos-shell"
 
 [dependencies]
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "tokio", "canvas", "image-without-codecs", "svg", "advanced-shaping"] }
@@ -12,6 +13,11 @@ iced_layershell = "0.19"
 # Список открытых окон и переключение между ними.
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# Кнопки приложений по названиям (AT-SPI). Тот же zbus уже приходит с iced_layershell.
+zbus = "5"
+# Разговор со службой внешних ИИ: `cloud/src/wire.rs`.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [features]
 # Только для проверки экрана на обычном Linux без Wayland.

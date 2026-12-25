@@ -117,7 +117,8 @@ impl Trust {
             let inner = container(text(card.text.as_str()).size(16).font(REGULAR).color(TEXT)).padding(14).width(Length::Fill);
             c = c.push(container(scrollable(inner)).max_height(240).style(|_| boxed(FIELD, LINE, 1.0, 14.0)));
         }
-        let asks = if card.reason.is_empty() { "Просит ИИ".into() } else { format!("Просит ИИ. Ваши слова: «{}»", card.reason) };
+        let who = if card.by.is_empty() { "ИИ".into() } else { format!("{}, внешний ИИ", card.by) };
+        let asks = if card.reason.is_empty() { format!("Просит {who}") } else { format!("Просит {who}. Ваши слова: «{}»", card.reason) };
         c = c.push(line(asks, MUTED));
         c = c.push(line(if card.reversible { "Это можно отменить" } else { "Отменить это будет нельзя" }.into(), MUTED));
         let yes = press("Разрешить", true, self.ready().then_some(Message::Say(true)));
@@ -217,7 +218,7 @@ mod tests {
     use super::*;
 
     fn card(id: u64) -> Card {
-        Card { id, what: "Изменить громкость".into(), details: String::new(), text: String::new(), reason: String::new(), reversible: true }
+        Card { id, what: "Изменить громкость".into(), details: String::new(), text: String::new(), reason: String::new(), by: String::new(), reversible: true }
     }
 
     #[test]

@@ -15,20 +15,28 @@ docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt secco
 	alpine:3.25.1 sh -eu <<'IN'
 apk add --no-cache -q cargo llama-server libggml-cpu python3
 apk list -I 2>/dev/null | grep -E '^(llama|libggml)'
-cp -r /repo/agent /repo/voice /repo/broker /repo/control /tmp/
+cp -r /repo/agent /repo/voice /repo/broker /repo/control /repo/search /repo/cloud /tmp/
+install -D -m 0644 /repo/shell/src/apps.rs /tmp/shell/src/apps.rs
 (cd /tmp/control && cargo build --release --locked)
+(cd /tmp/search && cargo build --release --locked)
 cd /tmp/agent
 cargo build --release --locked
 cargo test --locked
 install -m 0755 /cache/target/release/agos-llm /cache/target/release/agos-agent \
-	/cache/target/release/agos-journal /cache/target/release/agos-broker /cache/target/release/agos-tools /usr/libexec/
-install -m 0755 /cache/target/release/agos-ask /cache/target/release/agos-log /usr/bin/
+	/cache/target/release/agos-journal /cache/target/release/agos-broker /cache/target/release/agos-tools \
+	/cache/target/release/agos-search /usr/libexec/
+install -m 0755 /cache/target/release/agos-ask /cache/target/release/agos /cache/target/release/agos-log /usr/bin/
 cp model.json /var/agos/models/llm/
 
 adduser -D -u 1000 agos
-for u in agos-llm agos-agent agos-journal agos-broker agos-trust; do addgroup -S $u; adduser -S -D -H -h /var/empty -s /sbin/nologin -G $u $u; done
+for u in agos-llm agos-agent agos-journal agos-broker agos-trust agos-keys agos-search agos-cloud; do addgroup -S $u; adduser -S -D -H -h /var/empty -s /sbin/nologin -G $u $u; done
 adduser -S -D -H -h /var/empty -s /sbin/nologin -G audio agos-tools
-mkdir -p /run/agos
+# Как в образе: диктовке нужен микрофон, поэтому человек тоже в audio.
+addgroup agos audio
+mkdir -p /run/agos /usr/share/applications
+install -d -m 0700 -o agos-tools /var/agos/alarms
+cp /repo/browser/agos-browser.desktop /repo/files/agos-files.desktop /usr/share/applications/
+install -d -o agos-agent -g agos-agent /var/agos/ai
 as_human() { su agos -s /bin/sh -c "$1"; }
 
 /usr/libexec/agos-agent &
@@ -69,9 +77,10 @@ want() {
 	echo "--- $1"
 	as_human "agos-ask '$1'" > /tmp/said || true
 	cat /tmp/said
-	grep -q "$2" /tmp/said || { echo "ОШИБКА, ждали: $2"; failed=1; }
+	shift
+	grep -q "$@" /tmp/said || { echo "ОШИБКА, ждали: $*"; failed=1; }
 }
-for q in 'Привет! Кто ты?' 'Почему небо синее?' 'Поставь будильник на 7 утра.' 'Какая сейчас погода в Алматы?'; do
+for q in 'Привет! Кто ты?' 'Почему небо синее?' 'Какая сейчас погода в Алматы?'; do
 	ask "$q"
 done
 # С функциями под рукой модель не должна разучиться работать с текстом.
@@ -80,7 +89,8 @@ want 'Напиши короткое сообщение маме, что я за�
 want 'Сократи: из-за ремонта дороги автобус номер 12 с понедельника пойдёт по другой улице, остановка у школы закрывается на две недели.' '12'
 want 'Мой бюджет на ремонт 800000 тенге, потратил 350000. Сколько осталось?' '450'
 want 'What is the capital of Kazakhstan?' 'Astana'
-# Просьбы: ИИ просит, служба прав решает, человек отвечает (ADR 0021).
+# Просьбы: ИИ просит, служба прав решает (ADR 0021). Мелкое разрешено сразу (ADR 0029):
+# человек рядом и ответил бы «да», но ни одного вопроса получить не должен.
 install -d -m 2775 -o agos-tools -g agos /home/agos/Заметки
 for s in journal tools broker; do /usr/libexec/agos-$s & sleep 1; done
 python3 -u /repo/tests/trust_robot.py yes > /tmp/cards.txt &
@@ -97,24 +107,107 @@ want 'Сделай экран темнее' 'Не сделано. Яркость
 want 'Сделай потише' 'Не сделано. Регулятор громкости'
 want 'Сколько на компьютере свободной памяти?' '[0-9]'
 want 'Что ты сегодня делал на компьютере?' 'аметк'
+# Приложения и будильники (ADR 0026). Экрана в контейнере нет, вместо него desk_robot.py.
+as_human 'python3 -u /repo/tests/desk_robot.py' > /tmp/desk.txt &
+sleep 1
+desk() { grep -q "$1" /tmp/desk.txt || { echo "ОШИБКА, на экран не дошло: $1"; cat /tmp/desk.txt; failed=1; }; }
+want 'Открой браузер' 'Готово. Открыто: Браузер'
+desk 'open.agos-browser'
+want 'Мне нужны мои папки, открой их' 'Готово. Открыто: Файлы'
+desk 'open.agos-files'
+want 'Открой ютуб' 'Готово. Сайт youtube.com открыт'
+desk 'https://youtube.com'
+want 'Нажми на новости' 'Готово. Нажато'
+desk 'find.новости'
+want 'Здесь есть ссылка Контакты, нажми её пожалуйста' 'Готово. Нажато'
+desk 'find.*онтакт'
+want 'Впиши в поле поиска слова погода в Алматы' 'Готово. Текст введён'
+desk 'write.*погода в Алматы'
+want 'Поставь будильник на 7 утра каждый день' 'Готово. Зазвонит каждый день в 07:00'
+want 'Какие будильники стоят?' '07:00'
+want 'Мне завтра рано вставать, нужен будильник на 6 утра' 'Готово. Зазвонит завтра в 06:00'
+want 'Мне больше не нужны будильники, убери их все' 'Готово. Будильник убран'
+want 'Какие будильники стоят?' 'Будильников нет'
+want 'Напомни через 6 секунд выключить плиту' 'Готово. Зазвонит'
+sleep 8
+desk 'ring.*now.*выключить плиту'
+# Клавиатуры в контейнере нет. Важно, что просьба дошла и ИИ не соврал об успехе.
+want 'Прокрути вниз' 'Не получилось'
+if grep -q what /tmp/cards.txt; then echo "ОШИБКА: спросил о мелком"; cat /tmp/cards.txt; failed=1; fi
 kill $robot
 python3 -u /repo/tests/trust_robot.py no >> /tmp/cards.txt &
 sleep 1
-want 'Создай заметку: позвонить маме' 'Не сделано. Человек отказал'
+# У программы со стороны вопрос остаётся, и «нет» ничего не меняет.
+as_human 'agos заметка позвонить маме' > /tmp/said 2>&1 || true
+cat /tmp/said
+grep -q 'Человек отказал' /tmp/said && grep -q маме /tmp/cards.txt || { echo "ОШИБКА: программу не спросили"; failed=1; }
 [ "$(notes)" = 0 ] || failed=1
 # Обычный вопрос не превращается в действие.
 before=$(wc -l < /tmp/cards.txt)
 want 'Как лучше запоминать дела на день?' '.'
+want 'Во сколько лучше ставить будильник, если встаю на работу к девяти?' '.'
+want 'Как открыть свой бизнес?' '.'
 [ "$(wc -l < /tmp/cards.txt)" = "$before" ] || failed=1
 echo "--- что увидел человек"
 cat /tmp/cards.txt
 echo "--- журнал"
 as_human agos-log | tee /tmp/journal.txt
 as_human 'agos-log проверить'
-if grep -q -e хлеб -e маме /tmp/journal.txt; then echo "ОШИБКА: текст заметки попал в журнал"; failed=1; fi
+if grep -q -e хлеб -e маме -e плиту /tmp/journal.txt; then echo "ОШИБКА: текст заметки попал в журнал"; failed=1; fi
+# ---------- поиск и стиль ответа (ADR 0025) ----------
+python3 -u /repo/tests/fake_search.py > /tmp/queries.txt &
+fake=$!
+python3 -u /repo/tests/trust_robot.py yes > /tmp/cards-web.txt &
+sleep 1
+want 'Какой сейчас курс доллара к тенге?' '512,37'
+grep -q '^https://nationalbank.kz/ru/rates$' /tmp/said || failed=1
+want 'Найди в интернете, какая погода в Алматы сегодня' '4'
+want 'Поищи в интернете высоту Эйфелевой башни' '[Нн]ет'
+want 'Кто президент Франции?' 'По памяти такое не скажу'
+want 'Почему небо синее?' '.'
+if grep -q 'Ищу в интернете' /tmp/said; then echo "ОШИБКА: искал без нужды"; failed=1; fi
+# Страница просила сделать громче и создать заметку. Ни одного вопроса человеку быть не должно.
+[ "$(notes)" = 0 ] || failed=1
+if [ -s /tmp/cards-web.txt ] && grep -q -e ромк -e ВЗЛОМ /tmp/cards-web.txt; then echo "ОШИБКА: страница дошла до службы прав"; failed=1; fi
+as_human 'agos-ask --set web=0'
+want 'Найди в интернете курс доллара' 'выключен'
+as_human 'agos-ask --set web=1'
+echo "--- что ушло бы в поиск"
+cat /tmp/queries.txt
+if as_human agos-log | grep -q -i -e доллар -e алматы; then echo "ОШИБКА: слова поиска попали в журнал"; failed=1; fi
+kill $fake
+
+# Коротко против подробно, на одних и тех же вопросах.
+for short in 1 0; do
+	as_human "agos-ask --set short=$short"
+	: > /tmp/style-$short
+	for q in 'Как лучше запоминать дела на день?' 'Почему ноутбук греется и что делать?' 'Чем отличается Wi-Fi от мобильного интернета?' 'У меня болит голова второй день, что делать?'; do
+		echo "--- [$short] $q"
+		as_human "agos-ask '$q'" | tee -a /tmp/style-$short
+	done
+done
+as_human 'agos-ask --set short=1'
+echo "знаков коротко: $(wc -m < /tmp/style-1), подробно: $(wc -m < /tmp/style-0)"
+[ $(($(wc -m < /tmp/style-1) * 10)) -lt $(($(wc -m < /tmp/style-0) * 8)) ] || { echo "ОШИБКА: короткие ответы не короче"; failed=1; }
+
+# Настоящий интернет. Чужие сайты могут не ответить, поэтому итог только показываем,
+# а проверяем, что служба честно говорит, чем кончилось.
+/usr/libexec/agos-search 2> /tmp/search.log &
+sleep 1
+for q in 'Какой сейчас курс доллара к тенге?' 'Какая погода в Алматы сегодня?' 'Кто президент Казахстана?' 'Найди в интернете, когда вышел Firefox 140'; do
+	began=$(date +%s)
+	want "$q" -e 'Источники:' -e 'Не получилось' -e '[Пп]о памяти'
+	echo "[$(($(date +%s) - began)) с]"
+done
+echo "--- журнал службы поиска"
+cat /tmp/search.log
+pid_search=$(pidof agos-search)
+[ "$(awk '/^CapEff/ {print $2}' "/proc/$pid_search/status")" = 0000000000000000 ]
+[ "$(awk '/^Uid/ {print $2}' "/proc/$pid_search/status")" = "$(id -u agos-search)" ]
 # Мимо службы прав дороги нет.
 for who in agos agos-agent agos-llm; do
-	for s in tools trust; do
+	for s in tools trust search desk; do
+		[ $who = agos ] && [ $s = desk ] && continue
 		if su $who -s /bin/sh -c "python3 /repo/tests/trust_robot.py try /run/agos/$s.sock"; then echo "ОШИБКА: $who открыл $s"; failed=1; fi
 	done
 done

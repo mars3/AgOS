@@ -1,6 +1,7 @@
 #!/bin/sh
 # Ставит браузер AgOS в корень $1 поверх пакета firefox-esr. $2 — рабочая папка
-# со значками PNG, русским пакетом ru.xpi и движком darkreader.tgz. Общая часть образа и проверки.
+# со значками PNG, русским пакетом ru.xpi, движком darkreader.tgz и собранным typing.c.
+# Общая часть образа и проверки.
 set -eu
 root=${1%/}
 work=$2
@@ -24,6 +25,8 @@ install -D -m 0644 "$dark/LICENSE" "$root/usr/share/licenses/darkreader/LICENSE"
 python3 "$here/../build/browser.py" "$root/" "$work/ru.xpi" "$work" "$dark"
 
 install -D -m 0755 "$here/agos-browser" "$root/usr/bin/agos-browser"
+install -D -m 0755 "$here/../build/files/agos-a11y" "$root/usr/libexec/agos-a11y"
+install -D -m 0755 "$work/typing.so" "$root/usr/lib/agos/browser-typing.so"
 install -D -m 0644 "$here/agos-browser.desktop" "$root/usr/share/applications/agos-browser.desktop"
 install -D -m 0644 "$here/icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/agos-browser.svg"
 install -D -m 0644 "$here/policies.json" "$app/distribution/policies.json"

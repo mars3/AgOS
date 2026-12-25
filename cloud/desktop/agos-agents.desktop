@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Агенты
+Comment=Спросить сразу несколько ИИ
+Exec=/usr/bin/agos-agents
+Terminal=false
+Categories=Network;Chat;
+Keywords=агент;агенты;чат;ИИ;ChatGPT;Claude;Gemini;
+StartupWMClass=agos-agents
+X-AgOS-Icon=agents
+X-AgOS-Order=30
