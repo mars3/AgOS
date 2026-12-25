@@ -1,6 +1,6 @@
 //! Быстрые команды: понятная просьба выполняется без модели.
 //!
-//! Так устроен и freefall (ADR 0024): сначала короткая грамматика, модель только для остального.
+//! Так устроен и freefall (ADR 0026): сначала короткая грамматика, модель только для остального.
 //! Команда становится таким же вызовом функции, как у модели, и идёт через ту же службу прав.
 //! Разбираются только слова человека. Любое лишнее слово означает «не понял», и просьба идёт модели.
 
@@ -62,14 +62,53 @@ fn phrase(s: &str) -> Option<Call> {
         "какие будильники" | "какие у меня будильники" | "какие стоят будильники" | "какие будильники стоят" | "покажи будильники" | "мои будильники" | "на когда будильник" | "list alarms" | "show alarms" => {
             Some(call("list_alarms", json!({})))
         }
+        "что можно нажать" | "какие есть кнопки" | "какие тут кнопки" | "покажи кнопки" | "что здесь можно нажать" | "what can i press" | "show buttons" => Some(call("list_buttons", json!({}))),
         _ => None,
     }
+}
+
+/// «Напечатай в поле Тема: привет». Текст берётся из сказанного без правок, с большими буквами.
+fn typing(said: &str) -> Option<Call> {
+    let said = said.trim();
+    let lower = said.to_lowercase();
+    // Обычно длина в байтах не меняется, но не у всех букв.
+    if lower.len() != said.len() {
+        return None;
+    }
+    let start = ["введи текст", "напечатай текст", "введи", "напечатай", "впиши", "вбей", "допиши", "type"].iter().find(|p| lower.strip_prefix(**p).is_some_and(|r| r.starts_with([' ', ':'])))?;
+    let rest = said.get(start.len()..)?.trim_start_matches([' ', ':', ',']);
+    let low = rest.to_lowercase();
+    let (field, text) = match ["в поле ", "in the field "].iter().find(|p| low.starts_with(**p)) {
+        // Где кончается название поля, слышно только по знаку. Нет его: разберёт модель.
+        Some(p) => rest.get(p.len()..)?.split_once([':', ','])?,
+        // «Введи в поиск погоду»: где тут поле, грамматика не знает.
+        None if ["в ", "во ", "на ", "меня ", "into "].iter().any(|p| low.starts_with(p)) => return None,
+        None => ("", rest),
+    };
+    let text = text.trim().trim_matches(['«', '»', '"']);
+    if text.is_empty() { None } else { Some(call("type_text", json!({"field": field.trim(), "text": text}))) }
+}
+
+/// «Нажми отправить», «открой ссылку новости», «нажми 2».
+fn press(s: &str) -> Option<Call> {
+    let what = after(s, &["нажми на кнопку", "нажми кнопку", "нажми на ссылку", "нажми ссылку", "нажми на", "нажми", "кликни на", "кликни по", "кликни", "открой ссылку", "перейди по ссылке", "открой вкладку", "press", "click on", "click"])?;
+    let what = what.trim_matches(['«', '»', '"', ' ']);
+    let bare = ["номер ", "на номер "].iter().find_map(|p| what.strip_prefix(p)).unwrap_or(what);
+    let nth = [("первую", 1), ("первое", 1), ("первый", 1), ("вторую", 2), ("второе", 2), ("второй", 2), ("третью", 3), ("третье", 3), ("третий", 3)].iter().find(|n| n.0 == bare).map(|n| n.1);
+    // «нажми 2» это номер из списка, а не кнопка «2» калькулятора: список показывает сама AgOS.
+    let name = nth.or_else(|| number(bare)).map_or(what.to_string(), |n| format!("#{n}"));
+    // Клавиш Enter и Esc у ИИ нет, и длинная фраза это уже не название.
+    let keys = ["enter", "энтер", "ввод", "esc", "пробел"].contains(&what);
+    if what.is_empty() || keys || what.split(' ').count() > 6 { None } else { Some(call("press", json!({"name": name}))) }
 }
 
 /// Просьба целиком или пусто, если хотя бы часть неясна: половину просьбы не выполняем.
 pub fn parse(said: &str, apps: &[App]) -> Vec<Call> {
     if said.chars().count() > 160 {
         return vec![];
+    }
+    if let Some(text) = typing(said) {
+        return vec![text];
     }
     let s = tidy(said);
     if let Some(one) = one(&s, apps) {
@@ -105,7 +144,7 @@ fn after<'a>(s: &'a str, starts: &[&str]) -> Option<&'a str> {
 }
 
 fn one(s: &str, apps: &[App]) -> Option<Call> {
-    phrase(s).or_else(|| moves(s)).or_else(|| alarm(s)).or_else(|| level(s)).or_else(|| open(s, apps)).or_else(|| close(s, apps))
+    phrase(s).or_else(|| moves(s)).or_else(|| alarm(s)).or_else(|| level(s)).or_else(|| press(s)).or_else(|| open(s, apps)).or_else(|| close(s, apps))
 }
 
 fn moves(s: &str) -> Option<Call> {
@@ -379,6 +418,27 @@ mod tests {
             ("Открой файлы, а потом поставь будильник на 7", "open_app(Файлы) set_alarm(|at 07:00)"),
         ] {
             assert_eq!(said(s), want.replace("navigate(1|down)", "navigate(1|down)"), "{s}");
+        }
+    }
+
+    #[test]
+    fn buttons_and_text() {
+        for (s, want) in [
+            ("Нажми Отправить.", "press(отправить)"),
+            ("Нажми на кнопку «Войти»", "press(войти)"),
+            ("Открой ссылку новости", "press(новости)"),
+            ("Нажми 2", "press(#2)"),
+            ("Нажми вторую", "press(#2)"),
+            ("Что можно нажать?", "list_buttons()"),
+            ("Открой новую вкладку", "navigate(1|new_tab)"),
+            ("Напечатай Привет, Айгуль! Как дела?", "type_text(|Привет, Айгуль! Как дела?)"),
+            ("Введи в поле Тема: Отчёт за год", "type_text(Тема|Отчёт за год)"),
+            ("Введи: 42", "type_text(|42)"),
+            ("Введи в поиск погода Алматы", ""),
+            ("Введи меня в курс дела", ""),
+            ("Нажми Enter", ""),
+        ] {
+            assert_eq!(said(s), want, "{s}");
         }
     }
 

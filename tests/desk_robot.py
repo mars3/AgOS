@@ -14,4 +14,10 @@ for line in s.makefile(encoding="utf-8"):
     word, *rest = line.rstrip("\n").split("\t")
     if word == "open":
         opened = rest[0]
-    s.sendall(f"ok\t{opened if word == 'active' else ''}\n".encode())
+    # Любая ссылка и любое поле здесь есть. Кнопку «Найти» служба должна показать человеку.
+    answer = {
+        "active": opened,
+        "find": f"{opened}#1\t{'press' if rest[:1] == ['найти'] else 'go'}\t{rest[0] if rest else ''}",
+        "field": f"{opened}#2\t{rest[0] if rest else ''}",
+    }.get(word, "")
+    s.sendall(f"ok\t{answer}\n".encode())

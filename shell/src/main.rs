@@ -4,6 +4,7 @@ mod ai;
 mod assist;
 mod bar;
 mod desk;
+mod hands;
 mod net;
 mod sound;
 mod system;

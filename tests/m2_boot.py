@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -507,7 +508,7 @@ def browser(vm: Machine) -> None:
 
 
 def hands(vm: Machine) -> None:
-    """ADR 0024: ИИ открывает приложения, листает страницу и ставит будильник."""
+    """ADR 0026: ИИ открывает приложения, листает страницу и ставит будильник."""
     # Enter, Esc, пробела, Super и мыши у ИИ нет: ответить на вопрос о правах нечем.
     bits = vm.ok("grep -A 9 'agos-keys' /proc/bus/input/devices | grep '^B: KEY='").strip().splitlines()[-1].split("=")[1].split()
     keys = {64 * i + b for i, word in enumerate(reversed(bits)) for b in range(64) if int(word, 16) >> b & 1}
@@ -522,6 +523,8 @@ def hands(vm: Machine) -> None:
         def do_GET(self) -> None:
             seen.append(self.path)
             page = "<!doctype html><meta charset=utf-8><title>Длинная страница</title><body style='height:9000px'><h1>Начало страницы</h1>" \
+                "<button onclick=\"fetch('/pressed')\">Найти</button> <a href='#x' onclick=\"fetch('/followed')\">Новости</a> " \
+                "<input aria-label='Тема' oninput=\"fetch('/typed?'+encodeURIComponent(this.value))\">" \
                 "<p style='margin-top:900px'>Середина страницы<script>onscroll=()=>{onscroll=null;fetch('/scrolled')}</script>"
             self.send_response(200)
             self.end_headers()
@@ -558,6 +561,20 @@ def hands(vm: Machine) -> None:
         time.sleep(3)
         vm.refused("pidof arecord")
         time.sleep(20)
+        # Кнопки по названиям: ссылка сразу, кнопка только после «Разрешить».
+        listed = ask("Что можно нажать?")
+        assert "Новости" in listed and "Найти" in listed, listed
+        said = ask("Нажми новости")
+        assert "Готово. Нажато" in said, said
+        wait_for("/followed", 10)
+        said = ask("Введи в поле тема: привет")
+        assert "Готово. Текст введён" in said, said
+        wait_for("/typed?" + urllib.parse.quote("привет"), 10)
+        said = request(vm, "Нажми найти", "esc", "press")
+        assert "Не сделано. Человек отказал" in said and "/pressed" not in seen, said
+        said = request(vm, "Нажми найти", "ctrl-ret")
+        assert "Готово. Нажато" in said, said
+        wait_for("/pressed", 10)
         said = ask("Прокрути вниз")
         assert "Готово" in said, said
         wait_for("/scrolled", 15)

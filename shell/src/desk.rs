@@ -3,6 +3,7 @@
 //! Просьбы приходят только от `agos-tools`, который уже получил разрешение службы прав.
 //! Протокол описан в `control/src/desk.rs`.
 
+use crate::hands;
 use agos_shell::{apps, windows};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -70,6 +71,11 @@ fn act(parts: &[&str], ring: &impl Fn(Ring) -> bool) -> Result<String, String> {
             Ok(format!("Окно «{}»", next.title.replace(['\t', '\n', '\r'], " ")))
         }
         ["active"] => Ok(open().into_iter().find(|w| w.active).map_or(String::new(), |w| w.app)),
+        ["find", said] => hands::find(said),
+        ["press", id] => hands::press(id),
+        ["look"] => hands::look(),
+        ["field", said] => hands::field(said),
+        ["write", id, text] => hands::write(id, text),
         ["ring", time, late, card, text] => {
             let told = ring(Ring { time: (*time).into(), late: *late == "late", text: (*text).into(), card: (*card).into() });
             if told { Ok(String::new()) } else { Err(String::new()) }

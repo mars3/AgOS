@@ -71,12 +71,12 @@ pub fn run(app: &App, what: Option<&str>) -> bool {
     Command::new(&app.exec[0]).args(&app.exec[1..]).args(what).stdin(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
-fn plain(s: &str) -> Vec<String> {
+pub fn plain(s: &str) -> Vec<String> {
     s.to_lowercase().replace('ё', "е").split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(Into::into).collect()
 }
 
 /// Одно слово в разных падежах: «проигрыватель» и «проигрывателя», «файлы» и «файлов».
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     let (long, short) = (a.chars().count().max(b.chars().count()), a.chars().count().min(b.chars().count()));
     let common = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
     a == b || short >= 4 && common + 2 >= short && common >= 4 && long - common <= 3 || short == 4 && common == 3 && long <= 5

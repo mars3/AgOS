@@ -131,6 +131,22 @@ impl Tools {
                 step(&job.object)?;
                 ready(job.object.clone(), String::new(), String::new(), false)
             }
+            "window.look" => ready(String::new(), String::new(), String::new(), false),
+            "window.follow" | "window.press" => {
+                let said = tidy(&job.object)?;
+                let found = self.desk.call(&["find", &said])?;
+                let [id, kind, name] = found.splitn(3, '\t').collect::<Vec<_>>()[..] else { return Err("Экран ответил непонятно".into()) };
+                // Кнопка, а также ссылка с опасным словом. В журнал идёт номер: названия на странице бывают личными.
+                let ask = job.tool == "window.press" || kind != "go" || serious(name);
+                let tool = if ask { "window.press" } else { "window.follow" };
+                let app = self.front().map_or(String::new(), |f| format!(" в «{}»", f.1));
+                Ok(Reply::Ready { job: Job { tool: tool.into(), object: id.into(), text: String::new() }, details: format!("Нажать «{name}»{app}. Отменить это AgOS не сможет"), reversible: false })
+            }
+            "window.type" => {
+                let text = tidy(&job.text)?;
+                let found = self.desk.call(&["field", job.object.trim()])?;
+                ready(found.split('\t').next().unwrap_or_default().into(), text, String::new(), false)
+            }
             "browser.open" => {
                 let (host, url) = address(&job.object)?;
                 // В журнал идёт только имя сайта: в полном адресе бывают личные слова.
@@ -210,6 +226,12 @@ impl Tools {
                     keys::tap(&self.keys, name)?;
                 }
                 done(said.into(), None)
+            }
+            "window.look" => done(self.desk.call(&["look"])?.replace("; ", "\n"), None),
+            "window.follow" | "window.press" => done(format!("Нажато «{}»", self.desk.call(&["press", &job.object])?), None),
+            "window.type" => {
+                let field = self.desk.call(&["write", &job.object, &job.text])?;
+                done(if field.is_empty() { "Текст введён".into() } else { format!("Текст введён в «{field}»") }, None)
             }
             "browser.open" => {
                 let (host, url) = address(&job.text)?;
@@ -339,6 +361,15 @@ fn step(object: &str) -> Res<(&'static str, u32, &'static str)> {
 }
 
 /// Имя сайта и полный адрес. Только https и обычный сайт: без пароля в адресе, без портов и IP.
+/// Слова, после которых что-то уходит, тратится или пропадает. Ими бывает подписана и ссылка.
+fn serious(name: &str) -> bool {
+    const STEMS: &[&str] = &[
+        "отправ", "удал", "стер", "очист", "оплат", "плат", "купи", "заказ", "оформ", "подтвер", "соглас", "приня", "принят", "выйти", "выход", "отпис", "подпис", "опублик", "сброс", "разреш",
+        "перевести", "send", "delete", "remove", "erase", "pay", "buy", "order", "checkout", "confirm", "accept", "agree", "submit", "log", "sign", "subscribe", "unsubscribe", "publish", "post", "reset", "allow",
+    ];
+    apps::plain(name).iter().any(|w| STEMS.iter().any(|s| w.starts_with(s)))
+}
+
 fn address(said: &str) -> Res<(String, String)> {
     let no = || "Это не похоже на адрес сайта".to_string();
     let s = said.trim();

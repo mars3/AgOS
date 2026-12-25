@@ -29,7 +29,9 @@ pub fn functions(question: &str, apps: &[App]) -> Vec<Value> {
     // «Что ты делал?» это вопрос к журналу, «кто сделал самолёт?» нет.
     let you = words.iter().any(|w| ["ты", "ии", "you"].contains(w));
     let journal = you && about(&["делал", "сделал", "менял", "поменял", "изменил", "did", "done", "changed"]);
-    all(apps).into_iter().filter(|(stems, f)| about(stems) || journal && f["function"]["name"] == "read_journal").map(|(_, f)| f).collect()
+    // Просят убрать: список будильников только отвлекает модель от дела.
+    let remove = about(&["убер", "убрат", "отмен", "удал", "выключ", "сним", "cancel", "remove", "delete"]);
+    all(apps).into_iter().filter(|(_, f)| !(remove && f["function"]["name"] == "list_alarms")).filter(|(stems, f)| about(stems) || journal && f["function"]["name"] == "read_journal").map(|(_, f)| f).collect()
 }
 
 /// Всё, о чём можно попросить: начала слов, которые напоминают о деле, и сама функция.
@@ -59,6 +61,11 @@ pub fn all(apps: &[App]) -> Vec<(&'static [&'static str], Value)> {
     offer(MOVE, f("navigate", "Прокрутить открытую страницу или перейти: вниз, вверх, назад, вперёд, обновить, вкладки, масштаб", json!({
         "to": one_of("Куда: down вниз, up вверх, top начало, bottom конец, back назад, forward вперёд, reload обновить, new_tab новая вкладка, next_tab следующая вкладка, previous_tab предыдущая вкладка, zoom_in крупнее, zoom_out мельче", keys::MOVES.iter().map(|m| m.0).collect()),
     })));
+    offer(PRESS, f("press", "Нажать кнопку, ссылку, вкладку или пункт меню в открытом приложении", json!({"name": text("Название, как его сказал человек, без слов «нажми» и «кнопка»")})));
+    offer(TYPE, f("type_text", "Ввести текст в поле открытого приложения", json!({
+        "text": text("Текст, ровно как сказал человек"),
+        "field": text("Название поля. Пусто, если человек его не назвал"),
+    })));
     offer(ALARM, f("set_alarm", "Поставить будильник или напоминание на время суток", json!({
         "time": text("Время, 24 часа, ЧЧ:ММ. 7 утра это 07:00, 8 вечера это 20:00"),
         "day": one_of("once ближайший раз, tomorrow завтра, daily каждый день, workdays по будням", vec!["once", "tomorrow", "daily", "workdays"]),
@@ -68,8 +75,8 @@ pub fn all(apps: &[App]) -> Vec<(&'static [&'static str], Value)> {
         "minutes": json!({"type": "integer", "description": "Через сколько минут"}),
         "text": text("О чём напомнить. Пусто, если не сказано"),
     })));
-    offer(&["будильник", "таймер", "alarm", "timer"], f("cancel_alarm", "Убрать, отменить будильник", json!({"time": text("Время будильника ЧЧ:ММ, all для всех, пусто для единственного")})));
-    offer(&["будильник", "таймер", "alarm", "timer"], f("list_alarms", "Узнать, какие будильники стоят", json!({})));
+    offer(&["будильник", "таймер", "alarm", "timer"], f("cancel_alarm", "Убрать, удалить, отменить один будильник или все сразу", json!({"time": text("Время будильника ЧЧ:ММ, all для всех, пусто для единственного")})));
+    offer(&["будильник", "таймер", "alarm", "timer"], f("list_alarms", "Только посмотреть, какие будильники стоят, ничего не меняя", json!({})));
     all
 }
 
@@ -84,6 +91,8 @@ const OPEN: &[&str] = &["открой", "открыть", "запусти", "з�
 const CLOSE: &[&str] = &["закрой", "закрыть", "close", "quit"];
 const SITE: &[&str] = &["сайт", "страниц", "ютуб", "открой", "зайди", "website"];
 const MOVE: &[&str] = &["прокрут", "пролист", "листай", "промота", "вкладк", "обнови", "масштаб", "scroll", "tab", "zoom"];
+const PRESS: &[&str] = &["нажми", "нажать", "нажат", "кликни", "ткни", "кнопк", "ссылк", "press", "click", "button"];
+const TYPE: &[&str] = &["введи", "ввести", "впиши", "вбей", "напечатай", "допиши", "type"];
 const ALARM: &[&str] = &["будильник", "разбуди", "напомни", "напоминани", "alarm", "wake", "remind"];
 const TIMER: &[&str] = &["таймер", "разбуди", "напомни", "напоминани", "засеки", "timer", "remind"];
 
@@ -104,6 +113,9 @@ fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "open_site" => ("browser.open", arg("address")?, String::new(), false),
         "switch_window" => ("window.switch", arg("to")?, String::new(), false),
         "navigate" => ("window.navigate", format!("{} {}", arg("to")?, arg("times").unwrap_or_else(|| "1".into())), String::new(), false),
+        "press" => ("window.follow", arg("name")?, String::new(), false),
+        "type_text" => ("window.type", arg("field").unwrap_or_default(), arg("text")?, false),
+        "list_buttons" => ("window.look", String::new(), String::new(), true),
         // `when` пишут быстрые команды, `time` и `day` модель.
         "set_alarm" => {
             let when = arg("when").or_else(|| Some(format!("at {} {}", arg("time")?, arg("day").unwrap_or_default())))?;
@@ -184,7 +196,7 @@ pub fn ask(broker: &Path, call: &Call, question: &str, human: &mut UnixStream) -
                 continue;
             }
             // Свои дела модель пересказывает неверно («сегодня ничего не делал»), журнал и будильники человек видит как есть.
-            Ok(Reply::Done { said, .. }) if ["journal.read", "alarm.list"].contains(&request.tool.as_str()) => yes(said),
+            Ok(Reply::Done { said, .. }) if ["journal.read", "alarm.list", "window.look"].contains(&request.tool.as_str()) => yes(said),
             Ok(Reply::Done { said, .. }) if read => End::Read(said),
             Ok(Reply::Done { said, undoable }) => yes(format!("Готово. {said}{}", if undoable { ". Вернуть: «отмени последнее»" } else { "" })),
             Ok(Reply::Denied(why)) => no(format!("Не сделано. {why}")),

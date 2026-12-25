@@ -31,6 +31,9 @@ fn bench(name: &str, patience: u64) -> Bench {
     let (j, t, a, h) = (listen("journal.sock"), listen("tools.sock"), listen("broker.sock"), listen("trust.sock"));
     let store = Store::open(&dir.join("journal")).unwrap();
     thread::spawn(move || journal::serve(&j, store, me, me));
+    let (d, tools) = (listen("desk.sock"), Arc::new(tools));
+    let screen = tools.clone();
+    thread::spawn(move || screen.desk.serve(&d, me));
     thread::spawn(move || tools::serve(&t, &tools, me));
     let service = Service::new(dir.join("journal.sock"), dir.join("tools.sock"), Duration::from_millis(patience));
     let (s1, s2) = (service.clone(), service.clone());
@@ -94,6 +97,55 @@ impl Bench {
             r => panic!("{r:?}"),
         }
     }
+}
+
+/// Экран человека: на странице ссылка «Новости», ссылка «Удалить письмо» и кнопка «Найти».
+fn desk(b: &Bench) -> Arc<std::sync::Mutex<Vec<String>>> {
+    let done = Arc::new(std::sync::Mutex::new(vec![]));
+    let (s, log) = (UnixStream::connect(b.dir.join("desk.sock")).unwrap(), done.clone());
+    thread::spawn(move || {
+        for line in std::io::BufRead::lines(BufReader::new(&s)) {
+            let line = line.unwrap();
+            let said = match line.split('\t').collect::<Vec<_>>()[..] {
+                ["find", "найти"] => "agos-browser#1\tpress\tНайти",
+                ["find", what] => &format!("agos-browser#2\tgo\t{what}"),
+                ["field", _] => "agos-browser#3\tТема",
+                ["active"] => "agos-browser",
+                _ => {
+                    log.lock().unwrap().push(line.clone());
+                    "Тема"
+                }
+            };
+            writeln!(&s, "ok\t{said}").unwrap();
+        }
+    });
+    thread::sleep(Duration::from_millis(200));
+    done
+}
+
+#[test]
+fn links_open_at_once_and_buttons_wait_for_yes() {
+    let b = bench("press", 5000);
+    let done = desk(&b);
+    let mut h = b.human();
+    assert!(matches!(b.agent(ask("window.follow", "новости", "")).join().unwrap(), Reply::Done { .. }));
+    assert_eq!(done.lock().unwrap().split_off(0), ["press\tagos-browser#2"]);
+    // Просили перейти, а там кнопка или опасное слово: решает уже человек.
+    for (said, name) in [("найти", "Найти"), ("Удалить письмо", "Удалить письмо")] {
+        let work = b.agent(ask("window.follow", said, ""));
+        let card = h.card();
+        assert_eq!(card.what, "Нажать кнопку");
+        assert!(card.details.contains(name), "{}", card.details);
+        assert!(done.lock().unwrap().is_empty(), "нажато до ответа");
+        h.say(card.id, false);
+        assert!(matches!(work.join().unwrap(), Reply::Denied(_)));
+        assert!(done.lock().unwrap().is_empty(), "нажато после отказа");
+    }
+    // Слова человека и названия с чужой страницы в журнал не попадают.
+    b.agent(ask("window.type", "тема", "личное письмо")).join().unwrap();
+    assert_eq!(done.lock().unwrap().split_off(0), ["write\tagos-browser#3\tличное письмо"]);
+    let journal = b.journal();
+    assert!(journal.contains("window.press") && !journal.contains("личное") && !journal.contains("Удалить"), "{journal}");
 }
 
 #[test]

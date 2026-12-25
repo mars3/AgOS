@@ -8,6 +8,7 @@ on:
       - browser/**
       - style/**
       - build/browser.py
+      - build/files/agos-a11y
       - tests/*browser*
       - .github/workflows/browser.yml
   workflow_dispatch:

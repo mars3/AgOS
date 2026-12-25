@@ -1,4 +1,4 @@
-//! Несколько безопасных клавиш для agos-tools (ADR 0024).
+//! Несколько безопасных клавиш для agos-tools (ADR 0026).
 
 use agos_control::{KEYS_SOCKET, keys, start};
 
