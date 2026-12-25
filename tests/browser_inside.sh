@@ -48,7 +48,7 @@ check "система только для чтения" no touch "$root/usr/x" "
 check "прав администратора нет" grep -q 'CapEff:.0000000000000000' "$proc/status"
 check "страницы в песочнице" [ "$(for p in $(pgrep -f isForBrowser); do grep '^Seccomp:' /proc/$p/status; done | sort -u | tr -d '\t')" = Seccomp:2 ]
 # Голосовая панель видит окно браузера на его собственной шине, и других программ на ней нет.
-a11y="dbus-send --address=unix:path=$XDG_RUNTIME_DIR/agos-browser/a11y --print-reply"
+a11y="env DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/agos-browser/a11y dbus-send --session --print-reply"
 check "браузер рассказывает о кнопках" sh -c "$a11y --dest=org.a11y.atspi.Registry /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible.GetChildren | grep -q /org/a11y/atspi/accessible"
 timeout 20 $b $site/file.bin; shot 3-download 4
 check "файл в «Загрузках»" cmp /www/file.bin "$HOME/Загрузки/file.bin"
