@@ -88,13 +88,15 @@ impl Agent {
             }
             return s.write_all(&[0]);
         }
-        let Ok(_talking) = self.talking.try_lock() else { return say(&mut s, State::Busy) };
+        let Ok(talking) = self.talking.try_lock() else { return say(&mut s, State::Busy) };
         let state = self.state();
         say(&mut s, state)?;
         if state != State::Ready {
             return Ok(());
         }
         self.talk(&mut s, &question, find, &apps)?;
+        // Конец ответа человек видит, когда следующий вопрос уже можно задать.
+        drop(talking);
         s.write_all(&[0])
     }
 

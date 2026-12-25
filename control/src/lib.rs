@@ -10,6 +10,7 @@
 pub mod alarms;
 pub mod clock;
 pub mod desk;
+pub mod command;
 pub mod journal;
 pub mod keys;
 pub mod service;
@@ -32,4 +33,6 @@ pub const TOOLS_SOCKET: &str = "/run/agos/tools.sock";
 /// Сюда подключается экран человека (`desk.rs`).
 pub const DESK_SOCKET: &str = "/run/agos/desk.sock";
 pub const KEYS_SOCKET: &str = "/run/agos/keys.sock";
+/// Серверы MCP вызывает `agos-cloud`: сеть и ключи есть только там (ADR 0027).
+pub const MCP_SOCKET: &str = "/run/agos/mcp-call.sock";
 pub const JOURNAL_DIR: &str = "/var/agos/journal";

@@ -148,6 +148,7 @@ EOF
 
 build/voice.sh
 build/control.sh
+build/cloud.sh
 build/ai.sh
 build/filemanager.sh
 build/browser.sh
@@ -186,6 +187,7 @@ add_svc default agos-keys
 add_svc default agos-search
 add_svc default agos-tools
 add_svc default agos-trust
+add_svc default agos-cloud
 add_svc default agos-agent
 add_svc default agos-health
 add_svc shutdown mount-ro

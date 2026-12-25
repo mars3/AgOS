@@ -16,4 +16,5 @@ cp -r shell/Cargo.toml shell/Cargo.lock shell/src shell/fonts "$TOOL/shell/"
 cp -r style "$TOOL/style"
 # Протокол ИИ-службы у экрана и службы один.
 install -D -m 0644 agent/src/wire.rs "$TOOL/agent/src/wire.rs"
+install -D -m 0644 -t "$TOOL/cloud/src" cloud/src/wire.rs cloud/src/vendors.rs
 tool_sh "cd /shell && CARGO_HOME=/shell/cargo cargo build --release --locked"

@@ -17,6 +17,8 @@ start_pre() {
 	# Заметки пишет служба, а читает и правит их человек.
 	checkpath -d -m 2775 -o agos-tools:agos /home/agos/Заметки
 	checkpath -d -m 0700 -o agos-tools:nogroup /var/agos/alarms
+	# Единственная папка, куда пишут команды внешних агентов.
+	checkpath -d -m 2775 -o agos-tools:agos /home/agos/Агенты
 	# Яркость ядро даёт менять только root. Отдаём службе одну эту настройку.
 	for light in /sys/class/backlight/*/brightness; do
 		[ -e "$light" ] && chown agos-tools "$light"

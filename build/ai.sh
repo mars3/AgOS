@@ -29,7 +29,7 @@ rm -rf "$TOOL/agent/src"
 cp -r agent/Cargo.toml agent/Cargo.lock agent/src "$TOOL/agent/"
 tool_sh "cd /agent && CARGO_HOME=/shell/cargo cargo build --release --locked"
 install -D -m 0755 -t "$ROOTFS/usr/libexec" "$TOOL/agent/target/release/agos-llm" "$TOOL/agent/target/release/agos-agent"
-install -m 0755 "$TOOL/agent/target/release/agos-ask" "$ROOTFS/usr/bin/agos-ask"
+install -m 0755 "$TOOL/agent/target/release/agos-ask" "$TOOL/agent/target/release/agos" "$ROOTFS/usr/bin/"
 install -m 0755 agent/openrc/agos-llm "$ROOTFS/etc/init.d/agos-llm"
 install -m 0755 agent/openrc/agos-agent "$ROOTFS/etc/init.d/agos-agent"
 

@@ -5,6 +5,7 @@
 
 use crate::alarms::{self, Book};
 use crate::apps::{self, App};
+use crate::command::Shell;
 use crate::desk::Desk;
 use crate::{clock, keys, peer, wire};
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,7 @@ pub struct Tools {
     pub desk: Desk,
     pub alarms: Book,
     pub search: PathBuf,
+    pub shell: Shell,
 }
 
 impl Default for Tools {
@@ -73,6 +75,7 @@ impl Default for Tools {
             desk: Desk::default(),
             alarms: Book { path: "/var/agos/alarms/alarms.json".into(), one: Mutex::new(()) },
             search: "/run/agos/search.sock".into(),
+            shell: Shell::default(),
         }
     }
 }
@@ -134,13 +137,12 @@ impl Tools {
                 ready(job.object.clone(), String::new(), String::new(), false)
             }
             "window.look" => ready(String::new(), String::new(), String::new(), false),
-            "window.follow" | "window.press" => {
+            "window.follow" | "window.press" | "window.press_serious" => {
                 let said = tidy(&job.object)?;
                 let found = self.desk.call(&["find", &said])?;
                 let [id, kind, name] = found.splitn(3, '\t').collect::<Vec<_>>()[..] else { return Err("Экран ответил непонятно".into()) };
-                // Кнопка, а также ссылка с опасным словом. В журнал идёт номер: названия на странице бывают личными.
-                let ask = job.tool == "window.press" || kind != "go" || serious(name);
-                let tool = if ask { "window.press" } else { "window.follow" };
+                // Важное ждёт «да» (ADR 0029). В журнал идёт номер: названия на странице бывают личными.
+                let tool = if serious(name) { "window.press_serious" } else if job.tool == "window.press" || kind != "go" { "window.press" } else { "window.follow" };
                 let app = self.front().map_or(String::new(), |f| format!(" в «{}»", f.1));
                 Ok(Reply::Ready { job: Job { tool: tool.into(), object: id.into(), text: String::new() }, details: format!("Нажать «{name}»{app}. Отменить это AgOS не сможет"), reversible: false })
             }
@@ -168,6 +170,10 @@ impl Tools {
             "alarm.list" | "system.info" | "network.status" => ready(String::new(), String::new(), String::new(), false),
             // Слова поиска идут в text: object попал бы в журнал.
             "web.search" => ready(String::new(), job.text.clone(), String::new(), false),
+            "cli.run" => {
+                let (object, text, details) = self.shell.prepare(&job.text)?;
+                ready(object, text, details, false)
+            }
             _ => Err("Этого AgOS пока не умеет".into()),
         }
     }
@@ -232,7 +238,7 @@ impl Tools {
                 done(said.into(), None)
             }
             "window.look" => done(self.desk.call(&["look"])?.replace("; ", "\n"), None),
-            "window.follow" | "window.press" => done(format!("Нажато «{}»", self.desk.call(&["press", &job.object])?), None),
+            "window.follow" | "window.press" | "window.press_serious" => done(format!("Нажато «{}»", self.desk.call(&["press", &job.object])?), None),
             "window.type" => {
                 let field = self.desk.call(&["write", &job.object, &job.text])?;
                 done(if field.is_empty() { "Текст введён".into() } else { format!("Текст введён в «{field}»") }, None)
@@ -255,6 +261,7 @@ impl Tools {
                 Ok(Reply::Done { said: "Будильник убран".into(), undo: Some(Undo { tool: "alarm.set".into(), object: format!("#{}", job.object) }) })
             }
             "alarm.list" => done(self.alarms.list(clock::now()), None),
+            "cli.run" => done(self.shell.run(&job.text)?, None),
             "system.info" => done(self.info(), None),
             "network.status" => done(network()?, None),
             "web.search" => done(self.search(&job.text)?, None),
@@ -375,16 +382,22 @@ fn step(object: &str) -> Res<(&'static str, u32, &'static str)> {
     Ok((found.0, times, found.2))
 }
 
-/// Имя сайта и полный адрес. Только https и обычный сайт: без пароля в адресе, без портов и IP.
 /// Слова, после которых что-то уходит, тратится или пропадает. Ими бывает подписана и ссылка.
+/// Название без букв (значок, «✓») непонятно, поэтому тоже важное.
 fn serious(name: &str) -> bool {
     const STEMS: &[&str] = &[
         "отправ", "удал", "стер", "очист", "оплат", "плат", "купи", "заказ", "оформ", "подтвер", "соглас", "приня", "принят", "выйти", "выход", "отпис", "подпис", "опублик", "сброс", "разреш",
         "перевести", "send", "delete", "remove", "erase", "pay", "buy", "order", "checkout", "confirm", "accept", "agree", "submit", "log", "sign", "subscribe", "unsubscribe", "publish", "post", "reset", "allow",
+        "послать", "приобр", "заброн", "брониров", "перевод", "установ", "выключ", "перезагр", "форматир", "заблок", "деактив", "purchase", "transfer", "donate", "install", "uninstall", "restart", "shut", "discard", "format", "block", "deactivate",
+        "жібер", "жою", "өшір", "сатып", "төле", "раста",
     ];
-    apps::plain(name).iter().any(|w| STEMS.iter().any(|s| w.starts_with(s)))
+    // Целиком: иначе «да» нашлось бы в слове «дальше».
+    const WORDS: &[&str] = &["да", "ок", "ok", "yes", "иә"];
+    let words = apps::plain(name);
+    !name.chars().any(char::is_alphabetic) || words.iter().any(|w| WORDS.contains(&w.as_str()) || STEMS.iter().any(|s| w.starts_with(s)))
 }
 
+/// Имя сайта и полный адрес. Только https и обычный сайт: без пароля в адресе, без портов и IP.
 fn address(said: &str) -> Res<(String, String)> {
     let no = || "Это не похоже на адрес сайта".to_string();
     let s = said.trim();
@@ -482,7 +495,7 @@ mod tests {
         fs::write(d.join("amixer"), mixer).unwrap();
         fs::set_permissions(d.join("amixer"), fs::Permissions::from_mode(0o755)).unwrap();
         let alarms = Book { path: d.join("alarms.json"), one: Mutex::new(()) };
-        Tools { backlight: d.join("light"), cards: d.join("cards"), amixer: d.join("amixer"), notes: d.join("Заметки"), search: d.join("search"), alarms, ..Tools::default() }
+        Tools { backlight: d.join("light"), cards: d.join("cards"), amixer: d.join("amixer"), notes: d.join("Заметки"), search: d.join("search"), alarms, shell: Shell::default(), ..Tools::default() }
     }
     fn job(tool: &str, object: &str, text: &str) -> Job {
         Job { tool: tool.into(), object: object.into(), text: text.into() }

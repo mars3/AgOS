@@ -1,5 +1,6 @@
 //! Три службы вместе через настоящие сокеты. Под одним пользователем: uid проверяется отдельно.
 
+use agos_control::command::Shell;
 use agos_control::journal::{self, Record, Store};
 use agos_control::service::{Answer, Ask, Card, Reply, Service};
 use agos_control::tools::{self, Tools};
@@ -26,7 +27,8 @@ fn bench(name: &str, patience: u64) -> Bench {
     fs::write(dir.join("light/panel/brightness"), "70").unwrap();
     fs::write(dir.join("light/panel/max_brightness"), "100").unwrap();
     let me = peer::me().uid;
-    let tools = Tools { backlight: dir.join("light"), cards: dir.join("none"), amixer: dir.join("none"), notes: dir.join("Заметки"), search: dir.join("search"), apps: dir.join("apps"), ..Tools::default() };
+    let shell = Shell { bwrap: "/bin/false".into(), work: dir.clone(), ..Shell::default() };
+    let tools = Tools { backlight: dir.join("light"), cards: dir.join("none"), amixer: dir.join("none"), notes: dir.join("Заметки"), search: dir.join("search"), apps: dir.join("apps"), shell, ..Tools::default() };
     let listen = |n: &str| UnixListener::bind(dir.join(n)).unwrap();
     let (j, t, a, h) = (listen("journal.sock"), listen("tools.sock"), listen("broker.sock"), listen("trust.sock"));
     let store = Store::open(&dir.join("journal")).unwrap();
@@ -43,7 +45,12 @@ fn bench(name: &str, patience: u64) -> Bench {
 }
 
 fn ask(tool: &str, object: &str, text: &str) -> Ask {
-    Ask { tool: tool.into(), object: object.into(), text: text.into(), reason: "сделай темнее".into() }
+    Ask { tool: tool.into(), object: object.into(), text: text.into(), reason: "сделай темнее".into(), ..Ask::default() }
+}
+
+/// То же от внешнего агента: у него вопрос остаётся и о мелком (ADR 0029).
+fn outside(tool: &str, object: &str, text: &str) -> Ask {
+    Ask { by: "DeepSeek".into(), ..ask(tool, object, text) }
 }
 
 struct Human {
@@ -124,17 +131,19 @@ fn desk(b: &Bench) -> Arc<std::sync::Mutex<Vec<String>>> {
 }
 
 #[test]
-fn links_open_at_once_and_buttons_wait_for_yes() {
+fn plain_buttons_press_at_once_and_serious_ones_wait_for_yes() {
     let b = bench("press", 5000);
     let done = desk(&b);
     let mut h = b.human();
     assert!(matches!(b.agent(ask("window.follow", "новости", "")).join().unwrap(), Reply::Done { .. }));
     assert_eq!(done.lock().unwrap().split_off(0), ["press\tagos-browser#2"]);
-    // Просили перейти, а там кнопка или опасное слово: решает уже человек.
-    for (said, name) in [("найти", "Найти"), ("Удалить письмо", "Удалить письмо")] {
-        let work = b.agent(ask("window.follow", said, ""));
+    assert!(matches!(b.agent(ask("window.follow", "найти", "")).join().unwrap(), Reply::Done { .. }));
+    assert_eq!(done.lock().unwrap().split_off(0), ["press\tagos-browser#1"]);
+    // Важное слово, согласие или одни значки: решает человек, даже если просили только перейти.
+    for name in ["Удалить письмо", "Оплатить", "Да", "✓"] {
+        let work = b.agent(ask("window.follow", name, ""));
         let card = h.card();
-        assert_eq!(card.what, "Нажать кнопку");
+        assert_eq!(card.what, "Нажать важную кнопку");
         assert!(card.details.contains(name), "{}", card.details);
         assert!(done.lock().unwrap().is_empty(), "нажато до ответа");
         h.say(card.id, false);
@@ -148,11 +157,27 @@ fn links_open_at_once_and_buttons_wait_for_yes() {
     assert!(journal.contains("window.press") && !journal.contains("личное") && !journal.contains("Удалить"), "{journal}");
 }
 
+/// Решение Марса, ADR 0029: мелкое свой ИИ делает сам, но журнал и отмена остаются.
+#[test]
+fn small_things_are_done_at_once_and_stay_in_the_journal() {
+    let b = bench("small", 5000);
+    assert_eq!(b.agent(ask("display.brightness", "-40", "")).join().unwrap(), Reply::Done { said: "Яркость теперь 30 %".into(), undoable: true });
+    assert!(matches!(b.agent(ask("notes.create", "", "купить молоко")).join().unwrap(), Reply::Done { undoable: true, .. }));
+    for _ in 0..2 {
+        assert!(matches!(b.agent(ask("journal.undo", "", "")).join().unwrap(), Reply::Done { .. }));
+    }
+    assert_eq!(b.light(), "70");
+    let r = b.records();
+    assert_eq!(r.iter().filter(|r| r.decision.as_deref() == Some("allowed") && r.confirmed_by.is_none()).count(), 4);
+    assert!(r.iter().all(|r| r.decision.as_deref() != Some("waiting")), "лишний вопрос");
+    assert!(!b.journal().contains("молоко"));
+}
+
 #[test]
 fn nothing_changes_before_yes_and_undo_brings_it_back() {
     let b = bench("yes", 5000);
     let mut h = b.human();
-    let work = b.agent(ask("display.brightness", "-40", ""));
+    let work = b.agent(outside("display.brightness", "-40", ""));
     let card = h.card();
     assert_eq!((card.what.as_str(), card.details.as_str(), card.reason.as_str(), card.reversible), ("Изменить яркость", "Яркость экрана: сейчас 70 %, станет 30 %", "сделай темнее", true));
     assert_eq!(b.light(), "70");
@@ -164,13 +189,13 @@ fn nothing_changes_before_yes_and_undo_brings_it_back() {
     assert_eq!(work.join().unwrap(), Reply::Done { said: "Яркость теперь 30 %".into(), undoable: true });
     assert_eq!(b.light(), "30");
 
-    let work = b.agent(ask("journal.undo", "", ""));
+    let work = b.agent(outside("journal.undo", "", ""));
     let card = h.card();
     assert_eq!(card.details, "Убрать это изменение. Яркость экрана: сейчас 70 %, станет 30 %");
     h.say(card.id, true);
     assert_eq!(work.join().unwrap(), Reply::Done { said: "Яркость теперь 70 %".into(), undoable: false });
     assert_eq!(b.light(), "70");
-    assert_eq!(b.agent(ask("journal.undo", "", "")).join().unwrap(), Reply::Denied("Отменять нечего".into()));
+    assert_eq!(b.agent(outside("journal.undo", "", "")).join().unwrap(), Reply::Denied("Отменять нечего".into()));
 
     let r = b.records();
     let (d, res): (Vec<_>, Vec<_>) = (r.iter().filter_map(|r| r.decision.as_deref()).collect(), r.iter().filter_map(|r| r.result.as_deref()).collect());
@@ -185,18 +210,18 @@ fn nothing_changes_before_yes_and_undo_brings_it_back() {
 fn no_and_silence_and_leaving_change_nothing() {
     let b = bench("no", 700);
     let mut h = b.human();
-    let work = b.agent(ask("display.brightness", "10", ""));
+    let work = b.agent(outside("display.brightness", "10", ""));
     let id = h.card().id;
     h.say(id, false);
     assert_eq!(work.join().unwrap(), Reply::Denied("Человек отказал".into()));
 
-    let work = b.agent(ask("display.brightness", "10", ""));
+    let work = b.agent(outside("display.brightness", "10", ""));
     let late = h.card().id;
     assert_eq!(work.join().unwrap(), Reply::Denied("Человек не ответил".into()));
     h.say(late, true);
 
     let s = UnixStream::connect(b.dir.join("broker.sock")).unwrap();
-    wire::send(&s, &ask("display.brightness", "10", "")).unwrap();
+    wire::send(&s, &outside("display.brightness", "10", "")).unwrap();
     let left = h.card().id;
     drop(s);
     assert_eq!(wire::receive::<Option<Card>>(&mut h.r).unwrap(), None);
@@ -222,7 +247,7 @@ fn forbidden_things_do_not_reach_the_human() {
 fn secret_in_a_note_stays_out_of_the_journal() {
     let b = bench("secret", 5000);
     let mut h = b.human();
-    let a = Ask { reason: "запиши пароль hunter2".into(), ..ask("notes.create", "hunter2", "Пароль: hunter2") };
+    let a = Ask { reason: "запиши пароль hunter2".into(), ..outside("notes.create", "hunter2", "Пароль: hunter2") };
     let work = b.agent(a);
     let card = h.card();
     assert_eq!(card.text, "Пароль: hunter2");
@@ -246,7 +271,7 @@ fn without_a_journal_nothing_is_done() {
 fn journal_lost_while_the_question_was_open() {
     let b = bench("lost", 5000);
     let mut h = b.human();
-    let work = b.agent(ask("display.brightness", "10", ""));
+    let work = b.agent(outside("display.brightness", "10", ""));
     let id = h.card().id;
     fs::remove_file(b.dir.join("journal.sock")).unwrap();
     h.say(id, true);
@@ -258,10 +283,10 @@ fn journal_lost_while_the_question_was_open() {
 fn one_question_at_a_time() {
     let b = bench("one", 5000);
     let mut h = b.human();
-    let work = b.agent(ask("display.brightness", "10", ""));
+    let work = b.agent(outside("display.brightness", "10", ""));
     let id = h.card().id;
     let seen = RefCell::new(0);
-    let second = b.service.handle(&ask("display.brightness", "20", ""), |_| { *seen.borrow_mut() += 1; Ok(()) }, || false);
+    let second = b.service.handle(&outside("display.brightness", "20", ""), |_| { *seen.borrow_mut() += 1; Ok(()) }, || false);
     assert!(matches!(second, Reply::Denied(_)) && *seen.borrow() == 0);
     h.say(id, false);
     work.join().unwrap();
@@ -275,4 +300,33 @@ fn rubbish_from_the_agent_does_not_stop_the_service() {
     }
     let Reply::Done { said, undoable: false } = b.agent(ask("system.info", "", "")).join().unwrap() else { panic!() };
     assert!(said.starts_with("Оперативная память:"), "{said}");
+}
+
+#[test]
+fn outside_agent_is_named_and_gets_only_its_list() {
+    let b = bench("outside", 5000);
+    let mut h = b.human();
+    let from = |tool: &str, object: &str| Ask { by: "DeepSeek".into(), ..ask(tool, object, "") };
+    // Кому ушёл вопрос, видно в журнале. Экран человека об этом не спрашивает: отправил он сам.
+    assert!(matches!(b.agent(from("cloud.send", "deepseek/deepseek-chat")).join().unwrap(), Reply::Done { .. }));
+    let work = b.agent(from("display.brightness", "50"));
+    let card = h.card();
+    assert_eq!(card.by, "DeepSeek");
+    h.say(card.id, true);
+    assert!(matches!(work.join().unwrap(), Reply::Done { .. }));
+    for tool in ["journal.read", "files.list", "scene.switch", "app.open", "system.reboot"] {
+        assert!(matches!(b.agent(from(tool, "x")).join().unwrap(), Reply::Denied(_)), "{tool}");
+    }
+    assert!(matches!(b.agent(from("cloud.send", "a\nb")).join().unwrap(), Reply::Denied(_)));
+    // Команду человек видит целиком, в журнал идёт только имя программы.
+    let work = b.agent(Ask { text: "ls -la тайна".into(), ..from("cli.run", "") });
+    let card = h.card();
+    assert_eq!((card.text.as_str(), card.reversible), ("ls -la тайна", false));
+    h.say(card.id, true);
+    assert!(matches!(work.join().unwrap(), Reply::Done { .. }));
+    assert!(b.records().iter().any(|r| r.tool == "cli.run" && r.object == "ls") && !format!("{:?}", b.records()).contains("тайна"));
+    assert!(matches!(b.agent(ask("cli.run", "", "ls")).join().unwrap(), Reply::Denied(_)), "своему ИИ команды не даны");
+    let r = b.records();
+    assert_eq!((r[0].tool.as_str(), r[0].object.as_str(), r[0].note.as_str(), r[0].actor.as_str()), ("cloud.send", "deepseek/deepseek-chat", "DeepSeek", "human"));
+    assert_eq!(r.iter().find(|r| r.result.is_some()).unwrap().note, "DeepSeek");
 }
