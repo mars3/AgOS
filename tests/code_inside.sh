@@ -42,6 +42,17 @@ want "$(inside 'touch /opt/agent/x || echo программа закрыта')" 
 want "$(inside 'env | grep -c -i "wayland\|dbus\|xdg_runtime" || echo чисто')" 'чисто'
 want "$(inside 'bash --version; git --version; curl --version')" 'curl '
 
+# Журнал: обе программы сами читают свой хук из /etc, а без службы прав команда останавливается.
+want "$(inside 'cat /etc/claude-code/managed-settings.json')" 'agos-code told'
+want "$(inside 'echo "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}" | agos-code told; echo код $?')" 'код 2'
+hooks='{"method":"initialize","id":1,"params":{"clientInfo":{"name":"agos","title":"AgOS","version":"1"}}}
+{"method":"initialized","params":{}}
+{"method":"hooks/list","id":2,"params":{"cwds":["/home/agos/Агенты"]}}'
+echo "$hooks" > /tmp/hooks.json
+said=$(as_human '(cat /tmp/hooks.json; sleep 5) | agos-code exec codex:Личный app-server' 2>&1 || true)
+want "$said" 'agos-code told'
+want "$said" '"trustStatus":"managed"'
+
 # Пределы подписки: Claude Code присылает их строке состояния.
 said='{"model":{"display_name":"Claude"},"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":4102444800},"seven_day":{"used_percentage":41.2,"resets_at":4102444800}}}'
 echo "$said" > /home/agos/Агенты/said.json

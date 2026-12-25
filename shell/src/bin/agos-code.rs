@@ -3,7 +3,7 @@
 //! `run АГЕНТ [game | crash НОМЕР]` в окне терминала: ставит программу, если её нет, и открывает в песочнице.
 //! `limits АГЕНТ`: узнать пределы подписки у Codex. `install ПРОГРАММА`: только поставить.
 //! `exec АГЕНТ СЛОВА`: то же без окна, для проверки.
-//! Внутри песочницы: `status` для строки состояния Claude Code и `browse АДРЕС` вместо браузера.
+//! Внутри песочницы: `told` перед каждой командой пишет в журнал, `status` для строки состояния Claude Code и `browse АДРЕС` вместо браузера.
 //!
 //! Программы не входят в образ и не меняются. Человек ставит их сам, прямо от производителя.
 
@@ -19,6 +19,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
+/// Единственная служба AgOS, которую видно из песочницы.
+const MCP: &str = "/run/agos/mcp.sock";
 const NPM: &str = "https://registry.npmjs.org/";
 /// Папка с программой внутри песочницы.
 const INSIDE: &str = "/opt/agent";
@@ -189,7 +191,7 @@ fn sandbox(a: &Account, program: &Path, links: Option<&Path>) -> Vec<OsString> {
     add(&[&"--ro-bind-try", &"/lib64", &"/lib64"]);
     add(&[&"--proc", &"/proc", &"--dev", &"/dev", &"--tmpfs", &"/tmp", &"--tmpfs", &"/run"]);
     add(&[&"--ro-bind-try", &"/run/NetworkManager/resolv.conf", &"/run/NetworkManager/resolv.conf"]);
-    add(&[&"--bind-try", &"/run/agos/mcp.sock", &"/run/agos/mcp.sock"]);
+    add(&[&"--bind-try", &MCP, &MCP]);
     if let Some(links) = links {
         add(&[&"--bind", &links, &LINKS]);
     }
@@ -328,6 +330,35 @@ fn save(path: &Path, l: &Limits) -> Result<()> {
     fs::rename(new, path)
 }
 
+/// Что именно уходит в журнал: команда или название действия. Из команды служба возьмёт только имя программы.
+fn told_words(said: &Value) -> Option<Value> {
+    let tool = said["tool_name"].as_str()?;
+    let command = said["tool_input"]["command"].as_str().filter(|_| tool == "Bash");
+    // Эти поля есть только у Codex.
+    let by = if said["turn_id"].is_string() { "Codex" } else { "Claude Code" };
+    Some(command.map_or_else(|| json!({"by": by, "tool": tool}), |c| json!({"by": by, "command": c.chars().take(200).collect::<String>()})))
+}
+
+/// Хук программы перед командой или правкой файла. Код 2 останавливает её: нет журнала, нет и дела.
+fn told() -> Result<()> {
+    let record = || -> Result<()> {
+        let mut text = String::new();
+        std::io::stdin().take(16 << 20).read_to_string(&mut text)?;
+        let words = told_words(&serde_json::from_str(&text)?).ok_or_else(|| Error::other("непонятное сообщение"))?;
+        let mut s = UnixStream::connect(MCP)?;
+        s.set_read_timeout(Some(Duration::from_secs(12)))?;
+        s.write_all(format!("{}\n", json!({"jsonrpc": "2.0", "id": 1, "method": "agos/told", "params": words})).as_bytes())?;
+        let mut reply = String::new();
+        BufReader::new(s.take(4096)).read_line(&mut reply)?;
+        if serde_json::from_str::<Value>(&reply)?["result"].is_object() { Ok(()) } else { fail("записи нет") }
+    };
+    if let Err(e) = record() {
+        eprintln!("Журнал AgOS не ответил ({e}), поэтому команда не выполнена. Скажи об этом человеку.");
+        std::process::exit(2);
+    }
+    Ok(())
+}
+
 /// Строка состояния Claude Code: программа сама присылает сюда пределы подписки.
 fn claude_limits(said: &Value) -> Option<Limits> {
     let window = |name: &str| {
@@ -406,6 +437,7 @@ fn go(words: &[String]) -> Result<()> {
     match words {
         [w, id, task @ ..] if w == "run" => run(&account(id)?, task),
         [w, id, args @ ..] if w == "exec" => exec(&account(id)?, args),
+        [w] if w == "told" => told(),
         [w, id] if w == "limits" => codex_limits(&account(id)?),
         [w, kind] if w == "install" && code::KINDS.iter().any(|k| k.id == kind) => install(kind, true).map(|p| println!("{}", p.display())),
         [w] if w == "status" => status(),
@@ -429,6 +461,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn journal_gets_who_and_what() {
+        let claude = json!({"tool_name": "Bash", "tool_input": {"command": "git status"}});
+        assert_eq!(told_words(&claude), Some(json!({"by": "Claude Code", "command": "git status"})));
+        let codex = json!({"turn_id": "1", "tool_name": "apply_patch", "tool_input": {"command": "*** Begin"}});
+        assert_eq!(told_words(&codex), Some(json!({"by": "Codex", "tool": "apply_patch"})));
+        assert_eq!(told_words(&json!({})), None);
+    }
 
     #[test]
     fn digest_from_npm() {

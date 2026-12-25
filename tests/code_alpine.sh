@@ -12,6 +12,8 @@ apk add --no-cache -q bash bubblewrap cargo curl git pkgconf libxkbcommon-dev wa
 cargo build --release --locked --manifest-path /repo/shell/Cargo.toml --bin agos-code
 install /cache/target/release/agos-code /usr/bin/
 install -D /repo/cloud/code/xdg-open /usr/libexec/agos/code/xdg-open
+install -D -m 0644 /repo/cloud/code/managed-settings.json /etc/claude-code/managed-settings.json
+install -D -m 0644 /repo/cloud/code/requirements.toml /etc/codex/requirements.toml
 adduser -D -u 1000 agos
 mkdir -p /usr/share/agos && cp -r /repo/agent/skills /usr/share/agos/skills
 /repo/tests/code_inside.sh

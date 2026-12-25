@@ -34,7 +34,7 @@ pub fn hidden(c: char) -> bool {
 }
 
 /// Имя программы для журнала. Сама команда туда не идёт: в ней бывают слова человека.
-fn program(command: &str) -> String {
+pub fn program(command: &str) -> String {
     let first = command.split_whitespace().next().unwrap_or("");
     let name = first.rsplit('/').next().unwrap_or("");
     let plain = !name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));

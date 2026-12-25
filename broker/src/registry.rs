@@ -95,6 +95,8 @@ pub const TOOLS: &[Tool] = &[
     text("cloud.send", "Передать данные облачному ассистенту", 2, Right),
     // Для внешних агентов (ADR 0027). Вывод уходит им в интернет, поэтому уровень 2.
     text("cli.run", "Выполнить команду", 2, Nothing),
+    // Claude Code и Codex говорят об этом сами перед каждым делом (ADR 0031). Просить так ИИ не может.
+    t("cli.told", "Команда или файл в окне агента", 2, Human),
     text("mcp.call", "Обратиться к серверу MCP", 2, Nothing),
     text("message.send_email", "Отправить письмо", 2, Right),
     t("phone.call", "Позвонить", 2, Right),

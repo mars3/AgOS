@@ -76,6 +76,9 @@ want "$(as_human 'agos агенты')" 'Первый  mocky/one'
 want "$(as_human 'agos спроси -a второй Привет')" 'Я two. Вы спросили: Привет'
 want "$(as_human 'agos система')" 'память'
 want "$(as_human 'echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}" | agos mcp')" '"name":"set_volume"'
+# Claude Code и Codex перед каждым делом пишут в журнал имя программы, без самой команды (ADR 0031).
+want "$(as_human 'echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"agos/told\",\"params\":{\"by\":\"Claude Code\",\"command\":\"git commit -m следы\"}}" | agos mcp')" '"result":{}'
+want "$(as_human 'echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"agos/told\",\"params\":{\"by\":\"Codex\"}}" | agos mcp')" 'Not recorded'
 # Главный агент, общие правила, навыки и мелкие дела без вопроса (ADR 0030).
 as_human 'mkdir -p ~/.agents ~/.config/agos; echo "Всегда отвечай хокку" > ~/.agents/AGENTS.md; echo 2 > ~/.config/agos/agent'
 want "$(as_human 'agos спроси Привет')" 'Я two. Вы спросили: Привет'
@@ -103,6 +106,7 @@ echo "--- журнал"
 as_human agos-log > /tmp/journal.txt
 want "$(cat /tmp/journal.txt)" '"tool":"cloud.send","object":"mocky/one"'
 want "$(cat /tmp/journal.txt)" '"tool":"cli.run","object":"echo"'
+want "$(cat /tmp/journal.txt)" '"actor":"outside","tool":"cli.told","object":"git","level":2,"decision":"told","note":"Claude Code (MCP)"'
 want "$(cat /tmp/journal.txt)" '"tool":"mcp.call","object":"weather.example/weather"'
 if grep -q -e Привет -e secret -e след -e Алматы /tmp/journal.txt; then fail "в журнале лишнее"; fi
 
