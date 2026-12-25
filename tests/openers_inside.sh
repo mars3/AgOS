@@ -44,8 +44,7 @@ no() { ! "$@"; }
 wtype -s 200000 -k Shift_L &
 docs=$HOME/Документы
 
-ls -l "$HOME" "$HOME/Видео"
-sh -x /usr/bin/agos-player "$HOME/Видео/Поездка.mp4" > /tmp/player.log 2>&1 &
+agos-player "$HOME/Видео/Поездка.mp4" > /tmp/player.log 2>&1 &
 sleep 5
 check "окно проигрывателя" sh -c 'wlrctl toplevel list | grep "^agos-player: Поездка в Алматы"'
 p=$(pgrep -x mpv)
