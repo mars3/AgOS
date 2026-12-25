@@ -9,6 +9,20 @@ const RATE: u32 = 22_050;
 /// Дома никого нет: дальше только надпись на экране.
 const LIMIT: Duration = Duration::from_secs(300);
 
+/// Компьютер сейчас что-то играет? Тогда микрофон услышит не только человека.
+pub fn playing() -> bool {
+    running(std::path::Path::new("/proc/asound"))
+}
+
+/// Состояние каждого выхода лежит в card0/pcm0p/sub0/status.
+fn running(root: &std::path::Path) -> bool {
+    let inside = |dir: &std::path::Path, from: &str, to: &str| -> Vec<std::path::PathBuf> {
+        let all = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        all.filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(from) && n.ends_with(to))).map(|e| e.path()).collect()
+    };
+    inside(root, "card", "").iter().flat_map(|c| inside(c, "pcm", "p")).flat_map(|p| inside(&p, "sub", "")).any(|s| std::fs::read_to_string(s.join("status")).is_ok_and(|t| t.contains("RUNNING")))
+}
+
 /// Звучит, пока существует.
 pub struct Bell(Arc<Mutex<Option<Child>>>);
 
@@ -54,6 +68,22 @@ fn melody() -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hears_only_playback() {
+        let root = std::env::temp_dir().join(format!("agos-sound-{}", std::process::id()));
+        let put = |pcm: &str, state: &str| {
+            let dir = root.join("card1").join(pcm).join("sub0");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("status"), state).unwrap();
+        };
+        put("pcm0p", "closed\n");
+        put("pcm0c", "state: RUNNING\nowner_pid   : 7\n");
+        assert!(!super::running(&root));
+        put("pcm3p", "state: RUNNING\n");
+        assert!(super::running(&root));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn melody_is_loud_enough_and_starts_quietly() {
         let all: Vec<i16> = super::melody().chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
