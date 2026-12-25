@@ -39,6 +39,7 @@ font-liberation
 gtk+3.0-lang
 adwaita-icon-theme
 bubblewrap
+libwebpdemux
 mpv
 mousepad
 mousepad-lang
