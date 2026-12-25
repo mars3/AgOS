@@ -177,7 +177,13 @@ impl App {
                 return operation::focus(LINE);
             }
             Message::Agents(Ok(_)) => {}
-            Message::Agents(Err(why)) => self.trouble = Some(why),
+            Message::Agents(Err(why)) => {
+                self.trouble = Some(why);
+                // Правилам и своей модели служба внешних ИИ не нужна.
+                if let Some(show) = self.wanted.take_if(|s| matches!(s, Show::Rules | Show::Model)) {
+                    return self.show(show);
+                }
+            }
             Message::Choose(id, on) => {
                 if on { self.chosen.insert(id) } else { self.chosen.remove(&id) };
                 remember(&self.chosen);
