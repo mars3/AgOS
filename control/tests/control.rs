@@ -40,7 +40,7 @@ fn bench(name: &str, patience: u64) -> Bench {
 }
 
 fn ask(tool: &str, object: &str, text: &str) -> Ask {
-    Ask { tool: tool.into(), object: object.into(), text: text.into(), reason: "сделай темнее".into() }
+    Ask { tool: tool.into(), object: object.into(), text: text.into(), reason: "сделай темнее".into(), ..Ask::default() }
 }
 
 struct Human {
@@ -223,4 +223,25 @@ fn rubbish_from_the_agent_does_not_stop_the_service() {
     }
     let Reply::Done { said, undoable: false } = b.agent(ask("system.info", "", "")).join().unwrap() else { panic!() };
     assert!(said.starts_with("Оперативная память:"), "{said}");
+}
+
+#[test]
+fn outside_agent_is_named_and_gets_only_its_list() {
+    let b = bench("outside", 5000);
+    let mut h = b.human();
+    let from = |tool: &str, object: &str| Ask { by: "DeepSeek".into(), ..ask(tool, object, "") };
+    // Кому ушёл вопрос, видно в журнале. Экран человека об этом не спрашивает: отправил он сам.
+    assert!(matches!(b.agent(from("cloud.send", "deepseek/deepseek-chat")).join().unwrap(), Reply::Done { .. }));
+    let work = b.agent(from("display.brightness", "50"));
+    let card = h.card();
+    assert_eq!(card.by, "DeepSeek");
+    h.say(card.id, true);
+    assert!(matches!(work.join().unwrap(), Reply::Done { .. }));
+    for tool in ["journal.read", "files.list", "scene.switch", "app.open", "system.reboot"] {
+        assert!(matches!(b.agent(from(tool, "x")).join().unwrap(), Reply::Denied(_)), "{tool}");
+    }
+    assert!(matches!(b.agent(from("cloud.send", "a\nb")).join().unwrap(), Reply::Denied(_)));
+    let r = b.records();
+    assert_eq!((r[0].tool.as_str(), r[0].object.as_str(), r[0].note.as_str(), r[0].actor.as_str()), ("cloud.send", "deepseek/deepseek-chat", "DeepSeek", "human"));
+    assert_eq!(r.iter().find(|r| r.result.is_some()).unwrap().note, "DeepSeek");
 }

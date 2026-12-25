@@ -6,6 +6,7 @@ version = 4
 name = "agos-agent"
 version = "0.1.0"
 dependencies = [
+ "agos-cloud",
  "agos-control",
  "libc",
  "serde",
@@ -15,6 +16,16 @@ dependencies = [
 [[package]]
 name = "agos-broker"
 version = "0.1.0"
+
+[[package]]
+name = "agos-cloud"
+version = "0.1.0"
+dependencies = [
+ "agos-control",
+ "libc",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "agos-control"

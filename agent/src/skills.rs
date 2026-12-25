@@ -62,7 +62,7 @@ fn wanted(question: &str) -> bool {
 }
 
 /// Просьба для брокера и признак, что это только чтение.
-fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
+pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
     let args: Value = if call.arguments.trim().is_empty() { json!({}) } else { serde_json::from_str(&call.arguments).ok()? };
     let arg = |name: &str| match args.get(name)? {
         Value::String(s) => Some(s.clone()),
@@ -79,7 +79,7 @@ fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "read_journal" => ("journal.read", String::new(), String::new(), true),
         _ => return None,
     };
-    Some((Ask { tool: tool.into(), object, text, reason: words(question) }, read))
+    Some((Ask { tool: tool.into(), object, text, reason: words(question), ..Ask::default() }, read))
 }
 
 /// Просьба человека одной короткой строкой: её увидят на экране подтверждения.
@@ -121,10 +121,15 @@ pub fn ask(broker: &Path, call: &Call, question: &str, human: &mut UnixStream) -
     let Some((request, read)) = translate(call, question) else {
         return Ok(End::Said("ИИ попросил о том, чего AgOS не понимает. Ничего не сделано".into()));
     };
+    self::request(broker, &request, read, human)
+}
+
+/// Готовая просьба: брокер решает, человек видит, чего ждут.
+pub fn request(broker: &Path, request: &Ask, read: bool, human: &mut UnixStream) -> io::Result<End> {
     let talk = UnixStream::connect(broker).and_then(|s| {
         s.set_read_timeout(Some(TICK))?;
         s.set_write_timeout(Some(Duration::from_secs(5)))?;
-        wire::send(&s, &request).map(|()| s)
+        wire::send(&s, request).map(|()| s)
     });
     let Ok(s) = talk else { return Ok(End::Said("Служба прав не отвечает. Ничего не сделано".into())) };
     let watcher = human.try_clone()?;

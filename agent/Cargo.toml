@@ -7,6 +7,7 @@ publish = false
 description = "ИИ-служба AgOS: вопрос человека к локальной модели и ответ текстом"
 
 [dependencies]
+agos-cloud = { path = "../cloud" }
 agos-control = { path = "../control" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }

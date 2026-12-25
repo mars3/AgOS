@@ -102,6 +102,14 @@ fn http(socket: &Path, request: &str, body: &str, wait: Duration) -> io::Result<
     Ok((code, if chunked { Box::new(BufReader::new(Chunked { r, left: 0, done: false })) } else { Box::new(r) }))
 }
 
+/// Короткий ответ целиком. `None`: не ответили или отказали.
+pub fn get(socket: &Path, path: &str) -> Option<String> {
+    let (code, r) = http(socket, &format!("GET {path}"), "", Duration::from_secs(5)).ok()?;
+    let mut text = String::new();
+    r.take(1 << 20).read_to_string(&mut text).ok()?;
+    (code == 200).then_some(text)
+}
+
 /// Модель загружена и готова отвечать.
 pub fn ready(socket: &Path) -> bool {
     matches!(http(socket, "GET /health", "", Duration::from_secs(5)), Ok((200, _)))
@@ -111,7 +119,24 @@ pub fn ready(socket: &Path) -> bool {
 struct Event {
     #[serde(default)]
     choices: Vec<Choice>,
+    /// Внешний сервис сообщает об ошибке и посреди ответа.
+    error: Option<Value>,
 }
+
+/// Отказ того, кто отвечает: код HTTP (0, если отказ пришёл посреди ответа) и его слова.
+#[derive(Debug)]
+pub struct Refused {
+    pub code: u16,
+    pub why: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "отказ {}: {}", self.code, self.why)
+    }
+}
+
+impl std::error::Error for Refused {}
 
 #[derive(Deserialize)]
 struct Choice {
@@ -152,8 +177,8 @@ pub struct Call {
 /// Больше модель за один ответ просить не может, остальное отбрасывается.
 const MAX_CALLS: usize = 3;
 
-/// Задаёт вопрос и возвращает просьбы о вызовах. Ошибка из `on_text` прекращает генерацию: сервер видит закрытый сокет.
-pub fn ask(socket: &Path, messages: &[Value], tools: &[Value], mut on_text: impl FnMut(&str) -> io::Result<()>) -> io::Result<Vec<Call>> {
+/// Задаёт вопрос локальной модели и возвращает просьбы о вызовах.
+pub fn ask(socket: &Path, messages: &[Value], tools: &[Value], on_text: impl FnMut(&str) -> io::Result<()>) -> io::Result<Vec<Call>> {
     // Карточка модели советует температуру 1 и штраф за повторы 2. С ними сжатая 2B
     // по-русски путает слова и факты. Случайности нет совсем: одна и та же просьба
     // не должна то вызывать функцию, то нет (ADR 0017, 0021).
@@ -167,11 +192,17 @@ pub fn ask(socket: &Path, messages: &[Value], tools: &[Value], mut on_text: impl
     if !tools.is_empty() {
         body["tools"] = tools.into();
     }
-    let (code, mut r) = http(socket, "POST /v1/chat/completions", &body.to_string(), Duration::from_secs(120))?;
+    stream(socket, &body, Duration::from_secs(120), on_text)
+}
+
+/// Отправляет готовый запрос и читает ответ по мере готовности. Ошибка из `on_text` прекращает
+/// генерацию: на той стороне видят закрытый сокет.
+pub fn stream(socket: &Path, body: &Value, wait: Duration, mut on_text: impl FnMut(&str) -> io::Result<()>) -> io::Result<Vec<Call>> {
+    let (code, mut r) = http(socket, "POST /v1/chat/completions", &body.to_string(), wait)?;
     if code != 200 {
         let mut why = String::new();
         let _ = r.take(500).read_to_string(&mut why);
-        return Err(bad(format!("llama-server ответил {code}: {why}")));
+        return Err(Error::other(Refused { code, why }));
     }
     let mut line = String::new();
     let mut calls: Vec<Call> = vec![];
@@ -185,6 +216,9 @@ pub fn ask(socket: &Path, messages: &[Value], tools: &[Value], mut on_text: impl
             return Ok(calls);
         }
         let event: Event = serde_json::from_str(data).map_err(|e| bad(format!("{e}: {data}")))?;
+        if let Some(e) = event.error {
+            return Err(Error::other(Refused { code: 0, why: e.to_string() }));
+        }
         for c in event.choices {
             if let Some(text) = c.delta.content.filter(|t| !t.is_empty()) {
                 // Ноль закрывает ответ в нашем протоколе, внутри текста его быть не должно.
