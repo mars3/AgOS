@@ -165,12 +165,6 @@ class Machine:
             time.sleep(0.12)
         self.monitor("sendkey ret")
 
-    def choose_b(self) -> None:
-        self.expect("AgOS B", 60)
-        self.monitor("sendkey down")
-        time.sleep(0.5)
-        self.monitor("sendkey ret")
-
     def login(self) -> None:
         self.expect("login:", 180)
         self.send("root\n")
@@ -220,6 +214,25 @@ def check_layout(vm: Machine, system: str) -> None:
     assert not [m for m in at.values() if m[0].startswith("/dev/vd")], f"чужой диск подключён: {at}"
 
 
+def entries() -> set[str]:
+    """Записи загрузчика на диске. Счётчик попыток — часть имени файла."""
+    out = subprocess.run(
+        ["chroot", ROOT / ".build/alpine", "/usr/bin/mdir", "-b", "-i", f"/work/disk.img@@{MIB}", "::/loader/entries"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return {line.rsplit("/", 1)[1].removesuffix(".conf") for line in out.split() if line.endswith(".conf")}
+
+
+def check_entries(*names: str) -> None:
+    assert entries() == {*names, "agos-safe"}, f"записи загрузчика: {entries()}, ожидались {names}"
+
+
+def boot_ok(vm: Machine) -> None:
+    code, _ = vm.run("for i in $(seq 90); do [ -e /run/agos-boot-ok ] && break; sleep 1; done; test -e /run/agos-boot-ok", 120)
+    assert code == 0, "agos-health не отметила загрузку"
+    vm.ok("rc-service agos-health status")
+
+
 def partitions() -> str:
     return subprocess.run(["sfdisk", "-d", DISK], capture_output=True, text=True).stdout
 
@@ -247,6 +260,7 @@ def first_run_interrupted() -> None:
             time.sleep(0.1)
         os.killpg(vm.proc.pid, signal.SIGKILL)
     assert "agos-setup" in partitions(), "питание пропало слишком поздно, проверка ничего не показала"
+    check_entries("agos-a+1", "agos-b+1")
 
 
 def dictation(vm: Machine) -> None:
@@ -412,7 +426,21 @@ def file_manager(vm: Machine) -> None:
     vm.ok(f"echo '{where}; cat doc.txt' > /tmp/doc")
     assert MARKER in vm.ok("su -s /bin/sh agos /tmp/doc"), "файл не вернулся из корзины"
     vm.refused("ls -d /home/agos/.local/share/Trash/files/doc.txt")
+    # Enter на файле открывает его браузером: тот получает копию, сама папка ему не видна.
+    opened = "pgrep -f 'agos-browser/open/.*/doc.txt'"
+    for _ in range(4):
+        vm.monitor("sendkey ctrl-a")
+        time.sleep(1)
+        vm.monitor("sendkey ret")
+        time.sleep(8)
+        if vm.run(opened)[0] == 0:
+            break
+    vm.ok(opened)
+    time.sleep(10)
+    vm.monitor("screendump /work/opened.ppm")
+    vm.ok("pkill -o firefox-esr")
     vm.ok("pkill -x rustyfiles")
+    time.sleep(3)
 
 
 def browser(vm: Machine) -> None:
@@ -528,7 +556,9 @@ def first_run() -> None:
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")
+        boot_ok(vm)
         vm.poweroff()
+    check_entries("agos-a+1", "agos-b+1")
 
 
 def broken_a() -> None:
@@ -537,11 +567,9 @@ def broken_a() -> None:
         f.write(bytes(4 * MIB))
     with Machine("копия A испорчена") as vm:
         vm.expect("Эта копия системы повреждена", 120)
-        vm.expect("AgOS B", 5)
-        vm.expect("нажмите Enter", 5)
-        time.sleep(3)
-        vm.keys("")
+        vm.expect("запустит другую", 5)
         vm.wait(30)
+    check_entries("agos-a+0-1", "agos-b+1")
 
 
 def slow_stick(vm: Machine) -> None:
@@ -559,8 +587,7 @@ def slow_stick(vm: Machine) -> None:
 
 
 def second_slot() -> None:
-    with Machine("копия B, медленная флешка, данные на месте") as vm:
-        vm.choose_b()
+    with Machine("сама перешла на копию B, медленная флешка, данные на месте") as vm:
         slow_stick(vm)
         vm.expect("[sda]", 60)
         vm.expect("Пароль:", 120)
@@ -574,9 +601,11 @@ def second_slot() -> None:
         check_layout(vm, "/dev/sda3")
         for path in ("/home/agos/note", "/var/agos/note", "/etc/agos/note"):
             assert vm.ok(f"cat {path}") == MARKER + "\n", f"{path} потерян"
+        boot_ok(vm)
         kept = vm.ok("agos-log проверить; agos-log | wc -l")
         assert "журнал цел" in kept and int(kept.split()[-1]) > 5, f"журнал не пережил перезагрузку: {kept}"
         vm.poweroff()
+    check_entries("agos-a+0-1", "agos-b+1")
 
 
 def main() -> None:

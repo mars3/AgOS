@@ -1,7 +1,7 @@
-# AgOS, этап 1. Закрыты вехи M0, M1 и M2.
+# AgOS, этап 1. Закрыты вехи M0–M4.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m2-check build-check shell-check voice-check ai-check browser-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: m0-check m2-check m3-check build-check shell-check voice-check ai-check browser-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
@@ -9,6 +9,11 @@ m0-check:
 # Две копии системы, пароль, шифрование, чужой диск. Нужны root и /dev/kvm.
 m2-check: image
 	python3 tests/m2_boot.py
+
+# Счётчик попыток и безопасный режим. Работает с диском, который оставил
+# m2-check: копия A на нём уже испорчена.
+m3-check:
+	python3 tests/m3_boot.py
 
 # Диктовка под Alpine вместе с настоящей моделью. Нужен Docker.
 voice-check:
@@ -47,8 +52,8 @@ run:
 	build/run.sh
 
 usb test test-vm verify-reproducible sbom cve-report bundle sign:
-	@echo "Цель «$@» относится к вехе позже M2 и ещё не сделана." >&2
-	@echo "Сейчас проверяются: make m0-check и make m2-check" >&2
+	@echo "Цель «$@» относится к вехе позже M4 и ещё не сделана." >&2
+	@echo "Сейчас проверяются: make m0-check, make m2-check и make m3-check" >&2
 	@exit 2
 
 # Правила прав: что ИИ можно, что нельзя и о чём спросить. Нужен Rust.
