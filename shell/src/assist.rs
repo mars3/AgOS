@@ -1,6 +1,6 @@
 //! Голос поверх приложений: `agos-shell assist`. Панель под полосой слушает, выполняет и показывает ответ.
 //!
-//! Super+Пробел или микрофон на полосе включают запись. Конец фразы слышно самим, и просьба сразу
+//! Правый Ctrl, Super+Пробел или микрофон на полосе включают запись. Конец фразы слышно самим, и просьба сразу
 //! уходит ИИ. После короткого ответа панель слушает ещё: разговор идёт без рук, пока человек не
 //! замолчит или не скажет «хватит». Когда компьютер сам что-то играет, продолжения нет:
 //! видео на сайте не должно отдавать команды. Клавиатуру панель себе не берёт: человек продолжает печатать в приложении.
@@ -30,6 +30,8 @@ const SHORT: usize = 160;
 /// Дольше разговор сам не продолжается: про открытый микрофон могли забыть.
 const TURNS: usize = 20;
 const SNOOZE: Duration = Duration::from_secs(600);
+/// Быстрее человек второй раз не нажимает: это одна и та же просьба.
+const TWICE: Duration = Duration::from_millis(250);
 
 fn socket() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("agos-assist.sock"))
@@ -71,6 +73,7 @@ struct Assist {
     stage: Stage,
     panel: Option<window::Id>,
     until: Option<Instant>,
+    called: Option<Instant>,
     /// Ответ, после которого панель слушает дальше.
     said: Option<String>,
     /// Сколько просьб подряд сказано без нажатия.
@@ -128,6 +131,9 @@ impl Assist {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Call => {
+                if self.called.replace(Instant::now()).is_some_and(|t| t.elapsed() < TWICE) {
+                    return Task::none();
+                }
                 self.until = None;
                 if let Stage::Listening(talk) = &mut self.stage {
                     talk.release(Hold::Button);
@@ -269,7 +275,7 @@ impl Assist {
                 head("mic", line("Слушаю", ACCENT)),
                 if let Some(said) = &self.said { column![scrollable(text(said.as_str()).size(ui::BODY).font(ui::REGULAR).width(Length::Fill)).height(Length::Fill), small("Говорите дальше или скажите «хватит».")] } else { column![
                     ui::body("Например: «Открой браузер», «Поставь будильник на 7 утра», «Прокрути вниз»."),
-                    small("Микрофон включён. Договорите и замолчите, остальное AgOS сделает сама."),
+                    small("Микрофон включён. Договорите и замолчите или нажмите правый Ctrl."),
                 ] }
                 .spacing(8)
                 .into(),

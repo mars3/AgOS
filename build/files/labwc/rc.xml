@@ -13,6 +13,8 @@
   <!-- Меню и сочетания labwc выключены, оставлены только эти. -->
   <keyboard>
     <keybind key="Super_L" onRelease="yes"><action name="Execute" command="agos-shell home"/></keybind>
+    <!-- Короткое нажатие, сочетания вроде Ctrl+C сюда не попадают. Удержание разбирает домашний экран. -->
+    <keybind key="Control_R" onRelease="yes"><action name="Execute" command="agos-shell talk key"/></keybind>
     <keybind key="W-space"><action name="Execute" command="agos-shell talk"/></keybind>
     <keybind key="A-Tab"><action name="NextWindow"/></keybind>
     <keybind key="A-S-Tab"><action name="PreviousWindow"/></keybind>
