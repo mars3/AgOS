@@ -7,7 +7,7 @@ import { registerHooks } from 'node:module'
 // В программе эти файлы собирает vite, поэтому пути в них без окончания.
 registerHooks({ resolve: (path, context, next) => next(path.startsWith('./agos-') ? `${path}.ts` : path, context) })
 const src = '../apps/genoffice/add/packages/agent-core/src'
-const { intentOf, named, ownStep, toHtml } = await import(`${src}/agos-own.ts`)
+const { intentOf, language, named, ownStep, spoiled, toHtml } = await import(`${src}/agos-own.ts`)
 const { formula } = await import(`${src}/agos-sheet.ts`)
 
 const tools = (...names) => names.map((name) => ({ name, description: '', inputSchema: {} }))
@@ -85,6 +85,23 @@ assert(step.read('{"text":"Ра').text.startsWith('Не получилось'))
 assert.deepEqual(open(DOCS, 'Удали последний абзац', docs()).calls, [{ name: 'apply_ops', input: { ops: [{ op: 'deleteBlocks', target: { blockIndexes: [3] } }] } }])
 step = open(DOCS, 'Сделай тон мягче', docs())
 assert.deepEqual(step.read('{"changes":[{"n":1,"text":"Раз"},{"n":2,"text":"Два"}]}').calls.map((c) => [c.input.startBlockIndex, c.input.html]), [[2, '<p>Два</p>'], [1, '<p>Раз</p>']])
+for (const [was, now, want] of [['120 поставок', '125 deliveries', true], ['200 000 тенге', '200,000 tenge', false], ['два дня', '2 days', false], ['5 дней', 'five days', false], ['0,5 %', '0.5%', false]])
+  assert.equal(spoiled(was, now), want, was)
+// Модель вернула текст как был: спрашиваем иначе и только о том, что осталось, а потом говорим прямо.
+for (const [ask, want] of [['Переведи на английский', 'English'], ['Переведи с английского на казахский', 'Kazakh'], ['Translate to German', 'German'], ['Переведи', undefined]])
+  assert.equal(language(ask)?.name, want, ask)
+step = open(DOCS, 'Переведи заголовок на английский', docs()).read('{"text":"Отчёт о работе склада"}')
+assert(step.kind === 'ask' && step.system.includes('English') && step.messages.at(-1).text.includes(paper[0][1]))
+assert.equal(step.read('{"English":"Warehouse report"}').calls[0].input.html, '<h1>Warehouse report</h1>')
+assert(step.read('{"English":"Отчёт о складе"}').text.startsWith('Не получилось'))
+step = open(DOCS, 'Переведи на английский', docs()).read('{"changes":[{"n":1,"text":"Report"},{"n":3,"text":"Two days late"}]}')
+assert(step.messages[0].text.startsWith('Text:\n[2] В этом') && step.messages[0].text.includes('[4] Предлагаем') && !step.messages[0].text.includes('[3]'))
+assert.deepEqual(step.read('{"changes":[{"n":2,"text":"a"},{"n":4,"text":"b"}]}').calls.map((c) => c.input.startBlockIndex), [3, 2, 1, 0])
+assert(step.read('{"changes":[{"n":2,"text":"a"}]}').note)
+// Остался один кусок: о нём спрашиваем отдельно, соседние не трогаем.
+step = open(DOCS, 'Переведи на английский', docs()).read('{"changes":[{"n":1,"text":"Report"},{"n":2,"text":"125"},{"n":3,"text":"Late"},{"n":4,"text":"Driver"}]}')
+assert.deepEqual(step.read('{"English":"120, 15"}').calls.map((c) => c.input.html), ['<p>Driver</p>', '<p>Late</p>', '<p>120, 15</p>', '<h1>Report</h1>'])
+assert.equal(open(DOCS, 'Исправь ошибки', docs()).read('{"changes":[{"n":4,"text":"Предлагаем нанять ещё одного водителя."}]}').text, 'Менять здесь нечего.')
 step = open(DOCS, 'Сделай официальнее', picked)
 assert.deepEqual(step.read('{"text":"задержка <2 дня"}').calls, [{ name: 'replace_selection', input: { html: 'задержка &lt;2 дня' } }])
 step = open(DOCS, 'Напиши объявление', 'The document is currently blank.')
@@ -133,6 +150,11 @@ const cases = [
   [DOCS, 'Сделай первый абзац короче', docs(), (s, c) => { only(1)(s, c); assert(c[0].input.html.length < paper[1][1].length + 7) }],
   [DOCS, 'Сделай тон профессиональнее', docs(), (_, c) => assert(c.length >= 1)],
   [DOCS, 'Переведи заголовок на английский', docs(), (s, c) => { only(0)(s, c); say(/warehouse/i)(s) }],
+  [DOCS, 'Переведи последний абзац на английский', docs(), (s, c) => { only(3)(s, c); say(/driver/i)(s) }],
+  [DOCS, 'Переведи последний абзац на английский', docs(), (s, c) => { only(3)(s, c); say(/driver/i)(s) }, '{"text":"Предлагаем нанять ещё одного водителя."}'],
+  [DOCS, 'Переведи на английский', docs(), (_, c) => { assert.equal(c.length, 4); for (const x of c) assert.doesNotMatch(x.input.html, /[а-яё]/i); assert.match(c[2].input.html, /120/) }, '{"changes":[{"n":2,"text":"This month the warehouse took in 120 deliveries."}]}'],
+  [DOCS, 'Переведи заголовок на английский', docs(), (s, c) => { only(0)(s, c); say(/warehouse/i)(s) }, '{"text":"Отчёт о работе склада"}'],
+  [DOCS, 'Переведи на английский', docs(), (_, c) => { assert.equal(c.length, 4); for (const x of c) assert.doesNotMatch(x.input.html, /[а-яё]/i); assert.match(c[2].input.html, /120/) }],
   [DOCS, 'Допиши в конец абзац с благодарностью сотрудникам', docs(), (s, c) => { only(3)(s, c); say(/благодар|спасибо/i)(c[0].input.html); assert(!c[0].input.html.includes('120 поставок')) }],
   [DOCS, 'Удали абзац про Алматы', docs(), only(2)],
   [DOCS, 'Исправь ошибки', docs([['p', 'Мы палучили ваше писмо и ответем завтра.']]), say(/получили ваше письмо и ответим завтра/i)],
@@ -152,19 +174,30 @@ const cases = [
 ]
 const [part, parts] = (process.argv[3] ?? '0/1').split('/').map(Number)
 let bad = 0
-for (const [i, [kit, ask, context, check]] of cases.entries()) {
+for (const [i, [kit, ask, context, check, echo]] of cases.entries()) {
   if (i % parts !== part) continue
-  const s = open(kit, ask, context)
+  let s = open(kit, ask, context)
   assert.equal(s.kind, 'ask', ask)
+  // Как если бы модель вернула текст без изменений: проверяется второй вопрос.
+  if (echo) s = s.read(echo)
   const began = Date.now()
-  const body = {
-    messages: [{ role: 'system', content: s.system }, ...s.messages.map((m) => ({ role: m.role, content: m.text }))],
-    max_tokens: 2048, temperature: 0, chat_template_kwargs: { enable_thinking: false },
-    ...(s.schema ? { response_format: { type: 'json_schema', json_schema: { name: 'reply', schema: s.schema } } } : {}),
+  let r, text, end, asked = 0
+  // Как agos-stream.ts: разбор ответа может спросить ещё раз.
+  for (;;) {
+    const body = {
+      messages: [{ role: 'system', content: s.system }, ...s.messages.map((m) => ({ role: m.role, content: m.text }))],
+      max_tokens: 2048, temperature: 0, chat_template_kwargs: { enable_thinking: false },
+      ...(s.schema ? { response_format: { type: 'json_schema', json_schema: { name: 'reply', schema: s.schema } } } : {}),
+    }
+    r = await (await fetch(`${url}/v1/chat/completions`, { method: 'POST', body: JSON.stringify(body) })).json()
+    text = r.choices?.[0].message.content ?? JSON.stringify(r)
+    asked += 1
+    end = s.read?.(text)
+    if (end?.kind !== 'ask') break
+    console.log(`(спрошена ещё раз: ${text.replace(/\s+/g, ' ')})`)
+    s = end
   }
-  const r = await (await fetch(`${url}/v1/chat/completions`, { method: 'POST', body: JSON.stringify(body) })).json()
-  const text = r.choices?.[0].message.content ?? JSON.stringify(r)
-  const calls = s.read ? (s.read(text).calls ?? []) : []
+  const calls = end?.calls ?? []
   let verdict = 'верно'
   try {
     assert(!s.read || calls.length, 'правки нет')
@@ -173,7 +206,7 @@ for (const [i, [kit, ask, context, check]] of cases.entries()) {
     verdict = `НЕТ: ${e.message.split('\n')[0]}`
     bad += 1
   }
-  console.log(`--- ${ask}\n${text}\n${s.read ? `${JSON.stringify(calls)}\n` : ''}[${verdict}] ${((Date.now() - began) / 1000).toFixed(1)} с, на входе ${r.usage?.prompt_tokens}, ответ ${r.usage?.completion_tokens}`)
+  console.log(`--- ${ask}\n${text}\n${s.read ? `${JSON.stringify(calls)}\n` : ''}[${verdict}] вопросов ${asked}, ${((Date.now() - began) / 1000).toFixed(1)} с, на входе ${r.usage?.prompt_tokens}, ответ ${r.usage?.completion_tokens}`)
 }
 console.log(`не справилась: ${bad}`)
 process.exit(bad ? 1 : 0)
