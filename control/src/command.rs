@@ -41,10 +41,10 @@ fn program(command: &str) -> String {
     if plain { name.into() } else { "sh".into() }
 }
 
-fn limit(what: libc::__rlimit_resource_t, to: u64) {
+fn limit(what: i32, to: u64) {
     let l = libc::rlimit { rlim_cur: to, rlim_max: to };
     // SAFETY: структура живёт до конца вызова.
-    unsafe { libc::setrlimit(what, &l) };
+    unsafe { libc::setrlimit(what as _, &l) };
 }
 
 impl Shell {
@@ -85,10 +85,10 @@ impl Shell {
             c.pre_exec(|| {
                 // Файлы агента человек может править сам.
                 libc::umask(0o002);
-                limit(libc::RLIMIT_AS, 2 << 30);
-                limit(libc::RLIMIT_FSIZE, 256 << 20);
-                limit(libc::RLIMIT_NPROC, 256);
-                limit(libc::RLIMIT_CORE, 0);
+                limit(libc::RLIMIT_AS as _, 2 << 30);
+                limit(libc::RLIMIT_FSIZE as _, 256 << 20);
+                limit(libc::RLIMIT_NPROC as _, 256);
+                limit(libc::RLIMIT_CORE as _, 0);
                 Ok(())
             });
         }
