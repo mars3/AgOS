@@ -134,7 +134,7 @@ fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
 }
 
 /// Просьба человека одной короткой строкой: её увидят на экране подтверждения.
-fn words(question: &str) -> String {
+pub fn words(question: &str) -> String {
     let visible = |c: &char| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
     let line = question.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(visible).collect::<String>();
     if line.chars().count() <= 160 { line } else { line.chars().take(159).chain(['…']).collect() }
@@ -180,10 +180,15 @@ pub fn ask(broker: &Path, call: &Call, question: &str, human: &mut UnixStream) -
     let Some((request, read)) = translate(call, question) else {
         return Ok(no("ИИ попросил о том, чего AgOS не понимает. Ничего не сделано".into()));
     };
+    self::request(broker, &request, read, human)
+}
+
+/// Готовая просьба к брокеру, без модели.
+pub fn request(broker: &Path, request: &Ask, read: bool, human: &mut UnixStream) -> io::Result<End> {
     let talk = UnixStream::connect(broker).and_then(|s| {
         s.set_read_timeout(Some(TICK))?;
         s.set_write_timeout(Some(Duration::from_secs(5)))?;
-        wire::send(&s, &request).map(|()| s)
+        wire::send(&s, request).map(|()| s)
     });
     let Ok(s) = talk else { return Ok(no("Служба прав не отвечает. Ничего не сделано".into())) };
     let watcher = human.try_clone()?;

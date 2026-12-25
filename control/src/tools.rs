@@ -58,6 +58,7 @@ pub struct Tools {
     pub keys: PathBuf,
     pub desk: Desk,
     pub alarms: Book,
+    pub search: PathBuf,
 }
 
 impl Default for Tools {
@@ -71,6 +72,7 @@ impl Default for Tools {
             keys: crate::KEYS_SOCKET.into(),
             desk: Desk::default(),
             alarms: Book { path: "/var/agos/alarms/alarms.json".into(), one: Mutex::new(()) },
+            search: "/run/agos/search.sock".into(),
         }
     }
 }
@@ -164,6 +166,8 @@ impl Tools {
                 ready(ids, String::new(), format!("Не зазвонит: {lines}"), true)
             }
             "alarm.list" | "system.info" | "network.status" => ready(String::new(), String::new(), String::new(), false),
+            // Слова поиска идут в text: object попал бы в журнал.
+            "web.search" => ready(String::new(), job.text.clone(), String::new(), false),
             _ => Err("Этого AgOS пока не умеет".into()),
         }
     }
@@ -253,6 +257,7 @@ impl Tools {
             "alarm.list" => done(self.alarms.list(clock::now()), None),
             "system.info" => done(self.info(), None),
             "network.status" => done(network()?, None),
+            "web.search" => done(self.search(&job.text)?, None),
             _ => Err("Этого AgOS пока не умеет".into()),
         }
     }
@@ -284,6 +289,16 @@ impl Tools {
                 self.desk.call(&["ring", &format!("{h:02}:{m:02}"), if late { "late" } else { "now" }, &card, &a.text]).is_ok()
             });
             std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// Ищет agos-search: у самих инструментов сети нет. Найденное идёт дальше как есть, в JSON.
+    fn search(&self, query: &str) -> Res<String> {
+        let found: serde_json::Value = wire::call(&self.search, &serde_json::json!({"query": query}), Duration::from_secs(18)).map_err(|_| "Служба поиска не отвечает")?;
+        match (found.get("found"), found.get("error").and_then(|e| e.as_str())) {
+            (Some(list), _) => Ok(list.to_string()),
+            (_, Some(why)) => Err(why.into()),
+            _ => Err("Непонятный ответ поиска".into()),
         }
     }
 
@@ -467,7 +482,7 @@ mod tests {
         fs::write(d.join("amixer"), mixer).unwrap();
         fs::set_permissions(d.join("amixer"), fs::Permissions::from_mode(0o755)).unwrap();
         let alarms = Book { path: d.join("alarms.json"), one: Mutex::new(()) };
-        Tools { backlight: d.join("light"), cards: d.join("cards"), amixer: d.join("amixer"), notes: d.join("Заметки"), alarms, ..Tools::default() }
+        Tools { backlight: d.join("light"), cards: d.join("cards"), amixer: d.join("amixer"), notes: d.join("Заметки"), search: d.join("search"), alarms, ..Tools::default() }
     }
     fn job(tool: &str, object: &str, text: &str) -> Job {
         Job { tool: tool.into(), object: object.into(), text: text.into() }
@@ -551,6 +566,26 @@ mod tests {
         assert!(said.contains("чай"), "{said}");
         // Возврат по номеру это дело службы прав, а не просьба ИИ.
         assert!(t.prepare(&job("alarm.set", "#1", "")).is_err());
+    }
+
+    #[test]
+    fn search_words_stay_out_of_the_journal() {
+        let t = bench("search");
+        let l = UnixListener::bind(&t.search).unwrap();
+        std::thread::spawn(move || {
+            for answer in [r#"{"found":[{"title":"А"}]}"#, r#"{"error":"Нет подключения к интернету"}"#] {
+                let s = l.accept().unwrap().0;
+                let ask: serde_json::Value = wire::receive(&mut BufReader::new(&s)).unwrap();
+                assert_eq!(ask["query"], "курс");
+                wire::send(&s, &serde_json::from_str::<serde_json::Value>(answer).unwrap()).unwrap();
+            }
+        });
+        let Ok(Reply::Ready { job: j, .. }) = t.prepare(&job("web.search", "курс", "курс")) else { panic!() };
+        assert_eq!((j.object.as_str(), j.text.as_str()), ("", "курс"));
+        assert_eq!(t.run(&j), Ok(Reply::Done { said: r#"[{"title":"А"}]"#.into(), undo: None }));
+        assert_eq!(t.run(&j), Err("Нет подключения к интернету".into()));
+        fs::remove_file(&t.search).unwrap();
+        assert_eq!(t.run(&j), Err("Служба поиска не отвечает".into()));
     }
 
     #[test]

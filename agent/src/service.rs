@@ -1,6 +1,8 @@
 //! Работа `agos-agent`: принять вопрос, спросить модель, передать её просьбы брокеру, отдать ответ.
 
 use crate::wire::{self, Request, State};
+use crate::search::{self, Plan, Source};
+use crate::settings::Store;
 use crate::{instant, llm, model, peer, skills};
 use agos_control::apps::{self, App};
 use serde_json::{Value, json};
@@ -25,13 +27,14 @@ pub struct Agent {
     pub models: PathBuf,
     pub llm: PathBuf,
     pub broker: PathBuf,
+    settings: Store,
     waiting: Mutex<Option<Instant>>,
     talking: Mutex<()>,
 }
 
 impl Agent {
-    pub fn new(client: u32, models: PathBuf, llm: PathBuf, broker: PathBuf) -> Agent {
-        Agent { client, models, llm, broker, waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
+    pub fn new(client: u32, models: PathBuf, llm: PathBuf, broker: PathBuf, settings: PathBuf) -> Agent {
+        Agent { client, models, llm, broker, settings: Store::open(settings), waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
     }
 
     pub fn state(&self) -> State {
@@ -51,14 +54,21 @@ impl Agent {
         s.set_read_timeout(Some(Duration::from_secs(5)))?;
         s.set_write_timeout(Some(Duration::from_secs(5)))?;
         let request = wire::read_request(&mut s)?;
-        let question = match request {
+        let (question, find) = match request {
             Request::Status => return say(&mut s, self.state()),
             Request::TooLong => return say(&mut s, State::TooLong),
-            Request::Ask(q) => q,
+            Request::Settings => return write!(s, "{}\n{}\0", State::Ready.word(), self.settings.get().line()),
+            Request::Set(word) => {
+                let new = self.settings.change(&word)?;
+                return write!(s, "{}\n{}\0", State::Ready.word(), new.line());
+            }
+            Request::Ask(q) => (q, false),
+            Request::Find(q) => (q, true),
         };
         // Быстрой команде модель не нужна: она работает и пока та грузится, и пока занята.
         let apps = apps::load();
-        let commands = instant::parse(&question, &apps);
+        // «Найди в интернете» и кнопка поиска важнее: там слова человека, а не команда.
+        let commands = if find { vec![] } else { instant::parse(&question, &apps) };
         if !commands.is_empty() {
             writeln!(s, "{}", State::Ready.word())?;
             for (i, call) in commands.iter().enumerate() {
@@ -84,18 +94,32 @@ impl Agent {
         if state != State::Ready {
             return Ok(());
         }
-        self.talk(&mut s, &question, &apps)?;
+        self.talk(&mut s, &question, find, &apps)?;
         s.write_all(&[0])
     }
 
     /// Модель отвечает или просит. Что получилось из просьбы, говорит служба, а не модель:
     /// модель могла бы назвать сделанным то, что человек запретил.
-    fn talk(&self, s: &mut UnixStream, question: &str, apps: &[App]) -> io::Result<()> {
+    fn talk(&self, s: &mut UnixStream, question: &str, find: bool, apps: &[App]) -> io::Result<()> {
         let functions = skills::functions(question, apps);
-        let mut messages = vec![llm::system(!functions.is_empty()), json!({"role": "user", "content": question})];
+        let settings = self.settings.get();
+        let plan = if find { search::query(question).map_or(Plan::TooLong, Plan::Asked) } else { search::plan(question, !functions.is_empty()) };
+        match plan {
+            Plan::Asked(_) if !settings.web => return s.write_all("Поиск в интернете выключен в настройках ответов".as_bytes()),
+            Plan::TooLong => return s.write_all("Для поиска вопрос слишком длинный. Сократите его до 200 знаков".as_bytes()),
+            Plan::Asked(query) => return self.search(s, question, &query, settings.short)?.map_or(Ok(()), |why| s.write_all(format!("Не получилось найти. {why}").as_bytes())),
+            Plan::Fresh(query) if settings.web => match self.search(s, question, &query, settings.short)? {
+                None => return Ok(()),
+                Some(why) if search::only_online(question) => return write!(s, "{why}. {}", search::NOT_FROM_MEMORY),
+                Some(why) => writeln!(s, "{why}. Отвечаю по памяти, сведения могли устареть.\n")?,
+            },
+            Plan::Fresh(_) if search::only_online(question) => return write!(s, "Поиск в интернете выключен в настройках ответов. {}", search::NOT_FROM_MEMORY),
+            _ => {}
+        }
+        let mut messages = vec![llm::system(!functions.is_empty(), settings.short), json!({"role": "user", "content": question})];
         for _ in 0..ROUNDS {
             let mut wrote = false;
-            let calls = llm::ask(&self.llm, &messages, &functions, |text| {
+            let calls = llm::ask(&self.llm, &messages, &functions, llm::Length::Usual, |text| {
                 // Перед вызовом функции модель любит вставить пустые строки.
                 let text = if wrote { text } else { text.trim_start() };
                 wrote |= !text.is_empty();
@@ -124,6 +148,32 @@ impl Agent {
             messages.append(&mut read);
         }
         s.write_all("Не получилось ответить. Спросите иначе".as_bytes())
+    }
+
+    /// Ищет и отвечает по найденному. Возвращает причину, если искать не вышло.
+    fn search(&self, s: &mut UnixStream, question: &str, query: &str, short: bool) -> io::Result<Option<String>> {
+        // Человек видит, что именно уходит из компьютера.
+        writeln!(s, "Ищу в интернете: {query}\n")?;
+        let ask = search::request(query, skills::words(question));
+        let sources: Vec<Source> = match skills::request(&self.broker, &ask, true, s)? {
+            skills::End::Said { text: why, .. } => return Ok(Some(why.trim_start_matches("Не получилось. ").into())),
+            skills::End::Read(found) => match serde_json::from_str(&found) {
+                Ok(sources) => sources,
+                Err(e) => {
+                    eprintln!("agos-agent: ответ поиска: {e}");
+                    return Ok(Some("Непонятный ответ поиска".into()));
+                }
+            },
+        };
+        let mut wrote = false;
+        // Функций нет, и вызовы, если модель их всё же придумает, никуда не идут.
+        llm::ask(&self.llm, &search::messages(question, &sources, short), &[], if short { llm::Length::Paragraph } else { llm::Length::Web }, |text| {
+            let text = if wrote { text } else { text.trim_start() };
+            wrote |= !text.is_empty();
+            s.write_all(text.as_bytes())
+        })?;
+        s.write_all(search::list(&sources).as_bytes())?;
+        Ok(None)
     }
 
     pub fn serve(self: Arc<Agent>, listener: &UnixListener) {

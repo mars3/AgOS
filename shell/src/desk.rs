@@ -84,7 +84,7 @@ fn act(parts: &[&str], ring: &impl Fn(Ring) -> bool) -> Result<String, String> {
     }
 }
 
-fn launch(id: &str, what: Option<&str>) -> Result<String, String> {
+pub fn launch(id: &str, what: Option<&str>) -> Result<String, String> {
     let app = apps::load().into_iter().find(|a| a.id == id).ok_or("Такого приложения нет")?;
     let show = || windows::show(|w| w.app == app.window);
     let already = show();

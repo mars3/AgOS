@@ -42,6 +42,8 @@ enum Message {
     Call,
     Voice(Answer),
     Ai(Piece),
+    /// Источник ответа, который человек нажал.
+    Visit(String),
     Cancel,
     Close,
     Ring(Ring),
@@ -136,7 +138,7 @@ impl Assist {
                 match answer {
                     Answer::Listening => return self.listen(),
                     Answer::Text(t) => {
-                        let (talk, answer) = ai::Talk::start(t);
+                        let (talk, answer) = ai::Talk::start(t, false);
                         self.stage = Stage::Answering(talk);
                         return answer.map(Message::Ai);
                     }
@@ -153,6 +155,10 @@ impl Assist {
                 if !talk.running() && talk.error.is_none() && talk.answer.chars().count() <= SHORT {
                     self.until = Some(Instant::now() + STAY);
                 }
+            }
+            Message::Visit(url) => {
+                std::thread::spawn(move || desk::launch("agos-browser", Some(&url)));
+                return self.close();
             }
             Message::Cancel => {
                 if let Stage::Listening(talk) = &mut self.stage {
@@ -232,15 +238,17 @@ impl Assist {
             ),
             Stage::Listening(_) => frame(head("mic", line("Разбираю речь", MUTED)), small("Микрофон выключен."), glass("Отмена", Message::Cancel).into()),
             Stage::Answering(talk) => {
+                let (answer, sources) = ai::sources(&talk.answer);
                 let said = if let Some(e) = talk.error {
                     text(e).size(ui::BODY).font(ui::REGULAR).color(RED).into()
                 } else if talk.answer.is_empty() {
                     small("Думаю")
                 } else {
-                    ui::body(talk.answer.as_str())
+                    ui::body(answer)
                 };
                 let said = scrollable(container(said).padding(Padding::ZERO.right(14)).width(Length::Fill)).height(Length::Fill).anchor_bottom();
-                frame(head("mic", text(talk.question.as_str()).size(ui::SMALL).font(ui::REGULAR).color(MUTED)), said.into(), glass(if talk.running() { "Остановить" } else { "Закрыть" }, Message::Close).into())
+                let links = sources.into_iter().map(|(_, url)| press(text(ai::site(url)).size(ui::SMALL).font(ui::BOLD).color(ACCENT), Look::Glass, Some(Message::Visit(url.to_string()))).into());
+                frame(head("mic", text(talk.question.as_str()).size(ui::SMALL).font(ui::REGULAR).color(MUTED)), said.into(), row(links).push(glass(if talk.running() { "Остановить" } else { "Закрыть" }, Message::Close)).spacing(8).wrap().into())
             }
             Stage::Failed(e) => frame(head("mic", line("Не получилось", TEXT)), text(*e).size(ui::BODY).font(ui::REGULAR).color(RED).into(), glass("Закрыть", Message::Close).into()),
         }
