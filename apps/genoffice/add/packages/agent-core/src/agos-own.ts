@@ -308,34 +308,34 @@ function rewrite(
     // Во второй раз язык назван и в самом ответе: {"English": "…"}.
     const key = before && to ? to.name : 'text'
     return {
-    kind: 'ask',
-    system,
-    messages,
-    schema: one
-      ? line({ [key]: TEXT })
-      : line({ changes: list(line({ n: before ? { type: 'integer', enum: where } : { type: 'integer', minimum: 1, maximum: old.length }, text: TEXT }), where.length) }),
-    read: (reply) => {
-      const got: Got = new Map(before)
-      let changes: Change[] = []
-      try {
-        const v = JSON.parse(reply) as Record<string, string> & { changes: Change[] }
-        changes = one ? [{ n: where[0]!, text: v[key]! }] : v.changes
-      } catch {
-        if (!got.size) return LONG
-      }
-      for (const { n, text } of changes) {
-        const was = old[n - 1]
-        if (was === undefined || !where.includes(n) || text.replace(/^[«"]([^»"]*)[»"]$/, '$1').trim() === was.trim()) continue
-        if (to?.foreign && cyrillic(was) && cyrillic(text) > letters(text, /\p{L}/gu) / 2) continue
-        if (to && spoiled(was, text)) continue
-        got.set(n, text)
-      }
-      const rest = left(got).length
-      if (!before && (all ? rest : rest && !got.size && !has(ask, 'исправ|поправ|fix|correct'))) return again(got)
-      if (!got.size) return { kind: 'say', text: rest && !has(ask, 'исправ|поправ|fix|correct') ? SAME : 'Менять здесь нечего.' }
-      const calls = apply([...got].map(([n, text]) => ({ n, text })))
-      return all && rest ? { kind: 'call', calls, note: 'Своя модель перевела не всё, часть текста осталась как была. ' } : { kind: 'call', calls }
-    },
+      kind: 'ask',
+      system,
+      messages,
+      schema: one
+        ? line({ [key]: TEXT })
+        : line({ changes: list(line({ n: before ? { type: 'integer', enum: where } : { type: 'integer', minimum: 1, maximum: old.length }, text: TEXT }), where.length) }),
+      read: (reply) => {
+        const got: Got = new Map(before)
+        let changes: Change[] = []
+        try {
+          const v = JSON.parse(reply) as Record<string, string> & { changes: Change[] }
+          changes = one ? [{ n: where[0]!, text: v[key]! }] : v.changes
+        } catch {
+          if (!got.size) return LONG
+        }
+        for (const { n, text } of changes) {
+          const was = old[n - 1]
+          if (was === undefined || !where.includes(n) || text.replace(/^[«"]([^»"]*)[»"]$/, '$1').trim() === was.trim()) continue
+          if (to?.foreign && cyrillic(was) && cyrillic(text) > letters(text, /\p{L}/gu) / 2) continue
+          if (to && spoiled(was, text)) continue
+          got.set(n, text)
+        }
+        const rest = left(got).length
+        if (!before && (all ? rest : rest && !got.size && !has(ask, 'исправ|поправ|fix|correct'))) return again(got)
+        if (!got.size) return { kind: 'say', text: rest && !has(ask, 'исправ|поправ|fix|correct') ? SAME : 'Менять здесь нечего.' }
+        const calls = apply([...got].map(([n, text]) => ({ n, text })))
+        return all && rest ? { kind: 'call', calls, note: 'Своя модель перевела не всё, часть текста осталась как была. ' } : { kind: 'call', calls }
+      },
     }
   }
   const every = old.map((_, i) => i + 1)
