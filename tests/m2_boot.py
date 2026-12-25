@@ -533,8 +533,12 @@ def openers(vm: Machine) -> None:
     vm.run("(su -s /bin/sh agos -c '. /tmp/env; agos-player tone.wav' > /tmp/player.log 2>&1 &)")
     time.sleep(8)
     vm.monitor("screendump /work/player.ppm")
-    state = vm.run("cat /proc/asound/Dummy/pcm0p/sub0/status; tr '\\r' '\\n' < /tmp/player.log | head -20")[1]
-    assert "state: RUNNING" in state, f"звук не идёт на карту:\n{state}"
+    # Что играет на карте Loopback, слышно на её втором устройстве. В тоне 48000 / (2 * pi * 17) = 449 колебаний в секунду.
+    vm.ok("arecord -q -D plughw:Loopback,1 -d 2 -t raw -f S16_LE -r 48000 -c 1 /tmp/heard.raw")
+    waves = "od -An -v -t d2 /tmp/heard.raw | awk '{for (i = 1; i <= NF; i++) {if (p < 0 && $i >= 0) n++; p = $i}} END {print n + 0}'"
+    heard = int(vm.ok(waves).split()[-1])
+    assert 850 < heard < 950, f"в звуке {heard} колебаний за 2 с, ждали 898:\n" + vm.run(
+        "cat /proc/asound/cards; agos-speaker; tr '\\r' '\\n' < /tmp/player.log | head -20")[1]
     vm.ok("pkill -x mpv")
     began = time.time()
     vm.run("(su -s /bin/sh agos -c '. /tmp/env; agos-office plan.pptx' > /tmp/office.log 2>&1 &)")

@@ -15,5 +15,11 @@ if ! dbus-send --session --dest=org.freedesktop.DBus / org.freedesktop.DBus.Peer
 	dbus-daemon --session --fork --nopidfile --address="unix:path=$bus"
 fi
 # Настройки человека лежат обычным файлом в ~/.config/glib-2.0.
-export GSETTINGS_BACKEND=keyfile GTK_THEME=AgOS LANG=ru_RU.UTF-8 LANGUAGE=ru GDK_BACKEND=wayland NO_AT_BRIDGE=1
+export GSETTINGS_BACKEND=keyfile GTK_THEME=AgOS LANG=ru_RU.UTF-8 LANGUAGE=ru GDK_BACKEND=wayland
+# Через эту шину голосовая панель читает меню и нажимает кнопки редактора (ADR 0026).
+if a11y=$(/usr/libexec/agos-a11y "$run/agos-editor" 2>/dev/null); then
+	export AT_SPI_BUS_ADDRESS="$a11y"
+else
+	export NO_AT_BRIDGE=1
+fi
 exec /usr/bin/mousepad --name=agos-editor -- "$@"
