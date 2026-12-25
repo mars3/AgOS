@@ -235,10 +235,16 @@ export function named(ask: string, kinds: string[]): number[] | undefined {
   return kind === 'заголовок' && /^(ок|ка|ку|ке)?$/.test(noun[3]!) ? same.slice(0, 1) : undefined
 }
 
-/** Маленькой модели «короче» и «переведи» нужно пояснить. */
+const TRANSLATE = 'перевед|перевест|translate'
+/** Правило «отвечай на языке просьбы» мешает переводу: просят по-русски, а нужен другой язык. */
+const editor = (ask: string) =>
+  has(ask, TRANSLATE)
+    ? 'Ты переводчик. Переведи текст на язык, который назван в просьбе. Переведи каждое слово, ничего не пропускай и не добавляй.'
+    : `${BASE}${hint(ask)}`
+
+/** Маленькой модели «короче» и «исправь» нужно пояснить. */
 function hint(ask: string): string {
   if (has(ask, 'сократ|сокращ|короч|укорот|shorten')) return ' Оставь главное: новый текст примерно вдвое короче.'
-  if (has(ask, 'перевед|перевест|translate')) return ' Переведи каждое слово, ничего не пропускай.'
   if (has(ask, 'исправ|поправ|fix|correct')) return ' Исправь ошибки и знаки препинания, остальное не меняй.'
   return ''
 }
@@ -267,7 +273,16 @@ function askPaper(paper: Paper, ask: string, before: AgentMessage[], blocks: Blo
       system: `${BASE} Напиши новый текст для документа по просьбе. text: только новый текст, без пояснений и без того, что в документе уже есть.`,
       messages: user(`${about}:\n${text || '(пусто)'}\n\nПросьба: ${ask}`),
       schema: line({ text: TEXT }),
-      read: parsed<{ text: string }>((v) => [paper.insert(after, v.text)]),
+      read: parsed<{ text: string }>((v) => {
+        // Модель любит переписать весь документ и дописать к нему новое: старое отбрасываем.
+        const known = blocks.map((b) => b.text).join('\n')
+        const fresh = v.text
+          .split('\n')
+          .map((l) => l.split(/(?<=[.!?])\s+/).filter((s) => s.length < 25 || !known.includes(s.replace(/[.!?]+$/, ''))).join(' '))
+          .join('\n')
+          .trim()
+        return fresh ? [paper.insert(after, fresh)] : []
+      }),
     }
   }
   if (place && !place.length) return NOWHERE
@@ -284,14 +299,14 @@ function askPaper(paper: Paper, ask: string, before: AgentMessage[], blocks: Blo
     }
   }
   // Заголовки меняются, только если о них сказано или меняется весь текст.
-  const whole = has(ask, 'перевед|перевест|translate|исправ|fix')
+  const whole = has(ask, `${TRANSLATE}|исправ|fix`)
   const use = place?.map((i) => blocks[i]!) ?? blocks.filter((b) => whole || b.kind !== 'заголовок')
   if (!use.length) return NOWHERE
   if (use.length === 1) {
     const b = use[0]!
     return {
       kind: 'ask',
-      system: `${BASE} Перепиши текст по просьбе.${hint(ask)} text: только новый текст, без пояснений.`,
+      system: `${editor(ask)} text: только новый текст, без пояснений.`,
       messages: user(`Текст (${b.kind}):\n${b.text}\n\nПросьба: ${ask}`),
       schema: line({ text: TEXT }),
       read: parsed<{ text: string }>((v) => (v.text.trim() === b.text ? [] : [paper.replace(b, v.text)])),
@@ -299,7 +314,7 @@ function askPaper(paper: Paper, ask: string, before: AgentMessage[], blocks: Blo
   }
   return {
     kind: 'ask',
-    system: `${BASE} Перепиши по просьбе куски документа.${hint(ask)} Верни только те куски, которых касается просьба. n: номер куска в квадратных скобках, text: его новый текст целиком, без номера и пояснений.`,
+    system: `${editor(ask)} Текст разбит на куски. Верни только те куски, которых касается просьба. n: номер куска в квадратных скобках, text: его новый текст целиком, без номера и пояснений.`,
     messages: user(`${about}:\n${shown(use)}\n\nПросьба: ${ask}`),
     schema: line({ changes: list(line({ n: n(use.length), text: TEXT }), use.length) }),
     read: parsed<{ changes: { n: number; text: string }[] }>((v) =>
@@ -354,7 +369,7 @@ function askSlides(ask: string, context: string, before: AgentMessage[]): OwnSte
     return { kind: 'ask', system: BASE, messages: user(`Презентация:\n${text || '(пусто)'}\n\n${ask}`) }
   return {
     kind: 'ask',
-    system: `${BASE} Перепиши по просьбе надписи на слайде.${hint(ask)} Надписи короткие. n: номер надписи в квадратных скобках, text: её новый текст целиком. Верни только те, которых касается просьба.`,
+    system: `${editor(ask)} Это надписи на слайде. Надписи короткие. n: номер надписи в квадратных скобках, text: её новый текст целиком. Верни только те, которых касается просьба.`,
     messages: user(`${text}\n\nПросьба: ${ask}`),
     schema: line({ changes: list(line({ n: { type: 'integer', minimum: 1, maximum: use.length }, text: TEXT }), use.length) }),
     read: parsed<{ changes: { n: number; text: string }[] }>((v) => {
@@ -422,12 +437,14 @@ export function ownStep(system: string, messages: AgentMessage[], tools: AgentTo
         const [from, to] = [Number(sel[1]), Number(sel[2])]
         const words = sel[5]
         const intent = intentOf(ask)
+        if (words !== undefined && intent === 'delete' && from === to && tool('replace_selection'))
+          return { kind: 'call', calls: [{ name: 'replace_selection', input: { html: '' } }] }
         if (words !== undefined && from === to && intent !== 'talk' && intent !== 'insert' && tool('replace_selection'))
           return {
             kind: 'ask',
-            system: `${BASE} Перепиши выделенный текст по просьбе. text: только новый текст вместо выделенного, без пояснений. Если просят удалить, верни пустую строку.`,
-            messages: [...before, { role: 'user', text: `Выделено: ${cut(words)}\n\nПросьба: ${ask}` }],
-            schema: line({ text: { type: 'string' } }),
+            system: `${editor(ask)} text: только новый текст, без пояснений.`,
+            messages: [...before, { role: 'user', text: `Текст (часть предложения):\n${cut(words)}\n\nПросьба: ${ask}` }],
+            schema: line({ text: TEXT }),
             read: parsed<{ text: string }>((v) => [{ name: 'replace_selection', input: { html: html(v.text) } }]),
           }
         const blocks = words !== undefined && intent === 'talk'
