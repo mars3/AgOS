@@ -453,6 +453,9 @@ def agents(vm: Machine) -> None:
     for who in ("agos", "agos-agent"):
         vm.refused(f"su -s /bin/sh {who} -c 'ls /var/agos/cloud'")
     vm.refused("su -s /bin/sh agos -c 'ls /run/agos-cloud'")
+    # Команды внешних агентов: песочница открывается без root, а сама система просьбы программ слышит.
+    vm.ok("su -s /bin/sh agos-tools -c 'bwrap --unshare-all --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /bin /bin --bind /home/agos/Агенты /home/agos/Агенты --proc /proc --dev /dev -- /bin/sh -c \"touch /home/agos/Агенты/проба\"'")
+    vm.ok("rm /home/agos/Агенты/проба; su -s /bin/sh agos -c 'agos сеть'")
     vm.ok("echo '. /tmp/env; agos-agents > /run/user/1000/agents.log 2>&1' > /tmp/agents")
     vm.run("(su -s /bin/sh agos /tmp/agents &)")
     time.sleep(10)

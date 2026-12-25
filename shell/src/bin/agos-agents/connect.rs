@@ -124,6 +124,7 @@ impl Connect {
                         return Next::Stay(operation::focus(FIRST));
                     }
                     Ok(Reply::Agents(agents)) => return Next::Added(agents),
+                    Ok(Reply::Servers(_)) => {}
                     Ok(Reply::Error(why)) | Err(why) => self.error = Some(why),
                 }
             }

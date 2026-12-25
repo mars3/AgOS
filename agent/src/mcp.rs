@@ -1,0 +1,163 @@
+//! AgOS как сервер MCP (ADR 0027): программа человека просит систему о тех же действиях, что и внешний агент.
+//!
+//! Строка JSON-RPC в каждую сторону, как в MCP через stdio: `agos mcp` только переносит строки сюда.
+//! Понимаем протокол 2026-07-28, где каждый запрос сам по себе, и прежние, с `initialize`.
+//! Разрешение спрашивает служба прав, прав у этого файла нет.
+
+use crate::llm::Call;
+use crate::skills::{self, End};
+use crate::{outside, peer};
+use agos_control::command::hidden;
+use agos_control::service::Ask;
+use serde_json::{Value, json};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
+
+const MODERN: &str = "2026-07-28";
+const LEGACY: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const MAX_LINE: u64 = 256 * 1024;
+const MAX_OPEN: usize = 16;
+const VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+const CLIENT: &str = "io.modelcontextprotocol/clientInfo";
+const ABOUT: &str = "Действия на этом компьютере с AgOS. Каждое изменение человек разрешает на экране сам.";
+
+/// Имя, которое увидит человек. Приписка не даёт программе назваться подключённым агентом.
+fn name(client: &Value) -> String {
+    let said = client["title"].as_str().or(client["name"].as_str()).unwrap_or("");
+    let plain: String = said.chars().filter(|c| !hidden(*c) && !c.is_whitespace() || *c == ' ').take(20).collect();
+    let plain = plain.trim();
+    format!("{} (MCP)", if plain.is_empty() { "программа" } else { plain })
+}
+
+fn tools() -> Vec<Value> {
+    let reads = |f: &Value| matches!(f["name"].as_str(), Some("system_info" | "network_status"));
+    outside::functions().iter().map(|t| &t["function"]).map(|f| json!({"name": f["name"], "description": f["description"], "inputSchema": f["parameters"], "annotations": {"readOnlyHint": reads(f), "openWorldHint": false}})).collect()
+}
+
+/// Одно действие. `None`: такого инструмента нет.
+fn act(broker: &Path, params: &Value, by: &str, client: &UnixStream) -> Option<io::Result<(bool, String)>> {
+    let known = tools().iter().any(|t| t["name"] == params["name"]);
+    let call = Call { name: params["name"].as_str()?.into(), arguments: params["arguments"].as_object().map(|a| Value::from(a.clone()).to_string()).unwrap_or_default(), ..Call::default() };
+    if !known {
+        return None;
+    }
+    let Some((request, read)) = skills::translate(&call, "") else { return Some(Ok((false, "Не хватает данных или они неверные".into()))) };
+    let request = Ask { by: by.into(), ..request };
+    // Строки «жду ответа» клиенту MCP не нужны, а узнать, что он ушёл, надо: вопрос исчезнет с экрана.
+    let run = || -> io::Result<(bool, String)> {
+        let (ours, mut theirs) = UnixStream::pair()?;
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    if peer::gone(client) {
+                        let _ = ours.shutdown(Shutdown::Both);
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            });
+            let end = skills::request(broker, &request, read, &mut theirs);
+            done.store(true, Ordering::Relaxed);
+            Ok(match end? {
+                End::Read(text) => (true, text),
+                End::Said(text) => (text.starts_with("Готово"), text),
+            })
+        })
+    };
+    Some(run())
+}
+
+/// Ответ на одну строку. Уведомлениям не отвечают.
+fn answer(line: &str, broker: &Path, by: &mut String, client: &UnixStream) -> io::Result<Option<Value>> {
+    let fail = |id: &Value, code: i32, message: &str, data: Value| {
+        let mut error = json!({"code": code, "message": message});
+        if !data.is_null() {
+            error["data"] = data;
+        }
+        Ok(Some(json!({"jsonrpc": "2.0", "id": id, "error": error})))
+    };
+    let Ok(q) = serde_json::from_str::<Value>(line) else { return fail(&Value::Null, -32700, "Parse error", Value::Null) };
+    let (id, params) = (&q["id"], &q["params"]);
+    let Some(method) = q["method"].as_str() else { return if q["result"].is_null() && q["error"].is_null() { fail(id, -32600, "Invalid Request", Value::Null) } else { Ok(None) } };
+    if id.is_null() {
+        return Ok(None);
+    }
+    let meta = &params["_meta"];
+    let modern = match meta[VERSION].as_str() {
+        None => false,
+        Some(MODERN) => true,
+        Some(v) if LEGACY.contains(&v) => false,
+        Some(v) => return fail(id, -32022, "Unsupported protocol version", json!({"supported": [MODERN], "requested": v})),
+    };
+    if meta[CLIENT].is_object() {
+        *by = name(&meta[CLIENT]);
+    }
+    let me = json!({"name": "agos", "title": "AgOS", "version": env!("CARGO_PKG_VERSION")});
+    let mut result = match method {
+        "initialize" => {
+            *by = name(&params["clientInfo"]);
+            let version = params["protocolVersion"].as_str().filter(|v| LEGACY.contains(v)).unwrap_or(LEGACY[0]);
+            json!({"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": me, "instructions": ABOUT})
+        }
+        "server/discover" => json!({"supportedVersions": [MODERN], "capabilities": {"tools": {}}, "instructions": ABOUT, "ttlMs": 3_600_000, "cacheScope": "public"}),
+        "ping" => json!({}),
+        "tools/list" => json!({"tools": tools(), "ttlMs": 3_600_000, "cacheScope": "public"}),
+        "tools/call" => match act(broker, params, by, client) {
+            None => return fail(id, -32602, "Unknown tool", Value::Null),
+            Some(end) => {
+                let (good, text) = end?;
+                json!({"content": [{"type": "text", "text": text}], "isError": !good})
+            }
+        },
+        _ => return fail(id, -32601, "Method not found", Value::Null),
+    };
+    if modern || method == "server/discover" {
+        result["resultType"] = "complete".into();
+        result["_meta"] = json!({"io.modelcontextprotocol/serverInfo": me});
+    }
+    Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result})))
+}
+
+fn talk(mut s: &UnixStream, broker: &Path) -> io::Result<()> {
+    s.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let (mut r, mut by) = (BufReader::new(s), name(&Value::Null));
+    loop {
+        let mut line = String::new();
+        (&mut r).take(MAX_LINE).read_line(&mut line)?;
+        if !line.ends_with('\n') {
+            return Ok(());
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(said) = answer(&line, broker, &mut by, s)? {
+            s.write_all(format!("{said}\n").as_bytes())?;
+        }
+    }
+}
+
+pub fn serve(listener: &UnixListener, client: u32, broker: &Path) {
+    let open = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for s in listener.incoming().flatten() {
+            if peer::uid_of(&s).ok() != Some(client) || open.load(Ordering::Relaxed) >= MAX_OPEN {
+                continue;
+            }
+            open.fetch_add(1, Ordering::Relaxed);
+            let open = &open;
+            scope.spawn(move || {
+                // Клиент ушёл посреди просьбы: это не сбой.
+                if let Err(e) = talk(&s, broker)
+                    && e.kind() != io::ErrorKind::BrokenPipe
+                {
+                    eprintln!("agos-agent: MCP: {e}");
+                }
+                open.fetch_sub(1, Ordering::Relaxed);
+            });
+        }
+    });
+}

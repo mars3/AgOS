@@ -2,10 +2,12 @@
 //! Ответы стоят рядом. Идея одного вопроса многим взята у ChatALL, код свой.
 
 mod connect;
+mod servers;
 mod talk;
 
 use agos_shell::ui::{self, ACCENT, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, card, divider, icon, label, press, small, title};
 use connect::Connect;
+use servers::Servers;
 use iced::widget::{Space, checkbox, column, container, operation, row, scrollable, text, text_input};
 use iced::{Alignment, Color, Element, Length, Size, Task, border, window};
 use std::collections::BTreeSet;
@@ -29,6 +31,7 @@ struct App {
     /// Номер разговора: опоздавшие слова прошлого не попадут в новый.
     talk: usize,
     connect: Option<Connect>,
+    servers: Option<Servers>,
     redraw: bool,
 }
 
@@ -49,6 +52,8 @@ enum Message {
     ShowAll(usize),
     Connect,
     Connecting(connect::Message),
+    Servers,
+    Serving(servers::Message),
 }
 
 /// Долгая работа идёт в отдельном потоке: окно не замирает.
@@ -94,6 +99,7 @@ impl App {
             rounds: vec![],
             talk: 0,
             connect: None,
+            servers: None,
             redraw: false,
         };
         (app, Task::batch([manage(Ask::Agents).map(Message::Agents), operation::focus(LINE)]))
@@ -174,7 +180,22 @@ impl App {
             }
             Message::Hide(round, answer) => self.rounds[round].answers[answer].hidden = true,
             Message::ShowAll(round) => self.rounds[round].answers.iter_mut().for_each(|a| a.hidden = false),
-            Message::Connect => self.connect = Some(Connect::default()),
+            Message::Connect => (self.connect, self.servers) = (Some(Connect::default()), None),
+            Message::Servers => {
+                let (page, task) = Servers::new();
+                (self.servers, self.connect) = (Some(page), None);
+                return task.map(Message::Serving);
+            }
+            Message::Serving(m) => {
+                let Some(s) = &mut self.servers else { return Task::none() };
+                return match s.update(m) {
+                    Some(task) => task.map(Message::Serving),
+                    None => {
+                        self.servers = None;
+                        operation::focus(LINE)
+                    }
+                };
+            }
             Message::Connecting(m) => {
                 let Some(c) = &mut self.connect else { return Task::none() };
                 return match c.update(m, &self.agents) {
@@ -191,9 +212,10 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let main: Element<_> = match &self.connect {
-            Some(c) => c.view(&self.agents).map(Message::Connecting),
-            None => column![self.page(), self.input()].into(),
+        let main: Element<_> = match (&self.connect, &self.servers) {
+            (Some(c), _) => c.view(&self.agents).map(Message::Connecting),
+            (_, Some(s)) => s.view().map(Message::Serving),
+            _ => column![self.page(), self.input()].into(),
         };
         // Незаметная смена фона и есть просьба перерисовать окно целиком.
         let under = Color { b: if self.redraw { ui::BG.b } else { ui::BG.b + 0.004 }, ..ui::BG };
@@ -210,10 +232,12 @@ impl App {
         }
         let more = self.connect.is_none() && self.trouble.is_none() && self.agents.len() < MAX_AGENTS;
         let add = row![icon("plus", 20.0, TEXT), label("Подключить ИИ")].spacing(10).align_y(Alignment::Center);
+        let tools = row![icon("cable", 20.0, TEXT), label("Серверы MCP")].spacing(10).align_y(Alignment::Center);
         let fresh = row![icon("reload", 20.0, TEXT), label("Новый разговор")].spacing(10).align_y(Alignment::Center);
         let side = column![
             scrollable(list).height(Length::Fill),
             press(add, Look::Glass, more.then_some(Message::Connect)).width(Length::Fill),
+            press(tools, Look::Glass, (self.servers.is_none() && self.trouble.is_none()).then_some(Message::Servers)).width(Length::Fill),
             press(fresh, Look::Glass, (!self.rounds.is_empty()).then_some(Message::New)).width(Length::Fill),
         ];
         container(side.spacing(10))
@@ -303,7 +327,7 @@ impl App {
         } else if out.is_empty() {
             text("Вопрос не покинет этот компьютер").color(MUTED)
         } else {
-            let more = if asked.len() == 1 { ". Может попросить о действии, решать вам" } else { "" };
+            let more = if asked.len() == 1 { ". Может попросить о действии или команде, решать вам" } else { "" };
             text(format!("Вопрос и прошлые ответы уйдут в интернет: {}{more}", out.join(", "))).color(MUTED)
         };
         let input = column![row![field, button].spacing(12).align_y(Alignment::Center), note.size(SMALL)].spacing(8);

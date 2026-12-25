@@ -70,6 +70,9 @@ pub const TOOLS: &[Tool] = &[
     t("journal.read", "Прочитать журнал", 0, Nothing),
     t("journal.undo", "Отменить действие из журнала", 1, Nothing),
     text("cloud.send", "Передать данные облачному ассистенту", 2, Right),
+    // Для внешних агентов (ADR 0027). Вывод уходит им в интернет, поэтому уровень 2.
+    text("cli.run", "Выполнить команду", 2, Nothing),
+    text("mcp.call", "Обратиться к серверу MCP", 2, Nothing),
     text("message.send_email", "Отправить письмо", 2, Right),
     t("phone.call", "Позвонить", 2, Right),
     text("phone.sms", "Отправить SMS", 2, Right),

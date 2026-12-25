@@ -8,6 +8,7 @@
 //! тот решает по правилам и спрашивает человека (ADR 0021).
 
 pub mod llm;
+pub mod mcp;
 pub mod model;
 pub mod outside;
 pub mod service;
@@ -21,6 +22,8 @@ pub mod peer;
 pub const AGENT_SOCKET: &str = "/run/agos/agent.sock";
 /// Вопросы внешним агентам (ADR 0027).
 pub const OUTSIDE_SOCKET: &str = "/run/agos/outside.sock";
+/// AgOS как сервер MCP для программ человека (ADR 0027).
+pub const MCP_SOCKET: &str = "/run/agos/mcp.sock";
 pub const LLM_DIR: &str = "/run/agos-llm";
 pub const LLM_SOCKET: &str = "/run/agos-llm/llm.sock";
 pub const MODELS: &str = "/var/agos/models/llm";

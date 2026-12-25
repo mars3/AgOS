@@ -3,6 +3,7 @@
 //! Слушает только брокер. `prepare` честно говорит, что произойдёт, и ничего не меняет,
 //! `run` выполняет и сообщает, как это отменить.
 
+use crate::command::Shell;
 use crate::{clock, peer, wire};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
@@ -50,6 +51,7 @@ pub struct Tools {
     pub cards: PathBuf,
     pub amixer: PathBuf,
     pub notes: PathBuf,
+    pub shell: Shell,
 }
 
 impl Default for Tools {
@@ -59,6 +61,7 @@ impl Default for Tools {
             cards: "/proc/asound/cards".into(),
             amixer: "/usr/bin/amixer".into(),
             notes: "/home/agos/Заметки".into(),
+            shell: Shell::default(),
         }
     }
 }
@@ -109,6 +112,10 @@ impl Tools {
                 let details = format!("Файл «{name}» в папке «Заметки»");
                 ready(self.notes.join(name).to_string_lossy().into_owned(), text, details, true)
             }
+            "cli.run" => {
+                let (object, text, details) = self.shell.prepare(&job.text)?;
+                ready(object, text, details, false)
+            }
             "system.info" | "network.status" => ready(String::new(), String::new(), String::new(), false),
             _ => Err("Этого AgOS пока не умеет".into()),
         }
@@ -154,6 +161,7 @@ impl Tools {
                 fs::rename(&path, to).map_err(|e| format!("Заметка не убрана: {e}"))?;
                 done("Заметка убрана в папку «.Корзина»".into(), None)
             }
+            "cli.run" => done(self.shell.run(&job.text)?, None),
             "system.info" => done(self.info(), None),
             "network.status" => done(network()?, None),
             _ => Err("Этого AgOS пока не умеет".into()),
@@ -298,7 +306,7 @@ mod tests {
         );
         fs::write(d.join("amixer"), mixer).unwrap();
         fs::set_permissions(d.join("amixer"), fs::Permissions::from_mode(0o755)).unwrap();
-        Tools { backlight: d.join("light"), cards: d.join("cards"), amixer: d.join("amixer"), notes: d.join("Заметки") }
+        Tools { backlight: d.join("light"), cards: d.join("cards"), amixer: d.join("amixer"), notes: d.join("Заметки"), shell: Shell::default() }
     }
     fn job(tool: &str, object: &str, text: &str) -> Job {
         Job { tool: tool.into(), object: object.into(), text: text.into() }

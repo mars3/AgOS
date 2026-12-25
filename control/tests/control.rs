@@ -1,5 +1,6 @@
 //! Три службы вместе через настоящие сокеты. Под одним пользователем: uid проверяется отдельно.
 
+use agos_control::command::Shell;
 use agos_control::journal::{self, Record, Store};
 use agos_control::service::{Answer, Ask, Card, Reply, Service};
 use agos_control::tools::{self, Tools};
@@ -26,7 +27,7 @@ fn bench(name: &str, patience: u64) -> Bench {
     fs::write(dir.join("light/panel/brightness"), "70").unwrap();
     fs::write(dir.join("light/panel/max_brightness"), "100").unwrap();
     let me = peer::me().uid;
-    let tools = Tools { backlight: dir.join("light"), cards: dir.join("none"), amixer: dir.join("none"), notes: dir.join("Заметки") };
+    let tools = Tools { backlight: dir.join("light"), cards: dir.join("none"), amixer: dir.join("none"), notes: dir.join("Заметки"), shell: Shell { bwrap: "/bin/false".into(), work: dir.clone(), ..Shell::default() } };
     let listen = |n: &str| UnixListener::bind(dir.join(n)).unwrap();
     let (j, t, a, h) = (listen("journal.sock"), listen("tools.sock"), listen("broker.sock"), listen("trust.sock"));
     let store = Store::open(&dir.join("journal")).unwrap();
@@ -241,6 +242,14 @@ fn outside_agent_is_named_and_gets_only_its_list() {
         assert!(matches!(b.agent(from(tool, "x")).join().unwrap(), Reply::Denied(_)), "{tool}");
     }
     assert!(matches!(b.agent(from("cloud.send", "a\nb")).join().unwrap(), Reply::Denied(_)));
+    // Команду человек видит целиком, в журнал идёт только имя программы.
+    let work = b.agent(Ask { text: "ls -la тайна".into(), ..from("cli.run", "") });
+    let card = h.card();
+    assert_eq!((card.text.as_str(), card.reversible), ("ls -la тайна", false));
+    h.say(card.id, true);
+    assert!(matches!(work.join().unwrap(), Reply::Done { .. }));
+    assert!(b.records().iter().any(|r| r.tool == "cli.run" && r.object == "ls") && !format!("{:?}", b.records()).contains("тайна"));
+    assert!(matches!(b.agent(ask("cli.run", "", "ls")).join().unwrap(), Reply::Denied(_)), "своему ИИ команды не даны");
     let r = b.records();
     assert_eq!((r[0].tool.as_str(), r[0].object.as_str(), r[0].note.as_str(), r[0].actor.as_str()), ("cloud.send", "deepseek/deepseek-chat", "DeepSeek", "human"));
     assert_eq!(r.iter().find(|r| r.result.is_some()).unwrap().note, "DeepSeek");

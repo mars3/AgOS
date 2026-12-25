@@ -157,6 +157,7 @@ struct Delta {
 struct CallPart {
     #[serde(default)]
     index: usize,
+    id: Option<String>,
     #[serde(default)]
     function: FunctionPart,
 }
@@ -170,6 +171,8 @@ struct FunctionPart {
 /// Просьба модели вызвать функцию. Верить ей нельзя, решает брокер.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Call {
+    /// Номер от сервиса. Возвращается ему вместе с результатом без изменений.
+    pub id: String,
     pub name: String,
     pub arguments: String,
 }
@@ -229,6 +232,9 @@ pub fn stream(socket: &Path, body: &Value, wait: Duration, mut on_text: impl FnM
                     calls.resize_with(part.index + 1, Call::default);
                 }
                 let call = &mut calls[part.index];
+                if let Some(id) = part.id.filter(|_| call.id.is_empty()) {
+                    call.id = id;
+                }
                 call.name += part.function.name.as_deref().unwrap_or("");
                 call.arguments += part.function.arguments.as_deref().unwrap_or("");
             }

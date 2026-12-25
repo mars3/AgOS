@@ -1,6 +1,6 @@
 //! Список агентов. Ключей в нём нет, их хранит magpie в соседней папке.
 
-use crate::wire::{Agent, MAX_AGENTS, MAX_NAME};
+use crate::wire::{Agent, MAX_AGENTS, MAX_NAME, MAX_SERVERS};
 use crate::vendors;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,11 +9,33 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::{fs, io::ErrorKind};
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tool {
+    pub name: String,
+    pub about: String,
+    pub schema: serde_json::Value,
+}
+
+/// Чужой сервер MCP вместе с токеном. Из службы токен уходит только на сам сервер.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Server {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub token: String,
+    /// Протокол 2026-07-28 и новее, без сеанса.
+    pub modern: bool,
+    /// Пусто, пока сервер не ответил в первый раз.
+    pub tools: Vec<Tool>,
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
 struct Data {
     agents: Vec<Agent>,
     /// Подключение и узел, к которому ему можно.
     hosts: BTreeMap<String, String>,
+    #[serde(default)]
+    servers: Vec<Server>,
 }
 
 pub struct Store {
@@ -37,11 +59,13 @@ fn plain(c: char) -> bool {
 
 impl Store {
     pub fn open(dir: &Path) -> io::Result<Store> {
-        let data = match fs::read_to_string(dir.join("agents.json")) {
+        let mut data: Data = match fs::read_to_string(dir.join("agents.json")) {
             Ok(text) => serde_json::from_str(&text)?,
             Err(e) if e.kind() == ErrorKind::NotFound => Data::default(),
             Err(e) => return Err(e),
         };
+        // Питание пропало посреди знакомства.
+        data.servers.retain(|s| !s.tools.is_empty());
         let s = Store { dir: dir.into(), data };
         s.write_hosts()?;
         Ok(s)
@@ -53,7 +77,8 @@ impl Store {
     }
 
     fn write_hosts(&self) -> io::Result<()> {
-        let hosts: BTreeSet<_> = self.data.hosts.values().map(String::as_str).collect();
+        let servers = self.data.servers.iter().filter_map(|s| host_of(&s.url));
+        let hosts: BTreeSet<_> = self.data.hosts.values().cloned().chain(servers).collect();
         replace(&hosts_file(&self.dir), &hosts.into_iter().collect::<Vec<_>>().join("\n"))
     }
 
@@ -102,6 +127,48 @@ impl Store {
 
     pub fn remove(&mut self, id: &str) -> io::Result<()> {
         self.data.agents.retain(|a| a.id != id);
+        self.save()
+    }
+
+    pub fn servers(&self) -> &[Server] {
+        &self.data.servers
+    }
+
+    /// Узел открывается сразу, а инструменты придут после знакомства. Возвращает имя для журнала.
+    pub fn add_server(&mut self, name: &str, url: &str, token: &str) -> Result<String, String> {
+        let (name, url, token) = (name.trim(), url.trim(), token.trim());
+        let host = host_of(url).filter(|_| url.len() <= 1000).ok_or("Нужен адрес вида https://mcp.example.com/mcp")?;
+        if name.is_empty() || name.chars().count() > MAX_NAME || !name.chars().all(plain) {
+            return Err(format!("Имя сервера: от 1 до {MAX_NAME} знаков"));
+        }
+        if token.len() > 4096 || !token.chars().all(|c| c.is_ascii_graphic()) {
+            return Err("Это не похоже на токен: в нём только латинские буквы, цифры и знаки, без пробелов".into());
+        }
+        if self.data.servers.iter().any(|s| s.url == url || s.name.to_lowercase() == name.to_lowercase()) {
+            return Err("Сервер с таким адресом или именем уже есть".into());
+        }
+        if self.data.servers.len() >= MAX_SERVERS {
+            return Err(format!("Больше {MAX_SERVERS} серверов подключить нельзя"));
+        }
+        let taken = |n: &str| self.data.servers.iter().any(|s| s.id == n);
+        let id = (1..).map(|i| if i == 1 { host.clone() } else { format!("{host}-{i}") }).find(|n| !taken(n)).expect("чисел хватит");
+        self.data.servers.push(Server { id: id.clone(), name: name.into(), url: url.into(), token: token.into(), modern: false, tools: vec![] });
+        self.save().map_err(|e| {
+            self.data.servers.pop();
+            format!("Не записалось: {e}")
+        })?;
+        Ok(id)
+    }
+
+    pub fn met(&mut self, id: &str, modern: bool, tools: Vec<Tool>) -> io::Result<()> {
+        if let Some(s) = self.data.servers.iter_mut().find(|s| s.id == id) {
+            (s.modern, s.tools) = (modern, tools);
+        }
+        self.save()
+    }
+
+    pub fn remove_server(&mut self, id: &str) -> io::Result<()> {
+        self.data.servers.retain(|s| s.id != id);
         self.save()
     }
 }
@@ -159,6 +226,23 @@ mod tests {
         assert_eq!(s.unused(), ["openrouter"]);
         s.forbid("openrouter").unwrap();
         assert_eq!(fs::read_to_string(hosts_file(&dir)).unwrap(), "api.openai.com");
+    }
+
+    #[test]
+    fn mcp_server_opens_its_host_only_while_connected() {
+        let (dir, mut s) = store("mcp");
+        let hosts = || fs::read_to_string(hosts_file(&dir)).unwrap();
+        assert!(s.add_server("С", "http://mcp.example.com/", "").is_err() && s.add_server("С", "https://mcp.example.com/", "два слова").is_err());
+        let id = s.add_server("Поиск", "https://mcp.example.com/mcp", "t0k").unwrap();
+        assert_eq!((id.as_str(), hosts().as_str()), ("mcp.example.com", "mcp.example.com"));
+        assert!(s.add_server("поиск", "https://other.example.com/mcp", "").is_err());
+        assert_eq!(s.add_server("Второй", "https://mcp.example.com/two", "").unwrap(), "mcp.example.com-2");
+        s.met(&id, true, vec![Tool { name: "find".into(), about: String::new(), schema: serde_json::json!({}) }]).unwrap();
+        // Второй сервер так и не ответил: после перезапуска его нет.
+        let mut s = Store::open(&dir).unwrap();
+        assert_eq!(s.servers().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["mcp.example.com"]);
+        s.remove_server(&id).unwrap();
+        assert_eq!(hosts(), "");
     }
 
     #[test]

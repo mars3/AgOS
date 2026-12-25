@@ -7,6 +7,7 @@
 //! Кто на другом конце сокета, говорит ядро, а не сообщение.
 
 pub mod clock;
+pub mod command;
 pub mod journal;
 pub mod service;
 pub mod start;
@@ -20,4 +21,6 @@ pub const JOURNAL_SOCKET: &str = "/run/agos/journal.sock";
 pub const BROKER_SOCKET: &str = "/run/agos/broker.sock";
 pub const TRUST_SOCKET: &str = "/run/agos/trust.sock";
 pub const TOOLS_SOCKET: &str = "/run/agos/tools.sock";
+/// Серверы MCP вызывает `agos-cloud`: сеть и ключи есть только там (ADR 0027).
+pub const MCP_SOCKET: &str = "/run/agos/mcp-call.sock";
 pub const JOURNAL_DIR: &str = "/var/agos/journal";

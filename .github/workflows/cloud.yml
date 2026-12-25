@@ -30,4 +30,6 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      # Песочница команд работает без root, как в образе.
+      - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
       - run: make cloud-check

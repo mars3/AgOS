@@ -2,7 +2,7 @@
 
 use agos_agent::outside::Outside;
 use agos_agent::service::Agent;
-use agos_agent::{AGENT_SOCKET, LLM_SOCKET, MODELS, OUTSIDE_SOCKET, peer};
+use agos_agent::{AGENT_SOCKET, LLM_SOCKET, MCP_SOCKET, MODELS, OUTSIDE_SOCKET, mcp, peer};
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::os::unix::net::UnixListener;
 use std::sync::Arc;
@@ -25,13 +25,15 @@ fn run() -> io::Result<()> {
     let listener = UnixListener::bind(AGENT_SOCKET)?;
     chown(AGENT_SOCKET, Some(user.uid), Some(client.gid))?;
     fs::set_permissions(AGENT_SOCKET, fs::Permissions::from_mode(0o660))?;
-    let outside = {
+    let (outside, mcp) = {
         use agos_control::start::{listen, user};
-        listen(OUTSIDE_SOCKET, user("agos-agent")?, user("agos")?)?
+        let (me, human) = (user("agos-agent")?, user("agos")?);
+        (listen(OUTSIDE_SOCKET, me, human)?, listen(MCP_SOCKET, me, human)?)
     };
     peer::leave_network()?;
     peer::become_user(user)?;
     std::thread::spawn(move || Arc::new(Outside { client: client.uid, cloud: agos_cloud::CHAT_SOCKET.into(), broker: agos_control::BROKER_SOCKET.into() }).serve(&outside));
+    std::thread::spawn(move || mcp::serve(&mcp, client.uid, agos_control::BROKER_SOCKET.as_ref()));
     Arc::new(Agent::new(client.uid, MODELS.into(), LLM_SOCKET.into(), agos_control::BROKER_SOCKET.into())).serve(&listener);
     Ok(())
 }
