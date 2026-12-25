@@ -1,8 +1,9 @@
 //! «Агенты»: подключить внешние ИИ и спросить сразу нескольких (ADR 0027).
-//! Сюда же ведут панель на полосе и сочетания клавиш (ADR 0030): `agos-agents ask main`, `crash`, `game`, `rules`.
+//! Сюда же ведут панель на полосе и сочетания клавиш (ADR 0030): `agos-agents ask main`, `crash`, `game`, `rules`, `model`.
 //! Ответы стоят рядом. Идея одного вопроса многим взята у ChatALL, код свой.
 
 mod connect;
+mod local;
 mod rules;
 mod servers;
 mod talk;
@@ -12,12 +13,14 @@ use agos_shell::code::{self, Account};
 use agos_shell::windows;
 use agos_shell::ui::{self, ACCENT, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, card, divider, icon, label, press, small, title};
 use connect::Connect;
+use local::Local;
 use rules::Rules;
 use servers::Servers;
 use iced::widget::{Space, checkbox, column, container, operation, row, scrollable, text, text_input};
-use iced::{Alignment, Color, Element, Length, Size, Subscription, Task, border, window};
+use iced::{Alignment, Color, Element, Length, Size, Subscription, Task, border, time, window};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::time::Duration;
 use talk::cloud::{Agent, Ask, MAX_AGENTS, Reply};
 use talk::{Bot, OWN, Piece, Round};
 
@@ -39,6 +42,7 @@ struct App {
     connect: Option<Connect>,
     servers: Option<Servers>,
     rules: Option<Rules>,
+    local: Option<Local>,
     /// Аккаунты Claude Code и Codex.
     accounts: Vec<Account>,
     /// Кого зовёт сочетание клавиш.
@@ -71,6 +75,8 @@ enum Message {
     Serving(servers::Message),
     Rules,
     Ruling(rules::Message),
+    Local,
+    Choosing(local::Message),
     Main(String),
     Open(Account),
     RemoveAccount(Account),
@@ -123,6 +129,7 @@ impl App {
             connect: None,
             servers: None,
             rules: None,
+            local: None,
             accounts: code::accounts(),
             main: agents::main_agent(&[]),
             attached: None,
@@ -213,13 +220,36 @@ impl App {
             }
             Message::Hide(round, answer) => self.rounds[round].answers[answer].hidden = true,
             Message::ShowAll(round) => self.rounds[round].answers.iter_mut().for_each(|a| a.hidden = false),
-            Message::Connect => (self.connect, self.servers, self.rules) = (Some(Connect::default()), None, None),
+            Message::Connect => {
+                self.close_pages();
+                self.connect = Some(Connect::default());
+            }
             Message::Servers => {
                 let (page, task) = Servers::new();
-                (self.servers, self.connect, self.rules) = (Some(page), None, None);
+                self.close_pages();
+                self.servers = Some(page);
                 return task.map(Message::Serving);
             }
-            Message::Rules => (self.rules, self.connect, self.servers) = (Some(Rules::new()), None, None),
+            Message::Rules => {
+                self.close_pages();
+                self.rules = Some(Rules::new());
+            }
+            Message::Local => {
+                let (page, task) = Local::new();
+                self.close_pages();
+                self.local = Some(page);
+                return task.map(Message::Choosing);
+            }
+            Message::Choosing(m) => {
+                let Some(l) = &mut self.local else { return Task::none() };
+                return match l.update(m) {
+                    Some(task) => task.map(Message::Choosing),
+                    None => {
+                        self.local = None;
+                        operation::focus(LINE)
+                    }
+                };
+            }
             Message::Ruling(m) => {
                 if self.rules.as_mut().is_some_and(|r| !r.update(m)) {
                     self.rules = None;
@@ -279,6 +309,10 @@ impl App {
         Task::none()
     }
 
+    fn close_pages(&mut self) {
+        (self.connect, self.servers, self.rules, self.local) = (None, None, None, None);
+    }
+
     /// Просьба снаружи: полоса, клавиши, вторая копия программы.
     fn show(&mut self, show: Show) -> Task<Message> {
         if show == Show::Window {
@@ -287,15 +321,16 @@ impl App {
         // Человек ничего главным не назначал, а внешний агент есть только в своём окне.
         if self.agents.is_empty()
             && let Some(a) = agents::account(&self.main)
-            && !matches!(show, Show::Connect | Show::Rules)
+            && !matches!(show, Show::Connect | Show::Rules | Show::Model)
         {
             a.open(show.task());
             return Task::none();
         }
-        (self.connect, self.servers, self.rules) = (None, None, None);
+        self.close_pages();
         let id = match &show {
             Show::Connect => return self.update(Message::Connect),
             Show::Rules => return self.update(Message::Rules),
+            Show::Model => return self.update(Message::Local),
             // Маленькой модели компьютера это не по силам.
             Show::Crash(_) | Show::Game if self.agents.is_empty() => return self.update(Message::Connect),
             _ if agents::account(&self.main).is_some() => self.agents[0].id.clone(),
@@ -318,10 +353,11 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let main: Element<_> = match (&self.connect, &self.servers, &self.rules) {
+        let main: Element<_> = match (&self.connect, &self.servers, &self.rules, &self.local) {
             (Some(c), ..) => c.view(&self.agents).map(Message::Connecting),
-            (_, Some(s), _) => s.view().map(Message::Serving),
-            (.., Some(r)) => r.view().map(Message::Ruling),
+            (_, Some(s), ..) => s.view().map(Message::Serving),
+            (_, _, Some(r), _) => r.view().map(Message::Ruling),
+            (.., Some(l)) => l.view().map(Message::Choosing),
             _ => column![self.page(), self.input()].into(),
         };
         // Незаметная смена фона и есть просьба перерисовать окно целиком.
@@ -347,12 +383,14 @@ impl App {
         let add = row![icon("plus", 20.0, TEXT), label("Подключить ИИ")].spacing(10).align_y(Alignment::Center);
         let tools = row![icon("cable", 20.0, TEXT), label("Серверы MCP")].spacing(10).align_y(Alignment::Center);
         let shared = row![icon("document", 20.0, TEXT), label("Правила и навыки")].spacing(10).align_y(Alignment::Center);
+        let model = row![icon("download", 20.0, TEXT), label("Локальная модель")].spacing(10).align_y(Alignment::Center);
         let fresh = row![icon("reload", 20.0, TEXT), label("Новый разговор")].spacing(10).align_y(Alignment::Center);
         let side = column![
             scrollable(container(list).padding(iced::Padding::ZERO.right(12))).direction(thin()).height(Length::Fill),
             press(add, Look::Glass, more.then_some(Message::Connect)).width(Length::Fill),
             press(tools, Look::Glass, (self.servers.is_none() && self.trouble.is_none()).then_some(Message::Servers)).width(Length::Fill),
             press(shared, Look::Glass, self.rules.is_none().then_some(Message::Rules)).width(Length::Fill),
+            press(model, Look::Glass, self.local.is_none().then_some(Message::Local)).width(Length::Fill),
             press(fresh, Look::Glass, (!self.rounds.is_empty()).then_some(Message::New)).width(Length::Fill),
         ];
         container(side.spacing(10))
@@ -544,7 +582,7 @@ fn outside() -> iced::futures::channel::mpsc::UnboundedReceiver<Show> {
 fn main() -> iced::Result {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let Some(show) = Show::from_words(&words) else {
-        eprintln!("agos-agents [ask [АГЕНТ] | connect | rules | crash НОМЕР | game]");
+        eprintln!("agos-agents [ask [АГЕНТ] | connect | rules | model | crash НОМЕР | game]");
         std::process::exit(2);
     };
     if let Some((account, task)) = show.elsewhere() {
@@ -559,7 +597,12 @@ fn main() -> iced::Result {
     }
     let platform = window::settings::PlatformSpecific { application_id: "agos-agents".into(), ..Default::default() };
     let app = iced::application(move || App::new(show.clone()), App::update, App::view)
-        .subscription(|_: &App| Subscription::run(outside).map(Message::Show))
+        .subscription(|app: &App| {
+            let outside = Subscription::run(outside).map(Message::Show);
+            // Скачивание идёт в службе, страница только спрашивает, как дела.
+            let tick = time::every(Duration::from_secs(1)).map(|_| Message::Choosing(local::Message::Tick));
+            if app.local.is_some() { Subscription::batch([outside, tick]) } else { outside }
+        })
         .title("Агенты")
         .theme(|_: &App| ui::theme())
         .default_font(ui::REGULAR)

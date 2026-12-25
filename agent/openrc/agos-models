@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# Скачивает модели ИИ, которые выбрал человек. Сам ничего не качает.
+
+name="Модели ИИ"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-models
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need localmount
+	after networkmanager
+}
+
+start_pre() {
+	checkpath -d -m 0755 /run/agos
+}

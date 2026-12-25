@@ -101,7 +101,7 @@ format_data() {
 		btrfs subvolume create /mnt/@var &&
 		btrfs subvolume create /mnt/@models &&
 		btrfs quota enable --simple /mnt &&
-		btrfs qgroup limit 12G /mnt/@models &&
+		btrfs qgroup limit 60G /mnt/@models &&
 		umount /mnt &&
 		cryptsetup close agos-data &&
 		sfdisk --no-reread --part-label "/dev/$disk" "$number" agos-data &&
@@ -244,6 +244,8 @@ umount /mnt
 mount_data @var /sysroot/var
 mount_data @home /sysroot/home
 mount_data @models /sysroot/var/agos/models
+# До ADR 0032 предел был 12 ГиБ: большая модель в него не войдёт.
+btrfs qgroup limit 60G /sysroot/var/agos/models > /dev/null 2>&1
 
 # Модели едут в разделе agos-models и переносятся на раздел данных один раз. Список и суммы
 # берутся из копии системы. Без модели система тоже запускается.

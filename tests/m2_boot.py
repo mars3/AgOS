@@ -388,7 +388,7 @@ def loudness(said: str) -> int:
 
 def rights(vm: Machine) -> None:
     """M4: ИИ просит, служба прав решает, человек отвечает на экране доверия."""
-    for name in ("agos-journal", "agos-broker", "agos-tools", "agos-trust", "agos-agent", "agos-keys", "agos-search"):
+    for name in ("agos-journal", "agos-broker", "agos-tools", "agos-trust", "agos-agent", "agos-keys", "agos-search", "agos-models"):
         status = vm.ok(f"grep -E '^(Uid|CapEff)' /proc/$(pidof {name})/status; echo user $(id -u {name})")
         uid = status.split("user ")[1].strip()
         assert uid != "0" and f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}" in status and "CapEff:\t0000000000000000" in status, f"{name}: {status}"
@@ -763,7 +763,7 @@ def first_run() -> None:
         luks = vm.ok("cryptsetup luksDump /dev/sda5")
         assert "Version:       \t2" in luks and "argon2id" in luks and "aes-xts-plain64" in luks, luks
         limit = vm.ok("btrfs qgroup show --raw -r /var/agos/models")
-        assert str(12 << 30) in limit, f"нет предела для моделей:\n{limit}"
+        assert str(60 << 30) in limit, f"нет предела для моделей:\n{limit}"
         size = int(vm.ok("df -kP /home | awk 'NR==2 {print $2}'"))
         assert size > 20 << 20, f"раздел данных меньше ожидаемого: {size} КиБ"
 

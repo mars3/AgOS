@@ -17,6 +17,8 @@ on:
       - voice/src/peer.rs
       - build/model.sh
       - tests/ai_alpine.sh
+      - tests/models_inside.sh
+      - tests/models_list.py
       - .github/workflows/ai.yml
   workflow_dispatch:
 

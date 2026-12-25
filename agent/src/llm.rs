@@ -146,6 +146,14 @@ pub fn ready(socket: &Path) -> bool {
     matches!(http(socket, "GET /health", "", Duration::from_secs(5)), Ok((200, _)))
 }
 
+/// Сколько токенов в секунду пишет модель на этом компьютере.
+pub fn speed(socket: &Path) -> Option<f32> {
+    let body = json!({"prompt": "Однажды утром", "n_predict": 32, "ignore_eos": true, "cache_prompt": false}).to_string();
+    let (code, r) = http(socket, "POST /completion", &body, Duration::from_secs(120)).ok()?;
+    let said: Value = serde_json::from_reader(r.take(1 << 20)).ok()?;
+    (code == 200).then(|| said["timings"]["predicted_per_second"].as_f64()).flatten().map(|n| n as f32)
+}
+
 #[derive(Deserialize)]
 struct Event {
     #[serde(default)]

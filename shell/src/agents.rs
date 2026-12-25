@@ -73,6 +73,8 @@ pub enum Show {
     Ask(String),
     Connect,
     Rules,
+    /// Локальная модель.
+    Model,
     Crash(String),
     Game,
 }
@@ -86,6 +88,7 @@ impl Show {
             ["ask", id] => Show::Ask(id.into()),
             ["connect"] => Show::Connect,
             ["rules"] => Show::Rules,
+            ["model"] => Show::Model,
             ["crash", id] => Show::Crash(id.into()),
             ["game"] => Show::Game,
             _ => return None,
@@ -98,6 +101,7 @@ impl Show {
             Show::Ask(id) => vec!["ask", id],
             Show::Connect => vec!["connect"],
             Show::Rules => vec!["rules"],
+            Show::Model => vec!["model"],
             Show::Crash(id) => vec!["crash", id],
             Show::Game => vec!["game"],
         }

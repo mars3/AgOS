@@ -1,0 +1,38 @@
+[
+  {
+    "id": "qwen3.5-4b",
+    "name": "Qwen3.5 4B",
+    "about": "Точнее встроенной. Для 8 ГБ памяти",
+    "source": "",
+    "file": "Qwen3.5-4B-UD-Q4_K_XL.gguf",
+    "size_bytes": 0,
+    "sha256": "",
+    "license": "Apache-2.0",
+    "min_ram_mb": 7000,
+    "min_cores": 2
+  },
+  {
+    "id": "qwen3.5-9b",
+    "name": "Qwen3.5 9B",
+    "about": "Заметно умнее, отвечает медленнее. Для 16 ГБ памяти",
+    "source": "",
+    "file": "Qwen3.5-9B-UD-Q4_K_XL.gguf",
+    "size_bytes": 0,
+    "sha256": "",
+    "license": "Apache-2.0",
+    "min_ram_mb": 14000,
+    "min_cores": 6
+  },
+  {
+    "id": "qwen3.6-35b",
+    "name": "Qwen3.6 35B",
+    "about": "Самая умная из списка и при этом быстрая. Для 32 ГБ памяти",
+    "source": "",
+    "file": "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
+    "size_bytes": 0,
+    "sha256": "",
+    "license": "Apache-2.0",
+    "min_ram_mb": 30000,
+    "min_cores": 6
+  }
+]

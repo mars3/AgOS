@@ -5,6 +5,7 @@ use crate::{blocking, thin};
 use agos_shell::agents::cloud::{Agent, Ask, Reply, Spent};
 use agos_shell::agents::{self, OWN, Show, crash::Crash, rules};
 use agos_shell::code::{self, Account, Limits};
+use agos_shell::local;
 use agos_shell::ui::{self, ACCENT, BODY, Look, MUTED, RED, SMALL, TEXT, divider, icon, label, press, small, title};
 use iced::keyboard::{Key, key::Named};
 use iced::widget::{column, container, progress_bar, row, scrollable, text};
@@ -42,6 +43,7 @@ struct Panel {
     main: String,
     crashes: Vec<Crash>,
     muted: Vec<String>,
+    running: local::Running,
 }
 
 fn load() -> Task<Message> {
@@ -50,14 +52,14 @@ fn load() -> Task<Message> {
 
 impl Panel {
     fn new() -> (Panel, Task<Message>) {
-        let panel = Panel { agents: vec![], trouble: None, loaded: false, spent: vec![], accounts: accounts(), main: OWN.into(), crashes: agents::crashes(), muted: agents::muted() };
+        let panel = Panel { agents: vec![], trouble: None, loaded: false, spent: vec![], accounts: accounts(), main: OWN.into(), crashes: agents::crashes(), muted: agents::muted(), running: local::running() };
         (panel, Task::batch([load(), blocking(fresh, Message::Accounts)]))
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick => {
-                (self.crashes, self.accounts) = (agents::crashes(), accounts());
+                (self.crashes, self.accounts, self.running) = (agents::crashes(), accounts(), local::running());
                 return load();
             }
             Message::Agents(reply) => {
@@ -108,7 +110,7 @@ impl Panel {
         for c in &self.crashes {
             list = list.push(self.crash(c));
         }
-        list = list.push(self.bot(OWN, "ИИ компьютера", "без интернета, бесплатно".into()));
+        list = list.push(self.bot(OWN, "ИИ компьютера", local::note(&self.running)));
         for (a, limits) in &self.accounts {
             list = list.push(self.account(a, limits.as_ref()));
         }
@@ -136,7 +138,7 @@ impl Panel {
         if some {
             foot = foot.push(line("agents", "Спросить главного", Show::Ask("main".into()))).push(line("star", "Сделать игру", Show::Game));
         }
-        foot = foot.push(line("plus", "Подключить ИИ", Show::Connect)).push(line("document", "Правила и навыки", Show::Rules));
+        foot = foot.push(line("plus", "Подключить ИИ", Show::Connect)).push(line("download", "Локальная модель", Show::Model)).push(line("document", "Правила и навыки", Show::Rules));
         let list = scrollable(container(list).padding(Padding::ZERO.right(14))).direction(thin()).height(Length::Fill).width(Length::Fill);
         container(column![head, list, foot].spacing(8))
             .padding(16)
