@@ -71,7 +71,7 @@ fn bench(name: &str, broker: bool, own: &'static str, cloud: &'static str) -> Be
     }
     let l = UnixListener::bind(dir.join("openai")).unwrap();
     let uid = peer::me().uid;
-    let agent = Arc::new(Agent::new(uid, dir.clone(), dir.join("llm"), dir.join("broker")));
+    let agent = Arc::new(Agent::new(uid, dir.clone(), dir.join("llm"), dir.join("broker"), dir.join("settings")));
     let outside = Arc::new(Outside { client: uid, cloud: dir.join("cloud"), broker: dir.join("broker") });
     thread::spawn(move || Arc::new(OpenAi { agent, outside }).serve(&l));
     Bench { dir, own, cloud, journal }

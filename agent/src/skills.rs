@@ -5,8 +5,9 @@
 
 use crate::llm::Call;
 use crate::peer;
+use agos_control::apps::App;
 use agos_control::service::{Ask, Reply};
-use agos_control::wire;
+use agos_control::{keys, wire};
 use serde_json::{Value, json};
 use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -16,50 +17,84 @@ use std::time::Duration;
 /// Как часто проверяем, что человек ещё ждёт ответа.
 const TICK: Duration = Duration::from_millis(300);
 
+/// Какие функции показать модели на этот вопрос.
 ///
 /// Маленькая модель со списком функций перед глазами хуже отвечает на обычные вопросы: отказывается
-/// переводить и сокращать. Поэтому список идёт, только если о деле напоминает слово в вопросе.
+/// переводить и сокращать. Поэтому функция видна, только если о её деле напоминает слово в вопросе.
 /// Слово ничего не разрешает: вызывает функцию модель, а решает служба прав.
-pub fn functions(question: &str) -> Vec<Value> {
-    if !wanted(question) {
-        return vec![];
-    }
-    let f = |name: &str, about: &str, args: Value| {
-        let required: Vec<_> = args.as_object().into_iter().flat_map(|a| a.keys().cloned()).collect();
-        json!({"type": "function", "function": {"name": name, "description": about, "parameters": {"type": "object", "properties": args, "required": required}}})
-    };
-    let percent = |of: &str| json!({"percent": {"type": "string", "description": format!("{of} от 0 до 100, например 60. Сдвиг пиши со знаком: громче или ярче +20, тише или темнее -20")}});
-    vec![
-        f("set_volume", "Изменить громкость звука: громче, тише, потише, погромче, выключить звук", percent("Громкость")),
-        f("set_brightness", "Изменить яркость экрана: ярче, темнее", percent("Яркость")),
-        f("create_note", "Создать заметку, записать текст для человека", json!({"text": {"type": "string", "description": "Полный текст заметки"}})),
-        f("undo_last_action", "Отменить последнее действие, вернуть как было", json!({})),
-        f("system_info", "Узнать оперативную память, место на диске, заряд батареи и время работы", json!({})),
-        f("network_status", "Узнать, есть ли подключение к сети и к какой", json!({})),
-        f("read_journal", "Узнать, что ты делал на этом компьютере: список твоих действий за сегодня и раньше", json!({})),
-    ]
-}
-
-/// Начала слов, с которыми просят о том, что ИИ умеет.
-#[rustfmt::skip]
-const STEMS: &[&str] = &[
-    "громк", "громч", "погромч", "тиш", "тих", "потиш", "звук", "приглуш", "volume", "sound", "loud", "quiet", "mute",
-    "ярк", "ярч", "поярч", "темн", "потемн", "светл", "посветл", "экран", "подсвет", "bright", "dim", "screen",
-    "заметк", "запиш", "запис", "запомни", "note",
-    "отмен", "верни", "верну", "обратно", "undo", "revert",
-    "памят", "диск", "мест", "батаре", "заряд", "memory", "disk", "storage", "battery",
-    "сеть", "сети", "интернет", "wifi", "wi", "вайфай", "подключ", "network", "internet",
-    "журнал", "journal",
-];
-
-fn wanted(question: &str) -> bool {
+pub fn functions(question: &str, apps: &[App]) -> Vec<Value> {
     let question = question.to_lowercase().replace('ё', "е");
     let words: Vec<&str> = question.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let about = |stems: &[&str]| words.iter().any(|w| stems.iter().any(|s| w.starts_with(s)));
     // «Что ты делал?» это вопрос к журналу, «кто сделал самолёт?» нет.
     let you = words.iter().any(|w| ["ты", "ии", "you"].contains(w));
-    about(STEMS) || you && about(&["делал", "сделал", "менял", "поменял", "изменил", "did", "done", "changed"])
+    let journal = you && about(&["делал", "сделал", "менял", "поменял", "изменил", "did", "done", "changed"]);
+    // Просят убрать: список будильников только отвлекает модель от дела.
+    let remove = about(&["убер", "убрат", "отмен", "удал", "выключ", "сним", "cancel", "remove", "delete"]);
+    all(apps).into_iter().filter(|(_, f)| !(remove && f["function"]["name"] == "list_alarms")).filter(|(stems, f)| about(stems) || journal && f["function"]["name"] == "read_journal").map(|(_, f)| f).collect()
 }
+
+/// Всё, о чём можно попросить: начала слов, которые напоминают о деле, и сама функция.
+pub fn all(apps: &[App]) -> Vec<(&'static [&'static str], Value)> {
+    let f = |name: &str, about: &str, args: Value| {
+        let required: Vec<_> = args.as_object().into_iter().flat_map(|a| a.keys().cloned()).collect();
+        json!({"type": "function", "function": {"name": name, "description": about, "parameters": {"type": "object", "properties": args, "required": required}}})
+    };
+    let text = |about: &str| json!({"type": "string", "description": about});
+    let one_of = |about: &str, all: Vec<&str>| json!({"type": "string", "enum": all, "description": about});
+    let percent = |of: &str| json!({"percent": text(&format!("{of} от 0 до 100, например 60. Сдвиг пиши со знаком: громче или ярче +20, тише или темнее -20"))});
+    let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
+    let mut all: Vec<(&'static [&'static str], Value)> = vec![];
+    let mut offer = |stems, function| all.push((stems, function));
+    offer(LOUD, f("set_volume", "Изменить громкость звука: громче, тише, потише, погромче, выключить звук", percent("Громкость")));
+    offer(BRIGHT, f("set_brightness", "Изменить яркость экрана: ярче, темнее", percent("Яркость")));
+    offer(NOTE, f("create_note", "Создать заметку, записать текст для человека", json!({"text": text("Полный текст заметки")})));
+    offer(UNDO, f("undo_last_action", "Отменить последнее действие, вернуть как было", json!({})));
+    offer(INFO, f("system_info", "Узнать оперативную память, место на диске, заряд батареи и время работы", json!({})));
+    offer(NET, f("network_status", "Узнать, есть ли подключение к сети и к какой", json!({})));
+    offer(&["журнал", "journal"], f("read_journal", "Узнать, что ты делал на этом компьютере: список твоих действий за сегодня и раньше", json!({})));
+    if !names.is_empty() {
+        offer(OPEN, f("open_app", "Открыть приложение на этом компьютере", json!({"name": one_of("Название приложения", names.clone())})));
+        offer(CLOSE, f("close_app", "Закрыть приложение", json!({"name": one_of("Название приложения", names)})));
+    }
+    offer(SITE, f("open_site", "Открыть сайт в браузере по его адресу", json!({"address": text("Адрес сайта, например youtube.com")})));
+    offer(MOVE, f("navigate", "Прокрутить открытую страницу или перейти: вниз, вверх, назад, вперёд, обновить, вкладки, масштаб", json!({
+        "to": one_of("Куда: down вниз, up вверх, top начало, bottom конец, back назад, forward вперёд, reload обновить, new_tab новая вкладка, next_tab следующая вкладка, previous_tab предыдущая вкладка, zoom_in крупнее, zoom_out мельче", keys::MOVES.iter().map(|m| m.0).collect()),
+    })));
+    offer(PRESS, f("press", "Нажать кнопку, ссылку, вкладку или пункт меню в открытом приложении", json!({"name": text("Название, как его сказал человек, без слов «нажми» и «кнопка»")})));
+    offer(TYPE, f("type_text", "Ввести текст в поле открытого приложения", json!({
+        "text": text("Текст, ровно как сказал человек"),
+        "field": text("Название поля. Пусто, если человек его не назвал"),
+    })));
+    offer(ALARM, f("set_alarm", "Поставить будильник или напоминание на время суток", json!({
+        "time": text("Время, 24 часа, ЧЧ:ММ. 7 утра это 07:00, 8 вечера это 20:00"),
+        "day": one_of("once ближайший раз, tomorrow завтра, daily каждый день, workdays по будням", vec!["once", "tomorrow", "daily", "workdays"]),
+        "text": text("О чём напомнить. Пусто, если не сказано"),
+    })));
+    offer(TIMER, f("set_timer", "Поставить таймер или напоминание через столько-то минут", json!({
+        "minutes": json!({"type": "integer", "description": "Через сколько минут"}),
+        "text": text("О чём напомнить. Пусто, если не сказано"),
+    })));
+    offer(&["будильник", "таймер", "alarm", "timer"], f("cancel_alarm", "Убрать, удалить, отменить один будильник или все сразу", json!({"time": text("Время будильника ЧЧ:ММ, all для всех, пусто для единственного")})));
+    offer(&["будильник", "таймер", "alarm", "timer"], f("list_alarms", "Только посмотреть, какие будильники стоят, ничего не меняя", json!({})));
+    all
+}
+
+// Начала слов, с которыми просят о каждом деле.
+const LOUD: &[&str] = &["громк", "громч", "погромч", "тиш", "тих", "потиш", "звук", "приглуш", "volume", "sound", "loud", "quiet", "mute"];
+const BRIGHT: &[&str] = &["ярк", "ярч", "поярч", "темн", "потемн", "светл", "посветл", "экран", "подсвет", "bright", "dim", "screen"];
+const NOTE: &[&str] = &["заметк", "запиш", "запис", "запомни", "note"];
+const UNDO: &[&str] = &["отмен", "верни", "верну", "обратно", "undo", "revert"];
+const INFO: &[&str] = &["памят", "диск", "мест", "батаре", "заряд", "memory", "disk", "storage", "battery"];
+const NET: &[&str] = &["сеть", "сети", "интернет", "wifi", "wi", "вайфай", "подключ", "network", "internet"];
+const OPEN: &[&str] = &["открой", "открыть", "запусти", "запустить", "включи", "приложени", "программ", "open", "launch"];
+const CLOSE: &[&str] = &["закрой", "закрыть", "close", "quit"];
+const SITE: &[&str] = &["сайт", "страниц", "ютуб", "открой", "зайди", "website"];
+const MOVE: &[&str] = &["прокрут", "пролист", "листай", "промота", "вкладк", "обнови", "масштаб", "scroll", "tab", "zoom"];
+const PRESS: &[&str] = &["нажми", "нажать", "нажат", "кликни", "ткни", "кнопк", "ссылк", "press", "click", "button"];
+const TYPE: &[&str] = &["введи", "ввести", "впиши", "вбей", "напечатай", "допиши", "type"];
+const ALARM: &[&str] = &["будильник", "разбуди", "напомни", "напоминани", "alarm", "wake", "remind"];
+const TIMER: &[&str] = &["таймер", "разбуди", "напомни", "напоминани", "засеки", "timer", "remind"];
 
 /// Просьба для брокера и признак, что это только чтение.
 pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
@@ -73,6 +108,22 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "set_volume" => ("audio.volume", arg("percent")?, String::new(), false),
         "set_brightness" => ("display.brightness", arg("percent")?, String::new(), false),
         "create_note" => ("notes.create", String::new(), arg("text")?, false),
+        "open_app" => ("app.open", arg("name")?, String::new(), false),
+        "close_app" => ("app.close", arg("name")?, String::new(), false),
+        "open_site" => ("browser.open", arg("address")?, String::new(), false),
+        "switch_window" => ("window.switch", arg("to")?, String::new(), false),
+        "navigate" => ("window.navigate", format!("{} {}", arg("to")?, arg("times").unwrap_or_else(|| "1".into())), String::new(), false),
+        "press" => ("window.follow", arg("name")?, String::new(), false),
+        "type_text" => ("window.type", arg("field").unwrap_or_default(), arg("text")?, false),
+        "list_buttons" => ("window.look", String::new(), String::new(), true),
+        // `when` пишут быстрые команды, `time` и `day` модель.
+        "set_alarm" => {
+            let when = arg("when").or_else(|| Some(format!("at {} {}", arg("time")?, arg("day").unwrap_or_default())))?;
+            ("alarm.set", when.trim().into(), arg("text").unwrap_or_default(), false)
+        }
+        "set_timer" => ("alarm.set", format!("in {}", arg("minutes")?.parse::<u64>().ok()?.checked_mul(60)?), arg("text").unwrap_or_default(), false),
+        "cancel_alarm" => ("alarm.cancel", arg("time")?, String::new(), false),
+        "list_alarms" => ("alarm.list", String::new(), String::new(), true),
         "undo_last_action" => ("journal.undo", String::new(), String::new(), false),
         "system_info" => ("system.info", String::new(), String::new(), true),
         "network_status" => ("network.status", String::new(), String::new(), true),
@@ -83,7 +134,7 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
 }
 
 /// Просьба человека одной короткой строкой: её увидят на экране подтверждения.
-fn words(question: &str) -> String {
+pub fn words(question: &str) -> String {
     let visible = |c: &char| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
     let line = question.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(visible).collect::<String>();
     if line.chars().count() <= 160 { line } else { line.chars().take(159).chain(['…']).collect() }
@@ -91,7 +142,7 @@ fn words(question: &str) -> String {
 
 pub enum End {
     /// Готовая строка для человека.
-    Said(String),
+    Said { text: String, done: bool },
     /// Сведения для модели.
     Read(String),
 }
@@ -117,21 +168,29 @@ impl Read for WhileOpen<'_> {
     }
 }
 
+fn yes(text: String) -> End {
+    End::Said { text, done: true }
+}
+
+fn no(text: String) -> End {
+    End::Said { text, done: false }
+}
+
 pub fn ask(broker: &Path, call: &Call, question: &str, human: &mut UnixStream) -> io::Result<End> {
     let Some((request, read)) = translate(call, question) else {
-        return Ok(End::Said("ИИ попросил о том, чего AgOS не понимает. Ничего не сделано".into()));
+        return Ok(no("ИИ попросил о том, чего AgOS не понимает. Ничего не сделано".into()));
     };
     self::request(broker, &request, read, human)
 }
 
-/// Готовая просьба: брокер решает, человек видит, чего ждут.
+/// Готовая просьба, без модели: брокер решает, человек видит, чего ждут.
 pub fn request(broker: &Path, request: &Ask, read: bool, human: &mut UnixStream) -> io::Result<End> {
     let talk = UnixStream::connect(broker).and_then(|s| {
         s.set_read_timeout(Some(TICK))?;
         s.set_write_timeout(Some(Duration::from_secs(5)))?;
         wire::send(&s, request).map(|()| s)
     });
-    let Ok(s) = talk else { return Ok(End::Said("Служба прав не отвечает. Ничего не сделано".into())) };
+    let Ok(s) = talk else { return Ok(no("Служба прав не отвечает. Ничего не сделано".into())) };
     let watcher = human.try_clone()?;
     let mut lines = BufReader::new(WhileOpen { from: &s, human: &watcher });
     loop {
@@ -141,15 +200,15 @@ pub fn request(broker: &Path, request: &Ask, read: bool, human: &mut UnixStream)
                 writeln!(human, "{about}. Жду вашего ответа")?;
                 continue;
             }
-            // Свои дела модель пересказывает неверно («сегодня ничего не делал»), журнал человек видит как есть.
-            Ok(Reply::Done { said, .. }) if request.tool == "journal.read" => End::Said(said),
+            // Свои дела модель пересказывает неверно («сегодня ничего не делал»), журнал и будильники человек видит как есть.
+            Ok(Reply::Done { said, .. }) if ["journal.read", "alarm.list", "window.look"].contains(&request.tool.as_str()) => yes(said),
             Ok(Reply::Done { said, .. }) if read => End::Read(said),
-            Ok(Reply::Done { said, undoable }) => End::Said(format!("Готово. {said}{}", if undoable { ". Вернуть: «отмени последнее»" } else { "" })),
-            Ok(Reply::Denied(why)) => End::Said(format!("Не сделано. {why}")),
-            Ok(Reply::Failed(why)) => End::Said(format!("Не получилось. {why}")),
+            Ok(Reply::Done { said, undoable }) => yes(format!("Готово. {said}{}", if undoable { ". Вернуть: «отмени последнее»" } else { "" })),
+            Ok(Reply::Denied(why)) => no(format!("Не сделано. {why}")),
+            Ok(Reply::Failed(why)) => no(format!("Не получилось. {why}")),
             Err(e) if e.kind() == ErrorKind::BrokenPipe => return Err(e),
             // Брокер упал посреди дела. Чем кончилось, знает только журнал.
-            Err(_) => End::Said("Служба прав прервалась. Что успело произойти, видно в журнале: agos-log".into()),
+            Err(_) => no("Служба прав прервалась. Что успело произойти, видно в журнале: agos-log".into()),
         });
     }
 }

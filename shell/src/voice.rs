@@ -21,6 +21,8 @@ pub enum Hold {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     Listening,
+    /// Фраза кончилась, микрофон закрыт, речь разбирается.
+    Heard,
     Text(String),
     /// Объяснение для человека.
     Nothing(&'static str),
@@ -39,10 +41,19 @@ pub struct Talk {
 
 impl Talk {
     pub fn start(hold: Hold, english: bool) -> Result<Talk, &'static str> {
+        Talk::open(hold, if english { "en" } else { "ru" })
+    }
+
+    /// Конец фразы служба заметит сама, второго нажатия не нужно.
+    pub fn free() -> Result<Talk, &'static str> {
+        Talk::open(Hold::Button, "ru free")
+    }
+
+    fn open(hold: Hold, how: &str) -> Result<Talk, &'static str> {
         let open = || {
             let path = env::var("XDG_RUNTIME_DIR").ok()? + "/agos-voice.sock";
             let mut out = UnixStream::connect(path).ok()?;
-            writeln!(out, "start {}", if english { "en" } else { "ru" }).ok()?;
+            writeln!(out, "start {how}").ok()?;
             let lines = Arc::new(Mutex::new(BufReader::new(out.try_clone().ok()?)));
             Some(Talk { out, lines, hold, since: Instant::now(), released: false })
         };
@@ -57,6 +68,11 @@ impl Talk {
         let word = if self.since.elapsed() < TAP { "cancel" } else { "stop" };
         // Если службы уже нет, об этом скажет чтение ответа.
         let _ = writeln!(self.out, "{word}");
+    }
+
+    pub fn cancel(&mut self) {
+        self.released = true;
+        let _ = writeln!(self.out, "cancel");
     }
 
     pub fn lines(&self) -> Lines {
@@ -77,6 +93,7 @@ pub fn next(lines: Lines) -> Answer {
 fn parse(line: &str) -> Answer {
     match line.split_once(' ').unwrap_or((line, "")) {
         ("listening", _) => Answer::Listening,
+        ("heard", _) => Answer::Heard,
         ("text", t) => Answer::Text(t.into()),
         ("cancelled", _) => Answer::Cancelled,
         ("empty", _) => Answer::Nothing("Ничего не расслышал. Говорите ближе к микрофону"),

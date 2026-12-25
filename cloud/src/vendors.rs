@@ -26,7 +26,7 @@ pub const VENDORS: &[Vendor] = &[
     v("qwen", "Qwen", "Alibaba Cloud", "dashscope-intl.aliyuncs.com", "https://modelstudio.console.alibabacloud.com"),
     v("mistral", "Mistral", "Mistral AI", "api.mistral.ai", "https://console.mistral.ai/api-keys"),
     v("groq", "Groq", "Groq, открытые модели", "api.groq.com", "https://console.groq.com/keys"),
-    v("openrouter", "OpenRouter", "Много моделей по одному ключу", "openrouter.ai", "https://openrouter.ai/keys"),
+    v("openrouter", "OpenRouter", "Сотни моделей", "openrouter.ai", "https://openrouter.ai/keys"),
 ];
 
 pub fn find(id: &str) -> Option<&'static Vendor> {

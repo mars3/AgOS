@@ -57,6 +57,7 @@ fn run() -> Result<()> {
         return egress();
     }
     let (me, human, agent) = (start::user("agos-cloud")?, start::user("agos")?, start::user("agos-agent")?);
+    let broker = start::user("agos-broker")?;
     fs::create_dir_all(DATA)?;
     chown(DATA, Some(me.uid), Some(me.gid))?;
     fs::set_permissions(DATA, Permissions::from_mode(0o700))?;
@@ -67,6 +68,7 @@ fn run() -> Result<()> {
     chown(CHAT_DIR, Some(me.uid), Some(agent.gid))?;
     fs::set_permissions(CHAT_DIR, Permissions::from_mode(0o750))?;
     let chat = start::listen(CHAT_SOCKET, me, agent)?;
+    let mcp = start::listen(agos_control::MCP_SOCKET, me, broker)?;
 
     let network = || File::open("/proc/thread-self/ns/net");
     let outside = network()?;
@@ -92,6 +94,8 @@ fn run() -> Result<()> {
     let cloud = Cloud::new(DATA.into(), "/usr/libexec/agos/magpie".into())?;
     let me = cloud.clone();
     std::thread::spawn(move || me.serve(&manage, human.uid));
+    let me = cloud.clone();
+    std::thread::spawn(move || me.serve_mcp(&mcp, broker.uid));
     cloud.serve_chat(&chat, agent.uid);
     Ok(())
 }

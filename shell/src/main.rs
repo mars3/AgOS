@@ -1,8 +1,12 @@
 //! Домашний экран AgOS: приложения, состояние компьютера, сеть, выключение, строка ввода с диктовкой, ответ ИИ.
 
 mod ai;
+mod assist;
 mod bar;
+mod desk;
+mod hands;
 mod net;
+mod sound;
 mod system;
 mod voice;
 
@@ -50,7 +54,13 @@ enum Message {
     Release(Hold),
     Voice(Answer),
     AiState(ai::State),
+    Settings(Option<ai::Settings>),
+    Set(&'static str),
     Send,
+    /// Тот же вопрос, но с поиском в интернете.
+    Find,
+    /// Страница источника в браузере.
+    Visit(String),
     Stop,
     Ai(ai::Piece),
     CloseAnswer,
@@ -81,6 +91,7 @@ struct App {
     listening: bool,
     voice_note: Option<&'static str>,
     ai: ai::State,
+    settings: Option<ai::Settings>,
     chat: Option<ai::Talk>,
     apps: Vec<apps::App>,
     windows: Vec<windows::Window>,
@@ -125,6 +136,7 @@ impl App {
             listening: false,
             voice_note: None,
             ai: ai::State::Loading,
+            settings: None,
             chat: None,
             apps: apps::load(),
             windows: vec![],
@@ -137,6 +149,7 @@ impl App {
             blocking(State::load, |s| Message::System(Box::new(s))),
             load_net(),
             blocking(ai::state, Message::AiState),
+            blocking(|| ai::settings(None), Message::Settings),
             window::latest().and_then(|id| window::size(id)).map(Message::Resized),
         ]);
         (app, start)
@@ -155,13 +168,14 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         // iced перерисовывает только изменившиеся места и пропускает надписи,
         // добавленные в середину. Раз в секунду меняются лишь числа, остальное рисуем целиком.
-        if !matches!(message, Message::Tick | Message::NetTick | Message::System(_) | Message::Password(_) | Message::Line(_) | Message::Release(_) | Message::AiState(_) | Message::Ai(ai::Piece::Text(_))) {
+        if !matches!(message, Message::Tick | Message::NetTick | Message::System(_) | Message::Password(_) | Message::Line(_) | Message::Release(_) | Message::AiState(_) | Message::Settings(_) | Message::Ai(ai::Piece::Text(_))) {
             self.redraw = !self.redraw;
         }
         match message {
             Message::Tick => return blocking(State::load, |s| Message::System(Box::new(s))),
             Message::NetTick if self.busy => {}
-            Message::NetTick => return Task::batch([load_net(), blocking(ai::state, Message::AiState)]),
+            // Настройки могла поменять и консоль.
+            Message::NetTick => return Task::batch([load_net(), blocking(ai::state, Message::AiState), blocking(|| ai::settings(None), Message::Settings)]),
             Message::System(s) => {
                 self.load = s.ticks.load_since(self.state.ticks);
                 self.state = *s;
@@ -220,6 +234,23 @@ impl App {
                 return iced::widget::operation::focus(LINE);
             }
             Message::AiState(s) => self.ai = s,
+            Message::Settings(s) => self.settings = s,
+            Message::Set(change) => return blocking(move || ai::settings(Some(change)), Message::Settings),
+            Message::Find => {
+                let Some(chat) = self.chat.as_ref().filter(|c| !c.running() && self.ai == ai::State::Ready) else { return Task::none() };
+                let (chat, answer) = ai::Talk::start(chat.question.clone(), true);
+                self.chat = Some(chat);
+                return answer.map(Message::Ai);
+            }
+            Message::Visit(url) => {
+                let Some(i) = self.apps.iter().position(|a| a.window == "agos-browser") else { return Task::none() };
+                let app = self.apps[i].clone();
+                self.failed = None;
+                self.opening = Some(i);
+                // Браузер уже открыт: страница встанет вкладкой, и его окно надо показать.
+                windows::show(|w| w.app == app.window);
+                return blocking(move || apps::run(&app, Some(&url)), move |ok| Message::Ended(i, ok));
+            }
             Message::Send => {
                 let question = self.line.trim().to_string();
                 if question.is_empty() || self.chat.as_ref().is_some_and(ai::Talk::running) {
@@ -229,7 +260,7 @@ impl App {
                 if self.ai != ai::State::Ready {
                     return Task::none();
                 }
-                let (chat, answer) = ai::Talk::start(question);
+                let (chat, answer) = ai::Talk::start(question, false);
                 self.chat = Some(chat);
                 self.line.clear();
                 self.voice_note = None;
@@ -259,7 +290,7 @@ impl App {
                     return Task::none();
                 }
                 self.opening = Some(i);
-                return blocking(move || apps::run(&app), move |ok| Message::Ended(i, ok));
+                return blocking(move || apps::run(&app, None), move |ok| Message::Ended(i, ok));
             }
             Message::Ended(i, ok) => {
                 // Вторая копия могла передать просьбу первой и сразу закончиться.
@@ -370,13 +401,20 @@ impl App {
         } else if self.line.is_empty() {
             ("Удерживайте правый Ctrl или кнопку «Говорить». Речь не покидает компьютер", ui::MUTED)
         } else {
-            ("Enter отправит вопрос. ИИ работает на этом компьютере", ui::MUTED)
+            let web = self.settings.is_some_and(|s| s.web);
+            (if web { "Enter отправит вопрос. ИИ на этом компьютере, в интернет уйдёт только то, что нужно искать" } else { "Enter отправит вопрос. ИИ работает на этом компьютере" }, ui::MUTED)
         };
         let mut inner = column![].spacing(8);
         if let Some(chat) = &self.chat {
-            inner = inner.push(answer(chat));
+            inner = inner.push(answer(chat, self.settings.is_some_and(|s| s.web)));
         }
-        let inner = inner.push(line).push(container(text(note).size(ui::SMALL).font(ui::REGULAR).color(color)).padding([0, 4]));
+        let mut under = row![container(text(note).size(ui::SMALL).font(ui::REGULAR).color(color)).padding([0, 4]).width(Length::Fill)].spacing(4).align_y(Alignment::Center);
+        if let Some(s) = self.settings {
+            under = under
+                .push(choice("Ответы:", if s.short { "коротко" } else { "подробно" }, if s.short { "short=0" } else { "short=1" }))
+                .push(choice("Поиск в интернете:", if s.web { "включён" } else { "выключен" }, if s.web { "web=0" } else { "web=1" }));
+        }
+        let inner = inner.push(line).push(under);
         container(container(inner).max_width(1360)).padding([14, 36]).center_x(Length::Fill).style(|_| container::background(iced::Color { a: 0.35, ..iced::Color::BLACK })).into()
     }
 
@@ -409,7 +447,7 @@ impl App {
             let ready = self.opening != Some(i);
             press(row![ui::icon(&app.icon, 32.0, ACCENT), words].spacing(16).align_y(Alignment::Center), Look::Tile, ready.then_some(Message::Open(i))).width(Length::Fill).into()
         };
-        let tiles: Vec<Element<_>> = self.apps.iter().enumerate().map(tile).collect();
+        let tiles: Vec<Element<_>> = self.apps.iter().enumerate().filter(|(_, a)| !a.hidden).map(tile).collect();
         let mut rows = column![].spacing(16);
         let mut tiles = tiles.into_iter().peekable();
         while tiles.peek().is_some() {
@@ -571,16 +609,36 @@ fn on_event(event: Event, _: event::Status, _: window::Id) -> Option<Message> {
 }
 
 /// Высота постоянная: пока ответ растёт, остальной экран не сдвигается и не рисуется заново.
-fn answer(chat: &ai::Talk) -> Element<'_, Message> {
+fn answer(chat: &ai::Talk, web: bool) -> Element<'_, Message> {
+    let (said, sources) = ai::sources(&chat.answer);
+    // Ответ по памяти можно перепроверить: модель маленькая и в фактах ошибается.
+    let find = (web && !chat.running() && chat.error.is_none() && sources.is_empty()).then(|| press(label("Найти в интернете"), Look::Glass, Some(Message::Find)));
     let head = if chat.running() { press(label("Остановить"), Look::Glass, Some(Message::Stop)) } else { press(label("Закрыть"), Look::Glass, Some(Message::CloseAnswer)) };
-    let said = if chat.answer.is_empty() && chat.running() { small("Думаю") } else { ui::body(chat.answer.as_str()) };
+    let said = if chat.answer.is_empty() && chat.running() { small("Думаю") } else { ui::body(said) };
     let mut c = column![said].spacing(8).width(Length::Fill);
     if let Some(e) = chat.error {
         c = c.push(text(e).size(ui::SMALL).font(ui::REGULAR).color(RED));
     }
+    // Источники стоят под текстом отдельной строкой: внутри прокрутки они вытесняли бы ответ.
+    let links = (!sources.is_empty()).then(|| {
+        let links = sources.into_iter().map(|(title, url)| {
+            let site = row![text(ai::site(url)).size(ui::SMALL).font(ui::BOLD).color(ACCENT), text(short(title)).size(ui::SMALL).font(ui::REGULAR).color(ui::MUTED)].spacing(8);
+            press(site, Look::Row { selected: false }, Some(Message::Visit(url.to_string()))).padding([5, 10]).into()
+        });
+        row(links).spacing(4).wrap()
+    });
     let question = container(small(chat.question.as_str())).width(Length::Fill).max_height(40).clip(true);
     let page = scrollable(container(c).padding(iced::Padding::ZERO.right(14))).direction(thin()).height(Length::Fill).anchor_bottom();
-    card(column![row![question, head].spacing(12).align_y(Alignment::Center), page].spacing(12)).height(260).into()
+    card(column![row![question].push(find).push(head).spacing(12).align_y(Alignment::Center), page].push(links).spacing(12)).height(300).into()
+}
+
+fn short(title: &str) -> String {
+    if title.chars().count() <= 32 { title.into() } else { title.chars().take(31).chain(['…']).collect() }
+}
+
+/// Настройка одной строкой: нажатие переключает.
+fn choice<'a>(name: &'a str, now: &'a str, change: &'static str) -> Element<'a, Message> {
+    press(row![small(name), text(now).size(ui::SMALL).font(ui::BOLD).color(ACCENT)].spacing(6), Look::Row { selected: false }, Some(Message::Set(change))).padding([5, 10]).into()
 }
 
 fn thin() -> scrollable::Direction {
@@ -590,16 +648,18 @@ fn thin() -> scrollable::Direction {
 fn main() -> iced::Result {
     match std::env::args().nth(1).as_deref() {
         None => {}
-        Some("bar") => {
-            if let Err(e) = bar::run() {
-                eprintln!("полоса: {e}");
+        Some(part @ ("bar" | "assist")) => {
+            if let Err(e) = if part == "bar" { bar::run() } else { assist::run() } {
+                eprintln!("{part}: {e}");
                 std::process::exit(1);
             }
             return Ok(());
         }
+        Some("talk") => std::process::exit(if assist::call() { 0 } else { 1 }),
         Some(name) => std::process::exit(if windows::command(name) { 0 } else { 1 }),
     }
-    keep_bar();
+    keep("bar");
+    keep("assist");
     let app = iced::application(App::new, App::update, App::view)
         .subscription(App::subscription)
         .title("AgOS")
@@ -613,12 +673,12 @@ fn platform() -> window::settings::PlatformSpecific {
     window::settings::PlatformSpecific { application_id: windows::HOME.into(), ..Default::default() }
 }
 
-/// Полоса живёт отдельным процессом. Упала: через секунду появится снова.
-fn keep_bar() {
+/// Полоса и голосовая панель живут отдельными процессами. Упали: через секунду появятся снова.
+fn keep(part: &'static str) {
     let Ok(me) = std::env::current_exe() else { return };
     std::thread::spawn(move || {
         loop {
-            let _ = std::process::Command::new(&me).arg("bar").status();
+            let _ = std::process::Command::new(&me).arg(part).status();
             std::thread::sleep(Duration::from_secs(1));
         }
     });

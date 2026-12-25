@@ -16,8 +16,8 @@ install -d -m 0755 /var/agos /run/agos
 install -d -m 0700 -o agos-cloud -g agos-cloud $data
 install -d -m 0700 -o agos-journal -g agos-journal /var/agos/journal
 chmod o+x /home/agos
-install -d -m 2775 -o agos-tools -g agos /home/agos/Заметки
-echo '{"agents":[{"id":"1","name":"Первый","model":"mocky/one"},{"id":"2","name":"Второй","model":"mocky/two"}],"hosts":{"mocky":"mocky.example"}}' > $data/agents.json
+install -d -m 2775 -o agos-tools -g agos /home/agos/Заметки /home/agos/Агенты
+echo '{"agents":[{"id":"1","name":"Первый","model":"mocky/one"},{"id":"2","name":"Второй","model":"mocky/two"}],"hosts":{"mocky":"mocky.example"},"servers":[{"id":"weather.example","name":"Погода","url":"http://127.0.0.1:9911/mcp","token":"mcp-token-secret","modern":true,"tools":[{"name":"weather","about":"Погода в городе","schema":{"type":"object","properties":{"city":{"type":"string"}}}}]}]}' > $data/agents.json
 chown agos-cloud $data/agents.json
 # Настоящий сервис бывает только по https, поэтому поддельный подключаем командой, а не через службу.
 as_cloud() { su agos-cloud -s /bin/sh -c "cd $data && env -i HOME=$data XDG_CONFIG_HOME=$data/config XDG_CACHE_HOME=$data/cache XDG_DATA_HOME=$data/data XDG_STATE_HOME=$data/state MAGPIE_NO_ACCOUNTS=1 MAGPIE_NO_KEYCHAIN=1 $*"; }
@@ -51,10 +51,39 @@ cards=$(wc -l < /tmp/cards.txt)
 want "$(client 'ask 1 "Создай заметку ещё раз"')" 'Вы спросили'
 [ "$(wc -l < /tmp/cards.txt)" = "$cards" ] || fail "действие без разрешения просить"
 
+echo "--- команда агента"
+said=$(client 'ask 1 "Выполни команду" act')
+want "$said" '$ echo след'
+want "$said" 'Мне пришло: Код ошибки'
+want "$said" 'след.txt'
+[ -s /home/agos/Агенты/след.txt ] || fail "команда не записала файл"
+case "$said" in *root:*|*Заметка*) fail "команда видит лишнее: $said" ;; esac
+
+echo "--- чужой сервер MCP"
+want "$(client 'manage "\"servers\""')" '"tools":["weather"]'
+case "$(client 'manage "\"servers\""')" in *secret*) fail "токен отдан обратно" ;; esac
+want "$(client 'ask 1 "Узнай погоду" act')" 'Мне пришло: Алматы: ясно'
+grep -q '^Bearer mcp-token-secret .*tools/call' $log || fail "сервер MCP не получил токен"
+want "$(tail -n 1 /tmp/cards.txt)" 'Алматы'
+want "$(client 'manage "{\"add_server\":{\"name\":\"x\",\"url\":\"http://10.0.0.1/mcp\",\"token\":\"\"}}"')" 'Нужен адрес'
+
+echo "--- AgOS для программ: agos и MCP"
+# Имя заметки это время до секунды.
+sleep 1
+want "$(as_human 'agos заметка Купить хлеб')" 'Готово. Заметка'
+want "$(tail -n 1 /tmp/cards.txt)" 'команда agos (MCP)'
+want "$(as_human 'agos агенты')" 'Первый  mocky/one'
+want "$(as_human 'agos спроси -a второй Привет')" 'Я two. Вы спросили: Привет'
+want "$(as_human 'agos система')" 'память'
+want "$(as_human 'echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}" | agos mcp')" '"name":"set_volume"'
+as_human 'agos чушь' 2>/dev/null && fail "незнакомая команда принята"
+
 echo "--- журнал"
 as_human agos-log > /tmp/journal.txt
 want "$(cat /tmp/journal.txt)" '"tool":"cloud.send","object":"mocky/one"'
-if grep -q -e Привет -e secret /tmp/journal.txt; then fail "в журнале лишнее"; fi
+want "$(cat /tmp/journal.txt)" '"tool":"cli.run","object":"echo"'
+want "$(cat /tmp/journal.txt)" '"tool":"mcp.call","object":"weather.example/weather"'
+if grep -q -e Привет -e secret -e след -e Алматы /tmp/journal.txt; then fail "в журнале лишнее"; fi
 
 echo "--- границы"
 curl --noproxy '*' -s -o /dev/null -m 3 http://127.0.0.1:3425/v1/models && fail "шлюз виден всем программам"
@@ -75,6 +104,8 @@ echo "--- отключение"
 client 'manage "{\"remove\":{\"id\":\"1\"}}"'
 grep -rq very-secret $data || fail "ключ стёрт раньше времени"
 want "$(client 'manage "{\"remove\":{\"id\":\"2\"}}"')" '{"agents":[]}'
+want "$(client 'manage "{\"remove_server\":{\"id\":\"weather.example\"}}"')" '{"servers":[]}'
+if grep -rlq token-secret $data; then fail "токен сервера MCP остался на диске"; fi
 if grep -rlq very-secret $data; then fail "ключ остался на диске: $(grep -rl very-secret $data)"; fi
 pgrep -x magpie && fail "magpie работает без агентов"
 want "$(client 'ask 1 "Ты тут?"')" 'СБОЙ: Этот агент больше не подключён'

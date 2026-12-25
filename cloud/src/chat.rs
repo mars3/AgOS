@@ -9,7 +9,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 use std::time::Duration;
 
-const MAX_BODY: usize = 1 << 20;
+/// Вместе с вопросом идут выводы команд и ответы серверов MCP.
+const MAX_BODY: usize = 4 << 20;
 /// Рассуждающая модель может молчать минутами.
 const PATIENCE: Duration = Duration::from_secs(300);
 
@@ -49,6 +50,11 @@ impl Cloud {
         let (first, len) = head(&mut r)?;
         if first == "GET /agents HTTP/1.1" {
             return reply(&mut s, "200 OK", &serde_json::to_string(&self.agents())?);
+        }
+        if first == "GET /mcp HTTP/1.1" {
+            // Адреса и токены агентам не нужны.
+            let tools: Vec<_> = self.servers().iter().map(|s| serde_json::json!({"id": s.id, "name": s.name, "tools": s.tools})).collect();
+            return reply(&mut s, "200 OK", &serde_json::to_string(&tools)?);
         }
         if first != "POST /v1/chat/completions HTTP/1.1" || len > MAX_BODY {
             drain(&mut r);

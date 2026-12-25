@@ -40,7 +40,12 @@ fn desk() -> std::sync::MutexGuard<'static, Desk> {
     DESK.get().expect("стол создан до событий").lock().expect("стол не ломается")
 }
 
-fn list(desk: &Desk) -> Vec<Window> {
+/// Открытые окна сейчас. Пусто, если `watch` ещё не начал.
+pub fn list() -> Vec<Window> {
+    if DESK.get().is_some() { visible(&desk()) } else { vec![] }
+}
+
+fn visible(desk: &Desk) -> Vec<Window> {
     desk.entries.iter().filter(|e| !e.child && !e.window.app.is_empty()).map(|e| e.window.clone()).collect()
 }
 
@@ -139,10 +144,10 @@ impl Dispatch<Handle, ()> for Watch {
             }
             handle::Event::Closed => {
                 desk.entries.remove(at).handle.destroy();
-                let _ = watch.0.unbounded_send(list(&desk));
+                let _ = watch.0.unbounded_send(visible(&desk));
             }
             handle::Event::Done => {
-                let _ = watch.0.unbounded_send(list(&desk));
+                let _ = watch.0.unbounded_send(visible(&desk));
             }
             _ => {}
         }

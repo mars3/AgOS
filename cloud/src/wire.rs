@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_NAME: usize = 30;
 /// Столько агентов помещается на экран, и столько вопросов уходит разом.
 pub const MAX_AGENTS: usize = 12;
+/// Описания всех инструментов уходят агенту с каждым вопросом.
+pub const MAX_SERVERS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Agent {
@@ -27,6 +29,15 @@ impl Agent {
     }
 }
 
+/// Чужой сервер MCP. Токен обратно не отдаётся.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Server {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub tools: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
@@ -39,6 +50,10 @@ pub enum Ask {
     Models { link: String },
     Add { name: String, model: String },
     Remove { id: String },
+    Servers,
+    /// Пустой токен: сервер открыт всем.
+    AddServer { name: String, url: String, token: String },
+    RemoveServer { id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +61,7 @@ pub enum Ask {
 pub enum Reply {
     Agents(Vec<Agent>),
     Models { link: String, models: Vec<String> },
+    Servers(Vec<Server>),
     /// Объяснение для человека.
     Error(String),
 }

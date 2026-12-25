@@ -26,7 +26,7 @@ pub struct Ask {
 
 /// Всё, о чём может просить внешний агент. Его слова пришли из интернета, поэтому новые
 /// инструменты сами ему не достаются, даже те, что своему ИИ разрешены без вопроса.
-const OUTSIDE: &[&str] = &["audio.volume", "display.brightness", "notes.create", "journal.undo", "system.info", "network.status"];
+const OUTSIDE: &[&str] = &["audio.volume", "display.brightness", "notes.create", "journal.undo", "system.info", "network.status", "cli.run", "mcp.call"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -109,6 +109,7 @@ pub struct Service {
     /// Просьбы идут по одной, поэтому и вопрос на экране один.
     one: Mutex<()>,
     tools: PathBuf,
+    mcp: PathBuf,
     patience: Duration,
 }
 
@@ -137,7 +138,7 @@ struct Plan {
 impl Service {
     pub fn new(journal: PathBuf, tools: PathBuf, patience: Duration) -> Arc<Service> {
         let inner = Inner { broker: Broker::new(Client(journal)), card: None, answer: None, done: BTreeMap::new() };
-        Arc::new(Service { inner: Mutex::new(inner), changed: Condvar::new(), one: Mutex::new(()), tools, patience })
+        Arc::new(Service { inner: Mutex::new(inner), changed: Condvar::new(), one: Mutex::new(()), tools, mcp: crate::MCP_SOCKET.into(), patience })
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -145,7 +146,14 @@ impl Service {
     }
 
     fn tool(&self, ask: &tools::Ask) -> std::result::Result<tools::Reply, String> {
-        match wire::call(&self.tools, ask, Duration::from_secs(20)) {
+        let (tools::Ask::Prepare(job) | tools::Ask::Run(job)) = ask;
+        // Команда и чужой сервер работают дольше, чем регулятор громкости.
+        let (socket, wait) = match job.tool.as_str() {
+            "mcp.call" => (&self.mcp, 120),
+            "cli.run" => (&self.tools, 90),
+            _ => (&self.tools, 20),
+        };
+        match wire::call(socket, ask, Duration::from_secs(wait)) {
             Ok(tools::Reply::Error(e)) => Err(e),
             Ok(r) => Ok(r),
             Err(e) => {
@@ -180,7 +188,12 @@ impl Service {
         let Ok(_one) = self.one.try_lock() else { return Reply::Denied("Предыдущая просьба ещё не закончена".into()) };
         let mut request = Request { case: None, tool: ask.tool.clone(), object: ask.object.clone(), object_to: None, reason: ask.reason.clone() };
         // Чего ИИ нельзя никогда, до инструмента не доходит. Остальное готовит инструмент.
-        let forbidden = registry::find(&ask.tool).is_none_or(|t| t.level >= 4 || t.need == registry::Need::Human) || !ask.by.is_empty() && !OUTSIDE.contains(&ask.tool.as_str());
+        let forbidden = registry::find(&ask.tool).is_none_or(|t| t.level >= 4 || t.need == registry::Need::Human) || if ask.by.is_empty() {
+                // Своему ИИ командная строка не дана: он работает без сети и ему она не нужна.
+                matches!(ask.tool.as_str(), "cli.run" | "mcp.call")
+            } else {
+                !OUTSIDE.contains(&ask.tool.as_str())
+            };
         let plan = match if forbidden { Err("Это ИИ нельзя".to_string()) } else { self.plan(ask) } {
             Ok(p) => p,
             Err(no) => {
@@ -195,8 +208,16 @@ impl Service {
                 };
             }
         };
+        // Что именно нажмут, видно только инструменту. Поднять уровень он может, снизить нет.
+        if plan.job.tool != request.tool {
+            let level = |tool: &str| registry::find(tool).filter(|t| t.need != registry::Need::Human).map(|t| t.level);
+            match (level(&request.tool), level(&plan.job.tool)) {
+                (Some(asked), Some(real)) if real > asked => request.tool = plan.job.tool.clone(),
+                _ => return Reply::Denied("Инструмент ответил не о том".into()),
+            }
+        }
         request.object = plan.job.object.clone();
-        let facts = Facts { reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
+        let facts = Facts { own: ask.by.is_empty(), reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
         let decision = self.lock().broker.submit(Actor::Agent, request, facts, clock::now());
         let decision = match decision {
             Ok(Decision::Ask(q)) => {

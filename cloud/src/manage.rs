@@ -1,9 +1,9 @@
 //! Просьбы человека: подключить, выбрать модель, отключить.
 
 use crate::magpie::Magpie;
-use crate::store::{Store, free_link, host_of};
-use crate::vendors;
-use crate::wire::{Agent, Ask, Reply};
+use crate::store::{Server, Store, free_link, host_of};
+use crate::wire::{self as talk, Agent, Ask, Reply};
+use crate::{mcp, vendors};
 use agos_control::{peer, wire};
 use std::io::{self, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -32,6 +32,15 @@ impl Cloud {
 
     pub fn agents(&self) -> Vec<Agent> {
         self.store().agents().to_vec()
+    }
+
+    pub fn servers(&self) -> Vec<Server> {
+        self.store().servers().iter().filter(|s| !s.tools.is_empty()).cloned().collect()
+    }
+
+    fn shown(&self) -> Reply {
+        let open = |s: Server| talk::Server { id: s.id, name: s.name, url: s.url, tools: s.tools.into_iter().map(|t| t.name).collect() };
+        Reply::Servers(self.servers().into_iter().map(open).collect())
     }
 
     /// Стирает ключи, которыми никто не пользуется.
@@ -65,9 +74,12 @@ impl Cloud {
         if ask == Ask::Agents {
             return Ok(Reply::Agents(self.agents()));
         }
+        if ask == Ask::Servers {
+            return Ok(self.shown());
+        }
         let Ok(_one) = self.changing.try_lock() else { return Ok(Reply::Error("Подождите, прошлое изменение ещё не закончено".into())) };
         match ask {
-            Ask::Agents => {}
+            Ask::Agents | Ask::Servers => {}
             Ask::Connect { vendor, key } => {
                 let Some(v) = vendors::find(&vendor) else { return Ok(Reply::Error("Такого сервиса AgOS не знает".into())) };
                 // Ключ, введённый заново, заменяет ключ без агентов. Ключ с агентами сначала отключают.
@@ -105,6 +117,25 @@ impl Cloud {
             Ask::Remove { id } => {
                 self.store().remove(&id)?;
                 self.sweep()?;
+            }
+            Ask::AddServer { name, url, token } => {
+                let added = self.store().add_server(&name, &url, &token);
+                let id = match added {
+                    Ok(id) => id,
+                    Err(why) => return Ok(Reply::Error(why)),
+                };
+                match mcp::meet(url.trim(), token.trim()) {
+                    Ok((modern, tools)) => self.store().met(&id, modern, tools)?,
+                    Err(why) => {
+                        self.store().remove_server(&id)?;
+                        return Ok(Reply::Error(why));
+                    }
+                }
+                return Ok(self.shown());
+            }
+            Ask::RemoveServer { id } => {
+                self.store().remove_server(&id)?;
+                return Ok(self.shown());
             }
         }
         Ok(Reply::Agents(self.agents()))

@@ -43,6 +43,8 @@ fn bench(name: &str, code: &'static str, broker: &'static str, reply: impl Fn(&V
                 }
                 let (code, body) = if head.starts_with("GET /agents ") {
                     ("200 OK", json!([{"id": "1", "name": "Клод", "model": "anthropic/claude"}, {"id": "2", "name": "Грок", "model": "xai/grok"}]).to_string())
+                } else if head.starts_with("GET /mcp ") {
+                    ("200 OK", json!([{"id": "mcp.example.com", "name": "Погода", "tools": [{"name": "day.now", "about": "Погода сейчас", "schema": {"type": "object"}}]}]).to_string())
                 } else {
                     let mut body = vec![0; len];
                     r.read_exact(&mut body).unwrap();
@@ -161,4 +163,38 @@ fn failure_is_told_in_plain_words() {
     assert!(late.contains("Проверьте подключение к интернету"), "{late}");
     assert!(fail("odd", "400 Bad Request", r#"{"error":{"message":"model is retired"}}"#).ends_with("Сервис ответил ошибкой: model is retired"));
     assert!(fail("cut", "200 OK", "data: {\"choices\":[{\"delta\":{\"content\":\"Да\"}}]}\n\n").starts_with("Да\u{1}Ответ оборвался"));
+}
+
+fn calls(name: &str, args: &str) -> String {
+    event(json!({"tool_calls": [{"index": 0, "id": "z-7", "function": {"name": name, "arguments": args}}]})) + DONE
+}
+
+#[test]
+fn agent_sees_the_output_and_goes_on() {
+    let b = bench("steps", "200 OK", r#"{"done":{"said":"ясно\n","undoable":false}}"#, |q| match q["messages"].as_array().unwrap().len() {
+        2 => calls("run_command", r#"{"command":"cat погода.txt"}"#),
+        4 => calls("mcp1_day_now", r#"{"city":"Алматы"}"#),
+        _ => event(json!({"content": "Сегодня ясно"})) + DONE,
+    });
+    let said = ask(&b.dir, &to("1", true));
+    assert_eq!(said, format!("{LOCAL}$ cat погода.txt\nясно{LOCAL_END}{LOCAL}\nПогода: day.now\nясно{LOCAL_END}\nСегодня ясно"));
+    let asked: Vec<_> = b.asked.try_iter().map(|a| (a["tool"].as_str().unwrap().to_string(), a["object"].as_str().unwrap().to_string(), a["text"].as_str().unwrap().to_string())).collect();
+    let send = || ("cloud.send".to_string(), "anthropic/claude".to_string(), String::new());
+    assert_eq!(asked, [send(), ("cli.run".into(), String::new(), "cat погода.txt".into()), send(), ("mcp.call".into(), "mcp.example.com/day.now".into(), r#"{"city":"Алматы"}"#.into()), send()]);
+    let last = b.sent.try_iter().last().unwrap()["messages"].clone();
+    assert_eq!((last[2]["tool_calls"][0]["id"].as_str(), last[3]["tool_call_id"].as_str(), last[3]["content"].as_str()), (Some("z-7"), Some("z-7"), Some("ясно\n")));
+}
+
+#[test]
+fn no_means_stop() {
+    let b = bench("no", "200 OK", r#"{"denied":"Человек отказал"}"#, |_| calls("run_command", r#"{"command":"ls"}"#));
+    assert_eq!(ask(&b.dir, &to("1", true)), format!("{LOCAL}$ ls\nНе сделано. Человек отказал{LOCAL_END}"));
+    assert_eq!(b.sent.try_iter().count(), 1);
+}
+
+#[test]
+fn agent_cannot_go_on_forever() {
+    let b = bench("forever", "200 OK", OK, |_| calls("run_command", r#"{"command":"ls"}"#));
+    assert!(ask(&b.dir, &to("1", true)).contains("12 шагов"));
+    assert_eq!(b.sent.try_iter().count(), 12);
 }

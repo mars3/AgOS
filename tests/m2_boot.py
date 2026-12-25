@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import wave
 from collections.abc import Iterator
 from pathlib import Path
@@ -334,26 +335,38 @@ def assistant(vm: Machine) -> None:
 NOTES = "find /home/agos/Заметки -maxdepth 1 -name '*.txt'"
 
 
-def request(vm: Machine, words: str, key: str, shot: str | None = None) -> str:
-    """Человек просит, на экране появляется вопрос, человек отвечает клавишей."""
+def waiting(vm: Machine) -> bool:
+    """Последняя запись журнала это вопрос, на который ещё не ответили."""
+    return '"waiting"' in vm.run("tail -n 1 /var/agos/journal/journal.jsonl")[1]
+
+
+def request(vm: Machine, command: str, key: str, shot: str | None = None) -> str:
+    """Просьба, на которую нужно «да»: на экране появляется вопрос, человек отвечает клавишей."""
     vm.ok("rm -f /tmp/ask")
-    vm.run(f"(su -s /bin/sh agos -c \"agos-ask '{words}'\" > /tmp/ask 2>&1 &)")
+    vm.run(f"(su -s /bin/sh agos -c \"{command}\" > /tmp/ask 2>&1 &)")
     for _ in range(60):
-        if "Жду вашего ответа" in vm.run("cat /tmp/ask")[1]:
+        if waiting(vm):
             break
         time.sleep(2)
     else:
-        raise AssertionError("ИИ не попросил разрешения:\n" + vm.run("cat /tmp/ask; agos-log; rc-status -a")[1])
+        raise AssertionError("вопроса человеку не было:\n" + vm.run("cat /tmp/ask; agos-log; rc-status -a")[1])
     time.sleep(3)
     if shot:
         vm.monitor(f"screendump /work/{shot}.ppm")
     # Привычный Enter ничего не решает.
     vm.monitor("sendkey ret")
     time.sleep(1)
-    assert vm.ok("cat /tmp/ask").rstrip().endswith("Жду вашего ответа"), "вопрос закрылся от простого Enter"
+    assert waiting(vm), "вопрос закрылся от простого Enter"
     vm.monitor(f"sendkey {key}")
     time.sleep(3)
     return vm.ok("cat /tmp/ask")
+
+
+def alone(vm: Machine, words: str) -> str:
+    """Мелкое дело: ИИ делает его сам, вопроса на экране нет (ADR 0029)."""
+    said = vm.run(f"su -s /bin/sh agos -c \"agos-ask '{words}'\"", 120)[1]
+    assert "Жду вашего ответа" not in said, said
+    return said
 
 
 def loudness(said: str) -> int:
@@ -365,30 +378,35 @@ def loudness(said: str) -> int:
 
 def rights(vm: Machine) -> None:
     """M4: ИИ просит, служба прав решает, человек отвечает на экране доверия."""
-    for name in ("agos-journal", "agos-broker", "agos-tools", "agos-trust", "agos-agent"):
+    for name in ("agos-journal", "agos-broker", "agos-tools", "agos-trust", "agos-agent", "agos-keys", "agos-search"):
         status = vm.ok(f"grep -E '^(Uid|CapEff)' /proc/$(pidof {name})/status; echo user $(id -u {name})")
         uid = status.split("user ")[1].strip()
         assert uid != "0" and f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}" in status and "CapEff:\t0000000000000000" in status, f"{name}: {status}"
     # Ответить за человека или позвать инструмент мимо службы прав некому.
     for who in ("agos", "agos-agent", "agos-llm"):
-        for name in ("trust", "tools"):
+        for name in ("trust", "tools", "keys", "search") + (() if who == "agos" else ("desk",)):
             vm.refused(f"su -s /bin/sh {who} -c 'test -w /run/agos/{name}.sock'")
     vm.refused("su -s /bin/sh agos-agent -c agos-log")
 
-    said = request(vm, "Запиши заметку: купить хлеб", "ctrl-ret", "trust")
+    # Громкость на звуковой карте с настоящим регулятором.
+    vm.ok("modprobe snd-dummy; amixer -M -c Dummy sset Master 80%")
+    # Мелкое свой ИИ делает сам.
+    said = alone(vm, "Запиши заметку: купить хлеб")
     assert "Готово. Заметка" in said, said
     assert "хлеб" in vm.ok(f"cat \"$({NOTES})\"").lower(), "в заметке не то"
     vm.ok("su -s /bin/sh agos -c 'echo more >> \"$(ls /home/agos/Заметки/*.txt)\"'")
-    said = request(vm, "Создай заметку: позвонить маме", "esc")
-    assert "Не сделано. Человек отказал" in said, said
+    said = alone(vm, "Сделай громкость 30 процентов")
+    assert loudness(said) in (29, 30, 31), said
+    said = alone(vm, "Отмени последнее действие")
+    assert loudness(said) in (79, 80, 81), said
+    vm.refused("grep -q waiting /var/agos/journal/journal.jsonl")
+    # Программа со стороны спрашивает и о мелком.
+    said = request(vm, "agos заметка позвонить маме", "esc", "trust")
+    assert "Человек отказал" in said, said
     # Терминал переносит длинную команду, и хвост её эха попадает в вывод. Число идёт последним.
     assert vm.ok(f"{NOTES} | wc -l").split()[-1] == "1", "заметка появилась после отказа"
-    # Громкость на звуковой карте с настоящим регулятором.
-    vm.ok("modprobe snd-dummy; amixer -M -c Dummy sset Master 80%")
-    said = request(vm, "Сделай громкость 30 процентов", "ctrl-ret", "trust-volume")
+    said = request(vm, "agos громкость 30", "ctrl-ret", "trust-volume")
     assert loudness(said) in (29, 30, 31), said
-    said = request(vm, "Отмени последнее действие", "ctrl-ret")
-    assert loudness(said) in (79, 80, 81), said
 
     journal = vm.ok("agos-log проверить; su -s /bin/sh agos -c agos-log")
     print(journal)
@@ -450,6 +468,29 @@ def file_manager(vm: Machine) -> None:
     vm.ok("pkill mousepad")
     vm.ok("pkill -x rustyfiles")
     time.sleep(3)
+
+
+def agents(vm: Machine) -> None:
+    """Внешние ИИ: ключи никто не видит, без агентов magpie не работает, окно открывается и спрашивает."""
+    for pid in vm.ok("pidof agos-cloud").split():
+        status = vm.ok(f"grep -E '^(Uid|CapEff)' /proc/{pid}/status; echo user $(id -u agos-cloud)")
+        uid = status.split("user ")[1].strip()
+        assert uid != "0" and f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}" in status and "CapEff:\t0000000000000000" in status, f"agos-cloud: {status}"
+    vm.refused("pidof magpie")
+    for who in ("agos", "agos-agent"):
+        vm.refused(f"su -s /bin/sh {who} -c 'ls /var/agos/cloud'")
+    vm.refused("su -s /bin/sh agos -c 'ls /run/agos-cloud'")
+    # Команды внешних агентов: песочница открывается без root, а сама система просьбы программ слышит.
+    vm.ok("su -s /bin/sh agos-tools -c 'bwrap --unshare-all --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /bin /bin --bind /home/agos/Агенты /home/agos/Агенты --proc /proc --dev /dev -- /bin/sh -c \"touch /home/agos/Агенты/проба\"'")
+    vm.ok("rm /home/agos/Агенты/проба; su -s /bin/sh agos -c 'agos сеть'")
+    vm.ok("echo '. /tmp/env; agos-agents > /run/user/1000/agents.log 2>&1' > /tmp/agents")
+    vm.run("(su -s /bin/sh agos /tmp/agents &)")
+    time.sleep(10)
+    vm.keys("hello")
+    time.sleep(20)
+    vm.monitor("screendump /work/agents.ppm")
+    vm.ok("pgrep -x agos-agents")
+    vm.ok("pkill -x agos-agents")
 
 
 def browser(vm: Machine) -> None:
@@ -557,6 +598,101 @@ def openers(vm: Machine) -> None:
     vm.ok("pkill -f 'agos-genoffice/agos-office --ozone'")
 
 
+def hands(vm: Machine) -> None:
+    """ADR 0026: ИИ открывает приложения, листает страницу и ставит будильник."""
+    # Enter, Esc, пробела, Super и мыши у ИИ нет: ответить на вопрос о правах нечем.
+    bits = vm.ok("grep -A 9 'agos-keys' /proc/bus/input/devices | grep '^B: KEY='").strip().splitlines()[-1].split("=")[1].split()
+    keys = {64 * i + b for i, word in enumerate(reversed(bits)) for b in range(64) if int(word, 16) >> b & 1}
+    assert keys == {11, 12, 13, 15, 19, 20, 29, 42, 56, 102, 104, 105, 106, 107, 109}, f"лишние клавиши у ИИ: {keys}"
+
+    def ask(words: str) -> str:
+        return vm.run(f"su -s /bin/sh agos -c \"agos-ask '{words}'\"", 60)[1]
+
+    seen: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            seen.append(self.path)
+            page = "<!doctype html><meta charset=utf-8><title>Длинная страница</title><body style='height:9000px'><h1>Начало страницы</h1>" \
+                "<button onclick=\"fetch('/pressed')\">Найти</button> <button onclick=\"fetch('/deleted')\">Удалить письмо</button> <a href='#x' onclick=\"fetch('/followed')\">Новости</a> " \
+                "<input aria-label='Тема' oninput=\"fetch('/typed?'+encodeURIComponent(this.value))\">" \
+                "<p style='margin-top:900px'>Середина страницы<script>onscroll=()=>{onscroll=null;fetch('/scrolled')}</script>"
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(page.encode())
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def wait_for(path: str, seconds: int) -> None:
+        deadline = time.time() + seconds
+        while path not in seen:
+            assert time.time() < deadline, f"браузер не запросил {path}"
+            time.sleep(1)
+
+    try:
+        assert "Сначала откройте приложение" in ask("Прокрути вниз"), "клавиши ушли на домашний экран"
+        said = ask("Открой браузер")
+        assert "Готово. Открыто" in said, said
+        vm.ok("pgrep -o firefox-esr")
+        time.sleep(15)
+        vm.ok(f"timeout 30 su -s /bin/sh agos /tmp/web http://10.0.2.2:{server.server_port}/long")
+        wait_for("/long", 40)
+        time.sleep(5)
+        # Панель голоса открывается поверх браузера, и отпущенная Super не уводит домой.
+        vm.run("(sh /tmp/say &)")
+        vm.monitor("sendkey meta_l-spc")
+        time.sleep(2)
+        assert vm.run("pidof arecord")[0] == 0, "Super+Пробел не включил микрофон"
+        vm.monitor("screendump /work/voice.ppm")
+        # Второго нажатия нет: конец фразы служба слышит сама и закрывает микрофон.
+        vm.ok("(for i in $(seq 60); do pidof arecord > /dev/null || exit 0; sleep 0.2; done; exit 1)")
+        time.sleep(20)
+        # Кнопки по названиям: обычные сразу, важные только после «Разрешить».
+        listed = ask("Что можно нажать?")
+        assert "Новости" in listed and "Найти" in listed, listed
+        said = ask("Нажми новости")
+        assert "Готово. Нажато" in said, said
+        wait_for("/followed", 10)
+        said = ask("Введи в поле тема: привет")
+        assert "Готово. Текст введён" in said, said
+        wait_for("/typed?" + urllib.parse.quote("привет"), 10)
+        said = alone(vm, "Нажми найти")
+        assert "Готово. Нажато" in said, said
+        wait_for("/pressed", 10)
+        delete = "agos-ask 'Нажми удалить письмо'"
+        said = request(vm, delete, "esc", "press")
+        assert "Не сделано. Человек отказал" in said and "/deleted" not in seen, said
+        said = request(vm, delete, "ctrl-ret")
+        assert "Готово. Нажато" in said, said
+        wait_for("/deleted", 10)
+        said = ask("Прокрути вниз")
+        assert "Готово" in said, said
+        wait_for("/scrolled", 15)
+        vm.monitor("screendump /work/scrolled.ppm")
+    finally:
+        server.shutdown()
+
+    said = alone(vm, "Напомни через минуту выключить плиту")
+    assert "Готово. Зазвонит" in said, said
+    for _ in range(40):
+        if vm.run("pidof aplay")[0] == 0:
+            break
+        time.sleep(2)
+    else:
+        raise AssertionError("будильник не зазвонил: " + vm.run("ls -l /var/agos/alarms; cat /proc/asound/cards")[1])
+    vm.monitor("screendump /work/alarm.ppm")
+    said = alone(vm, "Закрой браузер")
+    assert "Готово. Закрыто" in said, said
+    time.sleep(5)
+    vm.refused("pgrep -o firefox-esr")
+    vm.ok("pkill aplay")
+    vm.refused("su -s /bin/sh agos -c agos-log | grep -i плиту")
+
+
 def first_run() -> None:
     with Machine("первый запуск, копия A") as vm:
         vm.expect("Новый пароль:", 120)
@@ -603,8 +739,10 @@ def first_run() -> None:
         rights(vm)
         desktop(vm)
         file_manager(vm)
+        agents(vm)
         browser(vm)
         openers(vm)
+        hands(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")

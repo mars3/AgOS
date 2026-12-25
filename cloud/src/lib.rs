@@ -5,12 +5,17 @@
 //!
 //! - человек подключает и отключает агентов через `MANAGE_SOCKET`, ключ обратно не отдаётся;
 //! - `agos-agent` задаёт вопросы через `CHAT_SOCKET`, ключей не видит;
+//! - серверы MCP подключает тоже человек, а вызывает их только служба прав (`mcp`);
 //! - magpie сидит в пустой сети, выход из неё только к сервисам подключённых агентов (`egress`).
 
+#[cfg(feature = "service")]
 pub mod chat;
 pub mod egress;
 pub mod magpie;
+#[cfg(feature = "service")]
 pub mod manage;
+#[cfg(feature = "service")]
+pub mod mcp;
 pub mod store;
 pub mod vendors;
 pub mod wire;

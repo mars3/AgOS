@@ -6,3 +6,4 @@ Exec=/usr/bin/agos-browser %u
 StartupWMClass=agos-browser
 X-AgOS-Icon=browser
 X-AgOS-Order=10
+Keywords=интернет;веб;сайты;файрфокс;firefox;

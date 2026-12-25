@@ -22,6 +22,7 @@ enum Message {
     Link(Option<&'static str>),
     Windows(Vec<Window>),
     Home,
+    Talk,
     Show(Window),
     Close(Window),
 }
@@ -61,6 +62,9 @@ impl Bar {
             Message::Home => {
                 windows::show(|w| w.app == windows::HOME);
             }
+            Message::Talk => {
+                crate::assist::call();
+            }
             Message::Show(w) => {
                 windows::show(|o| o.id == w.id);
             }
@@ -87,7 +91,8 @@ impl Bar {
             state = state.push(text(format!("{}%{}", b.percent, if b.charging { " от сети" } else { "" })).size(SMALL).font(ui::REGULAR).color(color));
         }
         state = state.push(text(self.now.0.map_or("--:--".into(), Clock::time)).size(ui::BODY).font(ui::MEDIUM).color(TEXT));
-        let line = row![home, container(tabs).width(Length::Fill).clip(true), state].spacing(4).align_y(Alignment::Center).height(Length::Fill).padding(Padding::ZERO.right(18));
+        let talk = tab(false, row![ui::icon("mic", ICON, ACCENT)], 14.0, Message::Talk);
+        let line = row![home, container(tabs).width(Length::Fill).clip(true), talk, state].spacing(4).align_y(Alignment::Center).height(Length::Fill).padding(Padding::ZERO.right(18));
         column![line, container(Space::new()).width(Length::Fill).height(1).style(|_| container::background(ui::EDGE))].into()
     }
 
