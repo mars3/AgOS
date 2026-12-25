@@ -30,6 +30,8 @@ cp model.json /var/agos/models/llm/
 adduser -D -u 1000 agos
 for u in agos-llm agos-agent agos-journal agos-broker agos-trust agos-search; do addgroup -S $u; adduser -S -D -H -h /var/empty -s /sbin/nologin -G $u $u; done
 adduser -S -D -H -h /var/empty -s /sbin/nologin -G audio agos-tools
+# Как в образе: диктовке нужен микрофон, поэтому человек тоже в audio.
+addgroup agos audio
 mkdir -p /run/agos
 install -d -o agos-agent -g agos-agent /var/agos/ai
 as_human() { su agos -s /bin/sh -c "$1"; }
