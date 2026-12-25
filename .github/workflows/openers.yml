@@ -32,12 +32,8 @@ jobs:
       # Ubuntu не даёт обычным программам пространства имён, а в AgOS они есть.
       - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
       - run: make openers-check
+      # Снимки в журнале: base64 -d вернёт картинку.
       - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: openers-shots
-          path: |
-            .build/openers/shots/*.png
-            .build/openers/drive.log
-          include-hidden-files: true
-          retention-days: 14
+        run: |
+          cd .build/openers/shots
+          for f in *.png; do echo "SHOT $f $(base64 -w 0 "$f")"; done

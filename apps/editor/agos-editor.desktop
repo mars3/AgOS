@@ -5,6 +5,7 @@ Comment=Заметки и текстовые файлы
 Exec=/usr/bin/agos-editor %F
 Terminal=false
 MimeType=text/plain;text/markdown;text/csv;text/tab-separated-values;text/x-log;application/json;application/xml;text/xml;application/yaml;application/x-yaml;application/toml;application/x-shellscript;text/x-python;text/x-python3;text/css;text/javascript;application/javascript;text/vnd.trolltech.linguist;application/x-subrip;text/x-ssa;text/vtt;application/x-desktop;
+Keywords=редактор;текст;блокнот;заметки;
 StartupWMClass=agos-editor
 X-AgOS-Icon=document
 X-AgOS-Order=30

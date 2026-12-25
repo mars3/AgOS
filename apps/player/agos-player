@@ -6,6 +6,11 @@
 set -eu
 run=${XDG_RUNTIME_DIR:?нет сеанса}
 display=${WAYLAND_DISPLAY:?нет экрана}
+# Без файла: папка, где лежат видео.
+if [ $# = 0 ]; then
+	dir=$(sed -n 's|^XDG_VIDEOS_DIR="$HOME/\(.*\)"$|\1|p' "$HOME/.config/user-dirs.dirs" 2>/dev/null || true)
+	exec agos-files "$HOME/$dir"
+fi
 [ $# = 1 ] && [ -f "$1" ] || { echo "agos-player: нужен файл" >&2; exit 2; }
 file=$(readlink -f "$1")
 dir=${file%/*}
@@ -15,15 +20,11 @@ see=$dir
 state=${XDG_STATE_HOME:-$HOME/.local/state}/agos-player
 mkdir -p "$state"
 
-pid=$run/agos-player.pid
-old=$(cat "$pid" 2>/dev/null || true)
-if [ -n "$old" ] && grep -qs agos-player "/proc/$old/cmdline"; then
-	kill "$old" 2>/dev/null || true
-	# Место в прежнем файле mpv записывает перед выходом.
+# Место в прежнем файле mpv записывает перед выходом, поэтому ждём его.
+if pkill -x mpv; then
 	n=0
-	while [ -e "/proc/$old" ] && [ $n -lt 20 ]; do n=$((n + 1)); sleep 0.1; done
+	while pgrep -x mpv > /dev/null && [ $n -lt 30 ]; do n=$((n + 1)); sleep 0.1; done
 fi
-echo $$ > "$pid"
 
 exec bwrap \
 	--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \

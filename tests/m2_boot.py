@@ -11,15 +11,18 @@ import codecs
 import functools
 import hashlib
 import http.server
+import math
 import os
 import queue
 import re
+import shutil
 import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
+import wave
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -426,8 +429,8 @@ def file_manager(vm: Machine) -> None:
     vm.ok(f"echo '{where}; cat doc.txt' > /tmp/doc")
     assert MARKER in vm.ok("su -s /bin/sh agos /tmp/doc"), "файл не вернулся из корзины"
     vm.refused("ls -d /home/agos/.local/share/Trash/files/doc.txt")
-    # Enter на файле открывает его браузером: тот получает копию, сама папка ему не видна.
-    opened = "pgrep -f 'agos-browser/open/.*/doc.txt'"
+    # Enter на файле открывает его в редакторе текста.
+    opened = "pgrep -f 'mousepad.*/doc.txt'"
     for _ in range(4):
         vm.monitor("sendkey ctrl-a")
         time.sleep(1)
@@ -436,9 +439,9 @@ def file_manager(vm: Machine) -> None:
         if vm.run(opened)[0] == 0:
             break
     vm.ok(opened)
-    time.sleep(10)
+    time.sleep(5)
     vm.monitor("screendump /work/opened.ppm")
-    vm.ok("pkill -o firefox-esr")
+    vm.ok("pkill mousepad")
     vm.ok("pkill -x rustyfiles")
     time.sleep(3)
 
@@ -506,6 +509,40 @@ def browser(vm: Machine) -> None:
     vm.ok("pkill -o firefox-esr")
 
 
+def openers(vm: Machine) -> None:
+    """Музыка идёт на звуковую карту, презентация открывается в браузере. Рядом работает модель."""
+    site = OUT / "site"
+    shutil.copy(Path(__file__).with_name("data") / "plan.pptx", site / "plan.pptx")
+    with wave.open(str(site / "tone.wav"), "wb") as f:
+        f.setparams((1, 2, 48000, 0, "NONE", ""))
+        f.writeframes(b"".join(int(8000 * math.sin(i / 17)).to_bytes(2, "little", signed=True) for i in range(48000 * 60)))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        for name in ("plan.pptx", "tone.wav"):
+            vm.ok(f"wget -q -O /home/agos/{name} http://10.0.2.2:{server.server_port}/{name}; chown agos:agos /home/agos/{name}")
+    finally:
+        server.shutdown()
+    vm.ok("rc-service agos-sound status")
+    vm.run("(su -s /bin/sh agos -c '. /tmp/env; agos-player tone.wav' > /tmp/player.log 2>&1 &)")
+    time.sleep(8)
+    vm.monitor("screendump /work/player.ppm")
+    state = vm.run("cat /proc/asound/Dummy/pcm0p/sub0/status; tr '\\r' '\\n' < /tmp/player.log | head -20")[1]
+    assert "state: RUNNING" in state, f"звук не идёт на карту:\n{state}"
+    vm.ok("pkill -x mpv")
+    began = time.time()
+    vm.run("(su -s /bin/sh agos -c '. /tmp/env; agos-office plan.pptx' > /dev/null 2>&1 &)")
+    ready = "ls /home/agos/.local/share/agos-browser/open/*/file/plan.pdf"
+    while vm.run(ready)[0]:
+        assert time.time() - began < 180, "презентация не открылась: " + vm.run("cat /run/user/1000/agos-office.log")[1]
+        time.sleep(2)
+    print(f"презентация готова за {time.time() - began:.0f} с")
+    time.sleep(15)
+    vm.monitor("screendump /work/office.ppm")
+    vm.refused("dmesg | grep -i 'out of memory'")
+    vm.ok("pkill -o firefox-esr")
+
+
 def first_run() -> None:
     with Machine("первый запуск, копия A") as vm:
         vm.expect("Новый пароль:", 120)
@@ -553,6 +590,7 @@ def first_run() -> None:
         desktop(vm)
         file_manager(vm)
         browser(vm)
+        openers(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")

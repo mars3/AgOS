@@ -6,5 +6,6 @@ Exec=/usr/bin/agos-player %f
 Terminal=false
 MimeType=video/mp4;video/x-m4v;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/vnd.avi;video/mpeg;video/mp2t;video/3gpp;video/3gpp2;video/ogg;video/x-ogm+ogg;video/x-theora+ogg;video/x-flv;video/x-ms-wmv;video/x-ms-asf;application/vnd.ms-asf;video/vnd.rn-realvideo;application/vnd.rn-realmedia;audio/mpeg;audio/mp4;audio/x-m4a;audio/x-m4b;audio/aac;audio/flac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/x-flac+ogg;audio/vnd.wave;audio/x-wav;audio/x-ms-wma;audio/x-aiff;audio/aiff;audio/x-ape;audio/x-matroska;audio/x-wavpack;audio/AMR;audio/ac3;
 NoDisplay=true
+Keywords=плеер;проигрыватель;видео;фильм;музыка;песня;
 StartupWMClass=agos-player
 X-AgOS-Icon=video

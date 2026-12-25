@@ -18,14 +18,10 @@ printf 'Статья;Сумма\nБилеты;45000\n<b>Гостиница</b>;9
 cat > d.html <<'H'
 <meta charset=utf-8><h1>Договор аренды</h1><p style="font-family:Calibri">Обычный текст: қазақша, русский, English.</p><table border=1><tr><td>Срок<td>12 месяцев</table>
 H
-cat > s.fodp <<'H'
-<?xml version="1.0" encoding="UTF-8"?>
-<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation"><office:body><office:presentation><draw:page draw:name="1"><draw:frame svg:x="2cm" svg:y="2cm" svg:width="20cm" svg:height="4cm"><draw:text-box><text:p>План на январь</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document>
-H
+cp /repo/tests/data/plan.pptx s.pptx
 make() { soffice -env:UserInstallation=file:///tmp/lo --headless "$@" > /tmp/make.log 2>&1; }
 make --convert-to 'docx:MS Word 2007 XML' --infilter='HTML (StarWriter)' d.html
 make --convert-to xlsx --infilter='CSV:59,34,76' b.csv
-make --convert-to pptx s.fodp
 ls -l; cat /tmp/make.log
 cat > /tmp/session <<'S'
 export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 XKB_DEFAULT_LAYOUT=us
