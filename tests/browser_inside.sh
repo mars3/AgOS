@@ -88,7 +88,6 @@ go http://127.0.0.1:1/; shot 7-error 3
 wtype -M shift -k F10 -m shift; shot 8-context 2; wtype -k Escape; sleep 1
 wlrctl pointer move -5000 -5000; sleep 0.3; wlrctl pointer move 1248 68; sleep 0.5; wlrctl pointer click; shot 9-menu 3; wtype -k Escape; sleep 1
 wtype -M ctrl l -m ctrl; sleep 0.5; wtype "ag"; shot a-urlbar 2; wtype -k Escape -k Escape
-wtype -M ctrl o -m ctrl; shot b-filechooser 4; wtype -k Escape; sleep 1
 free -m; du -sm "$HOME/.local/share/agos-browser"
 timeout 20 $b $site/plain.html; shot d-plain 4
 check "светлый сайт открылся тёмным" is 07080d
@@ -103,6 +102,9 @@ wtype -M alt -M shift -k d -m shift -m alt; sleep 3
 check "и снова тёмный без перезагрузки" is 07080d
 timeout 30 $b https://ru.wikipedia.org/wiki/Алма-Ата; shot h-wikipedia 9
 timeout 30 $b https://www.nur.kz/; shot i-news 9
+timeout 20 $b $site/plain.html; sleep 3
+wlrctl pointer move -41 0; sleep 0.5; wlrctl pointer click; shot j-popup 2; wtype -k Escape; sleep 1
+wtype -M ctrl o -m ctrl; shot b-filechooser 4; wtype -k Escape; sleep 1
 pkill -o firefox-esr; sleep 3
 check "адрес с клавиатуры открылся" grep -q 'GET /typed ' /tmp/http.log
 check "браузер закрылся" no pgrep firefox-esr
