@@ -39,9 +39,11 @@ echo 'body { background: #fff; color: #222 } .box { background: #ffe9b0; padding
 echo '<!doctype html><meta charset=utf-8><title>Сайт с темой</title><style>:root { color-scheme: light dark } body { background: #f0fff0; color: #111; transition: background .3s } @media (prefers-color-scheme: dark) { body { background: #102030; color: #eee } }</style><h1>Сайт со своей тёмной темой</h1>' > own.html
 python3 -m http.server -b 127.0.0.1 8000 > /tmp/http.log 2>&1 &
 cat > /tmp/session <<'S'
+cd; mkdir -p .local/share/agos-browser
+echo 'user_pref("devtools.console.stdout.chrome", true); user_pref("devtools.console.stdout.content", true);' > .local/share/agos-browser/user.js
 case $1 in old) drive=/tmp/drive-old ;; *) drive=/tmp/drive ;; esac
 export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 XKB_DEFAULT_LAYOUT=us
-cd; mkdir -p Документы; echo секрет > Документы/тайна.txt
+mkdir -p Документы; echo секрет > Документы/тайна.txt
 # В системе программам нельзя нажимать клавиши и снимать экран. Проверке это нужно,
 # поэтому из настроек убран только этот запрет.
 cp -r /repo/build/files/labwc /tmp/labwc-conf
@@ -103,15 +105,20 @@ check "и снова тёмный без перезагрузки" is 07080d
 timeout 30 $b https://ru.wikipedia.org/wiki/Алма-Ата; shot h-wikipedia 9
 timeout 30 $b https://www.nur.kz/; shot i-news 9
 timeout 20 $b $site/plain.html; sleep 3
-wlrctl pointer move -41 0; sleep 0.5; wlrctl pointer click; shot j-popup 2; wtype -k Escape; sleep 1
+wlrctl pointer move -41 0; sleep 0.5; wlrctl pointer click; shot j-popup 2
+wlrctl pointer move -62 166; sleep 0.5; wlrctl pointer click; sleep 2; wtype -k Escape; sleep 1
+check "кнопка возвращает обычный вид одному сайту" is ffffff
+timeout 20 $b http://localhost:8000/plain.html; shot k-other 4
+check "другой сайт остаётся тёмным" is 07080d
 wtype -M ctrl o -m ctrl; shot b-filechooser 4; wtype -k Escape; sleep 1
 pkill -o firefox-esr; sleep 3
 check "адрес с клавиатуры открылся" grep -q 'GET /typed ' /tmp/http.log
 check "браузер закрылся" no pgrep firefox-esr
 $b $site/ >> /tmp/browser.log 2>&1 &
 shot c-again 10
+check "выбор для сайта пережил перезапуск" is ffffff
 echo "проверка дошла до конца"
-grep -v '^\[' /tmp/browser.log | head -20
+grep -v '^\[' /tmp/browser.log | grep -v 'channel error' | cut -c1-400 | head -60
 labwc --exit
 S
 chmod +x /tmp/drive /tmp/drive-old; chmod 777 /out /out/shots

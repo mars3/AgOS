@@ -3,6 +3,8 @@
 var agosDark = (() => {
   // --agos-bg и --agos-text из style/agos.css
   const THEME = { darkSchemeBackgroundColor: "#07080d", darkSchemeTextColor: "#f1f1f6" };
+  // Чёрные надписи и значки Википедии: движок оставляет их чёрными.
+  const FIXES = { invert: [".mw-logo-wordmark", ".mw-logo-tagline", ".vector-icon"], css: "", ignoreInlineStyle: [], ignoreImageAnalysis: [], ignoreCSSUrl: [], disableStyleSheetsProxy: false, disableCustomElementRegistryProxy: false };
   const canPaint = /html/.test(document.contentType);
   let wanted = false;
 
@@ -10,7 +12,7 @@ var agosDark = (() => {
 
   function paint(on) {
     if (on !== DarkReader.isEnabled()) {
-      on ? DarkReader.enable(THEME) : DarkReader.disable();
+      on ? DarkReader.enable(THEME, FIXES) : DarkReader.disable();
     }
   }
 
@@ -50,9 +52,25 @@ var agosDark = (() => {
     return dark > points.length / 2;
   }
 
+  // Рамка со своей тёмной темой внутри тёмной страницы: без этой пометки браузер
+  // закрашивает её прозрачные края белым.
+  let mark = null;
+  function matchParent(on) {
+    if (on && !mark && window !== top) {
+      mark = document.createElement("style");
+      mark.textContent = ":root { color-scheme: dark; }";
+      document.documentElement.append(mark);
+    } else if (!on) {
+      mark?.remove();
+      mark = null;
+    }
+  }
+
   function check() {
     if (wanted && canPaint && document.body && innerWidth && innerHeight) {
-      paint(!darkByItself());
+      const dark = darkByItself();
+      paint(!dark);
+      matchParent(dark);
     }
   }
 
@@ -67,6 +85,7 @@ var agosDark = (() => {
     wanted = on;
     if (canPaint) {
       paint(on);
+      matchParent(false);
       if (document.readyState !== "loading") {
         // Сайт сам меняет тему чуть позже, чем мы её просим.
         setTimeout(check, 100);

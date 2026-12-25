@@ -40,9 +40,12 @@ async function register() {
   }
 }
 
+// Вкладку могли закрыть, пока шёл вызов.
+const askFor = (tabId, url) => browser.pageScheme.set(tabId, schemeFor(url)).catch(console.warn);
+
 async function updateTab(tab) {
   const url = tab.url ?? "";
-  await browser.pageScheme.set(tab.id, schemeFor(url));
+  await askFor(tab.id, url);
   if (!isPage(url)) {
     return;
   }
@@ -126,8 +129,8 @@ browser.commands.onCommand.addListener(() => ready.then(() => choose("", !state.
 for (const event of ["onBeforeNavigate", "onCommitted"]) {
   browser.webNavigation[event].addListener(({ tabId, frameId, url }) => {
     if (frameId === 0) {
-      browser.pageScheme.set(tabId, schemeFor(url));
+      askFor(tabId, url);
     }
   });
 }
-browser.tabs.onCreated.addListener(tab => browser.pageScheme.set(tab.id, schemeFor(tab.url ?? "")));
+browser.tabs.onCreated.addListener(tab => askFor(tab.id, tab.url ?? ""));
