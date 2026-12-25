@@ -48,7 +48,7 @@ macro_rules! icons {
     };
 }
 
-icons!("archive" "back" "browser" "cable" "check" "chevron-down" "chevron-right" "close" "copy" "cut" "disk" "document" "download" "eye" "file" "files" "folder-open" "forward" "grid" "home" "image" "list" "lock" "menu" "mic" "more" "music" "paste" "plus" "power" "reload" "rename" "search" "settings" "shield" "star" "trash" "up" "video" "wifi");
+icons!("agents" "archive" "back" "browser" "cable" "check" "chevron-down" "chevron-right" "close" "copy" "cut" "disk" "document" "download" "eye" "file" "files" "folder-open" "forward" "grid" "home" "image" "list" "lock" "menu" "mic" "more" "music" "paste" "plus" "power" "reload" "rename" "search" "settings" "shield" "star" "trash" "up" "video" "wifi");
 
 /// Значок из `style/icons`. Незнакомое имя показывает сетку.
 pub fn icon<'a, M: 'a>(name: &str, size: f32, color: Color) -> Element<'a, M> {
