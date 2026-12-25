@@ -8,6 +8,7 @@ Mozilla разрешает менять Firefox, но не разрешает р
 
 from __future__ import annotations
 
+import json
 import re
 import struct
 import sys
@@ -104,7 +105,27 @@ def rebrand(name: str, body: bytes, icons: Path) -> bytes | None:
     return None
 
 
-def patch(source: Path, target: Path, icons: Path) -> int:
+def with_addon(files: list[tuple[str, bytes]], addon: Path) -> list[tuple[str, bytes]]:
+    """Наше дополнение среди встроенных в Firefox: подпись и согласие ему не нужны."""
+    listing = "chrome/browser/content/browser/built_in_addons.json"
+    manifest = json.loads((addon / "manifest.json").read_text(encoding="utf-8"))
+    out = []
+    for name, body in files:
+        if name == listing:
+            known = json.loads(body)
+            known["builtins"].append({
+                "addon_id": manifest["browser_specific_settings"]["gecko"]["id"],
+                "addon_version": manifest["version"],
+                "res_url": f"resource://builtin-addons/{addon.name}/",
+            })
+            body = json.dumps(known).encode()
+        out.append((name, body))
+    if listing not in dict(files):
+        raise SystemExit(f"в omni.ja нет {listing}, тёмный режим некуда подключить")
+    return out + [(f"chrome/browser/builtin-addons/{addon.name}/{f.name}", f.read_bytes()) for f in sorted(addon.iterdir())]
+
+
+def patch(source: Path, target: Path, icons: Path, addon: Path | None = None) -> int:
     changed, files = 0, []
     for name, body in read_jar(source):
         if name.startswith("META-INF/"):
@@ -112,15 +133,15 @@ def patch(source: Path, target: Path, icons: Path) -> int:
         new = rebrand(name, body, icons)
         changed += new is not None and new != body
         files.append((name, body if new is None else new))
-    write_jar(target, files)
+    write_jar(target, with_addon(files, addon) if addon else files)
     print(f"{target.name}: заменено файлов: {changed}")
     return changed
 
 
 def main() -> None:
-    root, langpack, icons = (Path(a) for a in sys.argv[1:4])
+    root, langpack, icons, addon = (Path(a) for a in sys.argv[1:5])
     app = root / "usr/lib/firefox-esr"
-    if patch(app / "browser/omni.ja", app / "browser/omni.ja", icons) < 15:
+    if patch(app / "browser/omni.ja", app / "browser/omni.ja", icons, addon) < 15:
         raise SystemExit("в omni.ja не нашлись имя и значки, проверьте build/browser.py")
     patch(app / "omni.ja", app / "omni.ja", icons)
     extensions = app / "browser/extensions"

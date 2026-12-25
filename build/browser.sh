@@ -16,7 +16,7 @@ echo "agos: браузер"
 version=$(browser/fetch.sh .packages)
 grep -q "^firefox-esr $version-" packages.lock || die "перевод для Firefox $version, а в packages.lock другая версия: поправьте browser/fetch.sh"
 mkdir -p "$WORK"
-cp .packages/ru.xpi browser/icon.svg "$WORK/"
+cp .packages/ru.xpi .packages/darkreader.tgz browser/icon.svg "$WORK/"
 tool_sh "apk add --no-cache rsvg-convert" || true
 for size in 16 22 24 32 48 64 128 192 256 384; do
 	tool_sh "rsvg-convert -w $size -h $size /work/browser/icon.svg -o /work/browser/$size.png"
