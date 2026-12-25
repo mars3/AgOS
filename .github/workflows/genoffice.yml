@@ -67,12 +67,3 @@ jobs:
         run: |
           cd .build/office/shots
           for f in *.png; do echo "SHOT $f $(base64 -w 0 "$f")"; done
-
-  # Временно: новый список пакетов без LibreOffice.
-  lock:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - run: sudo make lock && cat packages.lock

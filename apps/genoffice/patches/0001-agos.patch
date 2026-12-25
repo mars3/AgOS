@@ -76,6 +76,21 @@ index 3c2bb7c..b9568da 100644
      return settings
    })
  
+diff --git a/apps/docs/src/renderer/styles.css b/apps/docs/src/renderer/styles.css
+index ce897dd..72e1263 100644
+--- a/apps/docs/src/renderer/styles.css
++++ b/apps/docs/src/renderer/styles.css
+@@ -21441,6 +21441,10 @@ span[data-ea-brackets='curly']::after {
+   color: var(--docs-pg-label);
+ }
+ 
++.ribbon-tab.ribbon-tab-file {
++  color: var(--docs-on-accent);
++}
++
+ .ribbon-tab:hover {
+   color: var(--text-primary);
+ }
 diff --git a/apps/docs/src/shared/open-file.ts b/apps/docs/src/shared/open-file.ts
 index cb1f204..e4b9d5e 100644
 --- a/apps/docs/src/shared/open-file.ts
