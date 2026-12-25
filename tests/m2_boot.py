@@ -554,12 +554,11 @@ def hands(vm: Machine) -> None:
         # Панель голоса открывается поверх браузера, и отпущенная Super не уводит домой.
         vm.run("(sh /tmp/say &)")
         vm.monitor("sendkey meta_l-spc")
-        time.sleep(4)
+        time.sleep(2)
         assert vm.run("pidof arecord")[0] == 0, "Super+Пробел не включил микрофон"
         vm.monitor("screendump /work/voice.ppm")
-        vm.monitor("sendkey meta_l-spc")
-        time.sleep(3)
-        vm.refused("pidof arecord")
+        # Второго нажатия нет: конец фразы служба слышит сама и закрывает микрофон.
+        vm.ok("(for i in $(seq 60); do pidof arecord > /dev/null || exit 0; sleep 0.2; done; exit 1)")
         time.sleep(20)
         # Кнопки по названиям: ссылка сразу, кнопка только после «Разрешить».
         listed = ask("Что можно нажать?")

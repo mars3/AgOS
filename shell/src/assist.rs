@@ -1,12 +1,14 @@
 //! Голос поверх приложений: `agos-shell assist`. Панель под полосой слушает, выполняет и показывает ответ.
 //!
-//! Super+Пробел или микрофон на полосе включают запись, второе нажатие её заканчивает, и просьба
-//! сразу уходит ИИ. Клавиатуру панель себе не берёт: человек продолжает печатать в приложении.
+//! Super+Пробел или микрофон на полосе включают запись. Конец фразы слышно самим, и просьба сразу
+//! уходит ИИ. После короткого ответа панель слушает ещё: разговор идёт без рук, пока человек не
+//! замолчит или не скажет «хватит». Когда компьютер сам что-то играет, продолжения нет:
+//! видео на сайте не должно отдавать команды. Клавиатуру панель себе не берёт: человек продолжает печатать в приложении.
 //! Здесь же звонит будильник, а `desk.rs` открывает программы по просьбе службы инструментов.
 
 use crate::ai::{self, Piece};
 use crate::desk::{self, Ring};
-use crate::sound::Bell;
+use crate::sound::{self, Bell};
 use crate::voice::{self, Answer, Hold};
 use crate::blocking;
 use agos_shell::ui::{self, ACCENT, Look, MUTED, RED, TEXT, label, press, small};
@@ -25,6 +27,8 @@ const SIZE: (u32, u32) = (480, 236);
 /// Короткий ответ сам уходит с экрана, длинный ждёт, пока его прочтут.
 const STAY: Duration = Duration::from_secs(7);
 const SHORT: usize = 160;
+/// Дольше разговор сам не продолжается: про открытый микрофон могли забыть.
+const TURNS: usize = 20;
 const SNOOZE: Duration = Duration::from_secs(600);
 
 fn socket() -> Option<PathBuf> {
@@ -67,6 +71,10 @@ struct Assist {
     stage: Stage,
     panel: Option<window::Id>,
     until: Option<Instant>,
+    /// Ответ, после которого панель слушает дальше.
+    said: Option<String>,
+    /// Сколько просьб подряд сказано без нажатия.
+    turns: usize,
     ring: Option<(Ring, Option<Bell>)>,
     bell: Option<window::Id>,
     later: Vec<(Instant, Ring)>,
@@ -125,8 +133,14 @@ impl Assist {
                     talk.release(Hold::Button);
                     return Task::none();
                 }
+                self.said = None;
+                self.turns = 0;
+                // Звонок мешал бы слушать. Окно будильника остаётся.
+                if let Some((_, bell)) = &mut self.ring {
+                    *bell = None;
+                }
                 // Прежний ответ больше не нужен: соединение закрывается, модель замолкает.
-                self.stage = match voice::Talk::start(Hold::Button, false) {
+                self.stage = match voice::Talk::free() {
                     Ok(talk) => Stage::Listening(talk),
                     Err(e) => Stage::Failed(e),
                 };
@@ -134,14 +148,26 @@ impl Assist {
                 return Task::batch([panel, self.listen()]);
             }
             Message::Voice(answer) => {
-                let Stage::Listening(_) = self.stage else { return Task::none() };
+                let Stage::Listening(talk) = &mut self.stage else { return Task::none() };
                 match answer {
                     Answer::Listening => return self.listen(),
+                    Answer::Heard => {
+                        talk.released = true;
+                        return self.listen();
+                    }
                     Answer::Text(t) => {
+                        match word(&t, self.ring.is_some()) {
+                            Some(Word::Enough) if self.ring.is_none() => return self.close(),
+                            Some(Word::Enough) => return Task::batch([self.close(), Task::done(Message::Silence)]),
+                            Some(Word::Later) => return Task::batch([self.close(), Task::done(Message::Later)]),
+                            None => {}
+                        }
                         let (talk, answer) = ai::Talk::start(t, false);
                         self.stage = Stage::Answering(talk);
                         return answer.map(Message::Ai);
                     }
+                    // Продолжения не последовало: разговор окончен.
+                    Answer::Nothing(_) if self.said.is_some() => return self.close(),
                     Answer::Nothing(e) => {
                         self.stage = Stage::Failed(e);
                         self.until = Some(Instant::now() + STAY);
@@ -153,6 +179,14 @@ impl Assist {
                 let Stage::Answering(talk) = &mut self.stage else { return Task::none() };
                 talk.hear(piece);
                 if !talk.running() && talk.error.is_none() && talk.answer.chars().count() <= SHORT {
+                    // Длинный список в строку: столбик в панель не помещается, а листать её нечем.
+                    let said = if talk.answer.lines().count() > 4 { talk.answer.trim().replace('\n', "  ·  ") } else { talk.answer.clone() };
+                    if self.turns < TURNS && self.ring.as_ref().is_none_or(|r| r.1.is_none()) && !sound::playing() && let Ok(next) = voice::Talk::free() {
+                        self.turns += 1;
+                        self.said = Some(said);
+                        self.stage = Stage::Listening(next);
+                        return self.listen();
+                    }
                     self.until = Some(Instant::now() + STAY);
                 }
             }
@@ -168,10 +202,11 @@ impl Assist {
             }
             Message::Close => return self.close(),
             Message::Ring(ring) => {
+                let quiet = if self.said.is_some() { self.close() } else { Task::none() };
                 // Опоздавший будильник молчит: человек только что включил компьютер.
                 let bell = (!ring.late).then(|| Bell::start(&ring.card));
                 self.ring = Some((ring, bell));
-                return show(&mut self.bell, Layer::Overlay);
+                return Task::batch([quiet, show(&mut self.bell, Layer::Overlay)]);
             }
             Message::Silence => {
                 self.ring = None;
@@ -184,6 +219,9 @@ impl Assist {
                 return hide(&mut self.bell);
             }
             Message::Tick => {
+                if self.said.is_some() && sound::playing() {
+                    return self.close();
+                }
                 if self.until.is_some_and(|t| t <= Instant::now()) {
                     return self.close();
                 }
@@ -206,12 +244,13 @@ impl Assist {
     fn close(&mut self) -> Task<Message> {
         self.stage = Stage::Idle;
         self.until = None;
+        self.said = None;
         hide(&mut self.panel)
     }
 
     fn subscription(&self) -> Subscription<Message> {
         let mut all = vec![Subscription::run(outside)];
-        if self.until.is_some() || !self.later.is_empty() {
+        if self.until.is_some() || self.said.is_some() || !self.later.is_empty() {
             all.push(time::every(Duration::from_millis(500)).map(|_| Message::Tick));
         }
         Subscription::batch(all)
@@ -228,10 +267,10 @@ impl Assist {
             Stage::Idle => Space::new().into(),
             Stage::Listening(talk) if !talk.released => frame(
                 head("mic", line("Слушаю", ACCENT)),
-                column![
+                if let Some(said) = &self.said { column![scrollable(text(said.as_str()).size(ui::BODY).font(ui::REGULAR).width(Length::Fill)).height(Length::Fill), small("Говорите дальше или скажите «хватит».")] } else { column![
                     ui::body("Например: «Открой браузер», «Поставь будильник на 7 утра», «Прокрути вниз»."),
-                    small("Микрофон включён. Закончили говорить: Super+Пробел ещё раз."),
-                ]
+                    small("Микрофон включён. Договорите и замолчите, остальное AgOS сделает сама."),
+                ] }
                 .spacing(8)
                 .into(),
                 row![press(label("Готово"), Look::Accent, Some(Message::Call)), glass("Отмена", Message::Cancel)].spacing(8).into(),
@@ -269,6 +308,24 @@ impl Assist {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum Word {
+    Enough,
+    Later,
+}
+
+/// Слова для самой панели: до ИИ они не доходят. Пока звонит будильник, они о нём.
+fn word(said: &str, ringing: bool) -> Option<Word> {
+    let said = crate::apps::plain(said);
+    let said: Vec<&str> = said.iter().map(String::as_str).filter(|w| !["все", "будильник", "звонок", "пожалуйста", "его"].contains(w)).collect();
+    match said[..] {
+        ["хватит" | "стоп" | "спасибо" | "достаточно"] | ["хватит" | "стоп", "спасибо"] => Some(Word::Enough),
+        ["выключи" | "отключи" | "заткнись" | "тихо" | "встаю" | "проснулся" | "проснулась"] | ["я", "встаю" | "проснулся" | "проснулась"] if ringing => Some(Word::Enough),
+        ["отложи" | "позже" | "попозже"] | ["еще", "десять" | "10", "минут"] | ["отложи", "на", "десять" | "10", "минут"] | ["через", "десять" | "10", "минут"] if ringing => Some(Word::Later),
+        _ => None,
+    }
+}
+
 fn head<'a>(icon: &str, words: iced::widget::Text<'a>) -> Element<'a, Message> {
     row![ui::icon(icon, ui::ICON, ACCENT), container(words).max_height(40).clip(true)].spacing(10).align_y(Alignment::Center).into()
 }
@@ -298,4 +355,26 @@ pub fn run() -> Result<(), iced_layershell::Error> {
             ..Settings::default()
         })
         .run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_words() {
+        for (said, ringing, want) in [
+            ("Хватит.", false, Some(Word::Enough)),
+            ("Всё, спасибо!", false, Some(Word::Enough)),
+            ("Выключи будильник.", true, Some(Word::Enough)),
+            ("Выключи будильник.", false, None),
+            ("Отложи на 10 минут", true, Some(Word::Later)),
+            ("Ещё десять минут", true, Some(Word::Later)),
+            ("Отложи", false, None),
+            ("Открой браузер", true, None),
+            ("Напечатай спасибо", false, None),
+        ] {
+            assert_eq!(word(said, ringing), want, "{said}");
+        }
+    }
 }
