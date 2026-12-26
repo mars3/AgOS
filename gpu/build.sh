@@ -51,6 +51,7 @@ fetch "$GCOMPAT_SHA" gcompat.tar.gz "$ALPINE_SOURCES/gcompat-$GCOMPAT.tar.gz" "h
 rm -rf "$work/gcompat"
 mkdir "$work/gcompat"
 tar -xzf "$work/gcompat.tar.gz" -C "$work/gcompat" --strip-components=1
+cp "$src/dladdr1.c" "$work/gcompat/libgcompat/"
 make -s -C "$work/gcompat" WITH_LIBUCONTEXT=1 WITH_OBSTACK=musl-obstack LINKER_PATH=/lib/ld-musl-x86_64.so.1 LOADER_NAME=ld-linux-x86-64.so.2 libgcompat.so.0
 install -m 0755 "$work/gcompat/libgcompat.so.0" "$dir/"
 # Её соседи по пакетам Alpine. В образе их может не быть.

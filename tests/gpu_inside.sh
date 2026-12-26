@@ -42,5 +42,5 @@ echo /usr/lib/nvidia/gl:/usr/lib/nvidia:/lib:/usr/local/lib:/usr/lib > /run/agos
 /tmp/open_all $(cd gl && ls | grep '\.so\.') libGLX_nvidia.so.0 libEGL_nvidia.so.0
 # Карты нет, поэтому список устройств пуст, но программа не падает.
 eglinfo -B > /tmp/egl 2>&1 || [ $? -lt 128 ]
-tail -n 5 /tmp/egl
+cat /tmp/egl | head -n 25
 echo "== готово"
