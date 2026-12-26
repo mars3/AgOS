@@ -1,12 +1,7 @@
 name: Проба обучения
 
 # Разовая проба (ADR 0039): Марс разрешил её 26 декабря 2026. Образ не собирается.
-on:
-  push:
-    branches: [claude/project-thread-slh1ri]
-    paths:
-      - tests/learn_probe/**
-      - .github/workflows/learn-probe.yml
+on: workflow_dispatch
 
 permissions:
   contents: read
@@ -22,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        keys: ["", "--rate 2e-4", "--keep 0.3"]
+        keys: [""]
     steps:
       - uses: actions/checkout@v5
         with:

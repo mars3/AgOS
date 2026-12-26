@@ -155,7 +155,7 @@ def lowest():
 
 
 # Выбраны пробой 26 декабря 2026, цифры в ADR 0039.
-EPOCHS, KEEP, RATE = 1, 1.0, 5e-4
+EPOCHS, KEEP, RATE = 1, 0.3, 5e-4
 
 if __name__ == "__main__":
     main()
