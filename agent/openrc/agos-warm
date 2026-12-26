@@ -2,20 +2,23 @@
 # Программы читаются в память заранее, пока человек смотрит на экран (ADR 0035).
 
 name="Подготовка программ"
-command=/usr/libexec/agos-warm
-command_args=/usr/share/agos/warm
-command_user=nobody
-command_background=yes
-pidfile=/run/agos-warm.pid
-output_log=/var/log/agos-warm.log
-error_log=/var/log/agos-warm.log
 
 depend() {
 	need localmount
 	after seatd agos-agent agos-voice
 }
 
-start_pre() {
-	checkpath -f -o nobody -m 0644 /var/log/agos-warm.log
-	: > /var/log/agos-warm.log
+# Прочитает и закончит сама, следить за ней не нужно.
+start() {
+	log=/var/log/agos-warm.log
+	: > $log
+	ebegin "Готовлю программы"
+	start-stop-daemon --start --background --user nobody --stdout $log --stderr $log \
+		--exec /usr/libexec/agos-warm -- /usr/share/agos/warm
+	eend $?
+}
+
+stop() {
+	killall -q agos-warm
+	return 0
 }

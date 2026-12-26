@@ -1,7 +1,7 @@
 # AgOS, этап 1. Закрыты вехи M0–M4.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m2-check m3-check build-check shell-check voice-check ai-check browser-check openers-check office-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: m0-check m2-check m3-check speed-check build-check shell-check voice-check ai-check browser-check openers-check office-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
@@ -14,6 +14,15 @@ m2-check: image
 # m2-check: копия A на нём уже испорчена.
 m3-check:
 	python3 tests/m3_boot.py
+
+# Программы открываются быстро и с медленной флешки (ADR 0035). Нужны root и /dev/kvm.
+speed-check: tests/speed/target/x86_64-unknown-linux-musl/release/agos-speed
+	python3 -u tests/speed_boot.py
+
+# Собирается без root, поэтому отдельно: make speed-tool
+.PHONY: speed-tool
+speed-tool tests/speed/target/x86_64-unknown-linux-musl/release/agos-speed:
+	cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path tests/speed/Cargo.toml
 
 # Диктовка под Alpine вместе с настоящей моделью. Нужен Docker.
 voice-check:

@@ -18,11 +18,12 @@ list() {
 	with_libs /usr/lib/libEGL_mesa.so.0 /usr/lib/libgallium*.so /usr/lib/libvulkan_*.so
 	find /usr/share/fonts /usr/share/icu -type f
 	echo "нужно 1500"
-	with_libs /usr/lib/firefox-esr/libxul.so
+	with_libs /usr/lib/firefox-esr/libxul.so /usr/lib/libsoftokn3.so /usr/lib/libfreeblpriv3.so /usr/lib/libnssckbi.so
 	find /usr/lib/firefox-esr /usr/libexec/glycin-loaders /usr/lib/agos /usr/share/agos/browser /usr/share/agos/style -type f 2>/dev/null
 	with_libs /usr/libexec/glycin-loaders/*/*
 	with_libs /usr/libexec/agos/rustyfiles /usr/bin/agos-agents /usr/bin/mousepad /usr/bin/mpv
-	# Офис самый большой: только там, где памяти с запасом.
+	# Офис самый большой: после модели и только там, где памяти с запасом.
+	echo "тишина"
 	echo "нужно 4000"
 	find /usr/lib/agos-genoffice -type f
 	with_libs $(find /usr/lib/agos-genoffice -maxdepth 2 -type f -perm -100)

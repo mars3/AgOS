@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import functools
 import http.server
-import os
 import re
 import shutil
 import sys
@@ -44,12 +43,6 @@ def first_run() -> None:
         vm.login()
         time.sleep(30)
         vm.ok(f"wget -q -O /home/agos-speed http://10.0.2.2:{server.server_port}/agos-speed && chmod 755 /home/agos-speed && sync")
-        if os.environ.get("AGOS_TRY") == "1":
-            url = f"http://10.0.2.2:{server.server_port}"
-            vm.ok(f"cd /home && for f in agos-yield agos-warm agos-warm-list init-llm init-stt init-warm; do wget -q -O $f {url}/$f || break; done; chmod 755 agos-*; ls -l /home")
-            vm.ok("sh /home/agos-warm-list > /home/warm; wc -l /home/warm; grep -c libxul /home/warm")
-            vm.ok("for s in llm stt warm; do sed 's,/usr/libexec/agos-yield,/home/agos-yield,; s,/usr/libexec/agos-warm,/home/agos-warm,; s,/usr/share/agos/warm,/home/warm,' /home/init-$s > /etc/init.d/agos-$s; chmod 755 /etc/init.d/agos-$s; done; rc-update add agos-warm default")
-            vm.ok("printf '%s\\n' '127.0.0.1 agos localhost localhost.localdomain' '::1 agos localhost localhost.localdomain' > /etc/hosts; sync")
         vm.poweroff()
     server.shutdown()
 
@@ -78,20 +71,15 @@ def measure() -> list[str]:
         # Человек нажал на браузер, как только увидел экран, а модель ещё читается.
         if (took := open_app(vm, "сразу после запуска", "agos-browser")) > EARLY:
             slow.append(f"браузер сразу после запуска: {took:.1f} с")
-        for what, check in (("программы в памяти", "grep -q 'в памяти' /var/log/agos-warm.log"), ("модель готова", "su -s /bin/sh agos -c 'agos-ask '")):
+        for what, check in (("модель готова", "su -s /bin/sh agos -c 'agos-ask '"), ("программы в памяти", "grep -q 'в памяти' /var/log/agos-warm.log")):
             code, _ = vm.run(f"for i in $(seq 100); do {check} > /dev/null 2>&1 && break; sleep 2; done; {check} > /dev/null 2>&1", 240)
             print(f"{what}, код {code}, с включения:", vm.run("cut -d' ' -f1 /proc/uptime")[1].strip(), flush=True)
             if code:
                 slow.append(f"не дождались: {what}")
-        print(vm.run("cat /var/log/agos-warm.log; free -m; cat /etc/hosts")[1], flush=True)
+        print(vm.run("cat /var/log/agos-warm.log; free -m")[1], flush=True)
         for app, limit in LATE.items():
             if (took := open_app(vm, "когда всё готово", app)) > limit:
                 slow.append(f"{app}: {took:.1f} с вместо {limit}")
-        if os.environ.get("AGOS_TRY") == "1":
-            vm.ok("sync; echo 3 > /proc/sys/vm/drop_caches; sort /home/warm > /tmp/warm")
-            for app in APPS:
-                open_app(vm, "после очистки памяти", app)
-            print(vm.run("/home/agos-speed cached /usr /etc > /tmp/c; awk 'NR==FNR{a[$0]=1;next} !($NF in a)' /tmp/warm /tmp/c | sort -rn | head -70; echo; du -cLk $(grep ^/usr/lib/agos-genoffice /tmp/warm) | tail -1; du -cLk $(grep ^/ /tmp/warm) | tail -1; rc-status default", 120)[1], flush=True)
         vm.poweroff()
     return slow
 

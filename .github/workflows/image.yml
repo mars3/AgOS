@@ -99,6 +99,8 @@ jobs:
           for name in password listening screen answer files opened agents browser player office safe trust trust-volume voice scrolled alarm press; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
+      - run: rustup target add x86_64-unknown-linux-musl && make speed-tool
+      - run: sudo make speed-check
       - run: |
           sudo chown -R "$USER" build/out
           mv build/out/agos.img .
