@@ -1,7 +1,9 @@
 //! Держит `llama-server` с локальной моделью: без сети, без root, последним в очереди на память.
 //! Следит за выбором человека. Если выбранная модель не пошла, запускает встроенную (ADR 0032).
+//! Есть подходящая видеокарта: слои модели уходят на неё, сколько войдёт. Не вышло: считает процессор (ADR 0036).
 
 use agos_agent::local::{self, Computer, Running};
+use agos_agent::gpu::{self, Gpu, Tries};
 use agos_agent::{LLM_DIR, LLM_SOCKET, MODELS, aside, llm, model, peer};
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::os::unix::process::CommandExt;
@@ -9,8 +11,19 @@ use std::fs::File;
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use std::{env, fs, io, thread};
+
+/// Столько видеокарта может загружать модель. Дольше значит, что она зависла.
+const GPU_PATIENCE: Duration = Duration::from_secs(900);
+
+/// Компьютер выключают или службу останавливают.
+static ENOUGH: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn enough(_: libc::c_int) {
+    ENOUGH.store(true, Ordering::Relaxed);
+}
 
 fn main() {
     if let Err(e) = run() {
@@ -38,31 +51,60 @@ fn run() -> io::Result<()> {
     let mut note = File::create(local::RUNNING)?;
     note.set_permissions(fs::Permissions::from_mode(0o644))?;
 
+    let mut tries = Tries::open(Path::new(MODELS).with_file_name("gpu"))?;
+    let groups = gpu::groups();
+
     // Не хватит памяти: ядро закроет модель, а не экран.
     fs::write("/proc/self/oom_score_adj", "900")?;
     // SAFETY: простые вызовы без указателей. Модель уступает процессор экрану и звуку.
     unsafe {
+        libc::signal(libc::SIGTERM, enough as *const () as libc::sighandler_t);
         libc::umask(0o007);
         libc::setpriority(libc::PRIO_PROCESS as _, 0, 10);
     }
     peer::leave_network()?;
-    peer::become_user(user)?;
+    peer::become_member(user, &groups)?;
 
+    let mut card = gpu::find();
+    if let Some(g) = card.take_if(|g| tries.hopeless(&g.name)) {
+        println!("agos-llm: {} уже дважды не справилась, считает процессор", g.name);
+    }
     let mut failed = None;
     loop {
         let choice = local::choice();
         let chosen = if failed.as_ref() == Some(&choice) { None } else { chosen(&choice) };
         let fell = chosen.is_none() && !choice.is_empty();
         let (name, weights) = chosen.clone().unwrap_or_else(|| (local::BUILT_IN.into(), model.weights.clone()));
-        println!("agos-llm: {name}");
-        let mut now = Running { choice: choice.clone(), name, speed: 0.0, fell };
+        let gpu = card.as_ref().map_or(String::new(), |g| g.name.clone());
+        println!("agos-llm: {name}, считает {}", if gpu.is_empty() { "процессор" } else { &gpu });
+        let mut now = Running { choice: choice.clone(), name, speed: 0.0, fell, gpu };
         tell(&mut note, &now);
         let _ = fs::remove_file(LLM_SOCKET);
-        let mut server = serve(&weights)?;
-        let mut asleep = true;
+        if card.is_some() {
+            // Драйвер может уронить и весь компьютер, поэтому попытка записана до запуска.
+            tries.begin(&now.gpu);
+        }
+        let mut server = serve(&weights, card.as_ref())?;
+        let (mut asleep, start) = (true, Instant::now());
         loop {
             thread::sleep(Duration::from_secs(1));
+            if ENOUGH.load(Ordering::Relaxed) {
+                // Остановили человек или система, карта не виновата.
+                if card.is_some() {
+                    tries.forget();
+                }
+                return stop(&mut server);
+            }
+            let stuck = asleep && card.is_some() && start.elapsed() > GPU_PATIENCE;
+            if stuck {
+                stop(&mut server)?;
+            }
             if let Some(how) = server.try_wait()? {
+                // Сначала виновата видеокарта: та же модель пробуется на процессоре.
+                if card.take().is_some() {
+                    println!("agos-llm: {} на видеокарте {} не работает ({how}), считает процессор", now.name, now.gpu);
+                    break;
+                }
                 // Встроенную поднимет заново OpenRC, он же считает попытки.
                 if chosen.is_none() {
                     return Err(io::Error::other(format!("llama-server остановился: {how}")));
@@ -71,17 +113,25 @@ fn run() -> io::Result<()> {
                 failed = Some(choice);
                 break;
             }
-            if local::choice() != choice {
+            // Выбор тот же, но модель только сейчас докачалась в память.
+            let came = chosen.is_none() && failed.as_ref() != Some(&choice) && self::chosen(&choice).is_some();
+            if local::choice() != choice || came {
                 failed = None;
+                if card.is_some() {
+                    tries.forget();
+                }
                 stop(&mut server)?;
                 break;
             }
             if asleep && llm::ready(Path::new(LLM_SOCKET)) {
                 asleep = false;
-                // Встроенную не мерим: первый вопрос после включения не должен ждать.
-                if chosen.is_some() {
+                // Встроенную на процессоре не мерим: первый вопрос после включения не должен ждать.
+                if chosen.is_some() || card.is_some() {
                     now.speed = llm::speed(Path::new(LLM_SOCKET)).unwrap_or(0.0);
                     tell(&mut note, &now);
+                }
+                if card.is_some() && now.speed > 0.0 {
+                    tries.forget();
                 }
             }
         }
@@ -91,7 +141,8 @@ fn run() -> io::Result<()> {
 /// Выбранная модель, если она скачана целиком и ей хватит памяти.
 fn chosen(id: &str) -> Option<(String, PathBuf)> {
     let m = local::catalog().into_iter().find(|m| m.id == id)?;
-    (local::ready(&m) && Computer::look().fits(&m)).then(|| (m.name.clone(), local::weights(&m)))
+    let weights = local::weights(&m).filter(|_| Computer::look().fits(&m))?;
+    Some((m.name, weights))
 }
 
 fn tell(note: &mut File, what: &Running) {
@@ -106,19 +157,27 @@ fn stop(server: &mut Child) -> io::Result<()> {
     server.wait().map(drop)
 }
 
-fn serve(weights: &Path) -> io::Result<Child> {
+fn serve(weights: &Path, card: Option<&Gpu>) -> io::Result<Child> {
+    let computer = Computer::look();
+    // Прошлые разговоры в памяти: вернуться к ним можно без повторного чтения.
+    let kept = if computer.ram_mb >= 15000 { "2048" } else { "0" };
     let mut c = Command::new("/usr/bin/llama-server");
     c.env_clear()
         .env("HOME", "/var/empty")
         .arg("--model")
         .arg(weights)
         .args(["--host", LLM_SOCKET])
-        // Один разговор и короткое окно: память не растёт со временем.
-        .args(["--parallel", "1", "--ctx-size", "4096", "--cache-ram", "0", "--ctx-checkpoints", "4"])
-        // Веса целиком в памяти, а не читаются с флешки по мере надобности.
-        .args(["--load-mode", "none", "--device", "none"])
+        // Один разговор и окно известного размера: память не растёт со временем.
+        .args(["--parallel", "1", "--ctx-size", &computer.context().to_string(), "--cache-ram", kept, "--ctx-checkpoints", "4"])
+        // Веса целиком в памяти, а не читаются с флешки по мере надобности. Если файл и так в памяти, копия не нужна.
+        .args(["--load-mode", if weights.starts_with(local::MEMORY) { "mmap" } else { "none" }])
         .args(["--reasoning", "off", "--offline", "--no-ui", "--no-slots"])
         .current_dir("/");
+    match card {
+        // Сколько слоёв войдёт, движок считает сам. Экрану на той же карте остаётся 400 МиБ.
+        Some(g) => c.args(["--device", &g.id, "--gpu-layers", "auto", "--fit", "on", "--fit-target", "400"]),
+        None => c.args(["--device", "none"]),
+    };
     // SAFETY: между fork и exec один простой вызов. Служба остановилась: модель уходит вместе с ней.
     unsafe {
         c.pre_exec(|| {

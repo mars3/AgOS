@@ -1,6 +1,6 @@
 //! Запуск официальных программ Claude Code и Codex (ADR 0031).
 //!
-//! `run АГЕНТ [game | crash НОМЕР]` в окне терминала: ставит программу, если её нет, и открывает в песочнице.
+//! `run АГЕНТ [new | game | crash НОМЕР]` в окне терминала: ставит программу, если её нет, помогает войти и открывает в песочнице.
 //! `limits АГЕНТ`: узнать пределы подписки у Codex. `install ПРОГРАММА`: только поставить.
 //! `exec АГЕНТ СЛОВА`: то же без окна, для проверки.
 //! Внутри песочницы: `told` перед каждой командой пишет в журнал, `status` для строки состояния Claude Code и `browse АДРЕС` вместо браузера.
@@ -279,7 +279,27 @@ fn line(question: &str) -> Result<String> {
     Ok(said.trim().to_string())
 }
 
+/// Вход делает сама программа своей командой. AgOS узнаёт от неё только «да» или «нет».
+fn signed_in(a: &Account, program: &Path) -> bool {
+    let ask: &[&str] = if a.kind.id == "claude" { &["auth", "status"] } else { &["login", "status"] };
+    let mut c = Command::new("timeout");
+    c.args(["20", "bwrap"]).args(sandbox(a, program, None)).args(ask).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c.status().is_ok_and(|s| s.success())
+}
+
+fn sign_in(a: &Account, program: &Path, links: &Path) {
+    println!("\nОстался вход. Сейчас откроется браузер.");
+    println!("  1. Войдите в аккаунт {} с подпиской ({}) и разрешите доступ.", a.kind.company, a.kind.plans);
+    println!("  2. Вернитесь в это окно. Если браузер показал код, вставьте его сюда: Ctrl+Shift+V.\n");
+    let ask: &[&str] = if a.kind.id == "claude" { &["auth", "login"] } else { &["login"] };
+    let end = Command::new("bwrap").args(sandbox(a, program, Some(links))).args(ask).status();
+    if !end.is_ok_and(|s| s.success()) {
+        println!("\nВход не завершён. {} сейчас откроется и предложит войти ещё раз.", a.kind.name);
+    }
+}
+
 fn run(a: &Account, task: &[String]) -> Result<()> {
+    let agreed = task == ["new"];
     let task = match task {
         [t] if t == "game" => Some(format!("Сделай игру по навыку agos-game: {}", line("Какую игру сделать? ")?)),
         [t, id] if t == "crash" => {
@@ -289,6 +309,7 @@ fn run(a: &Account, task: &[String]) -> Result<()> {
             Some(c.question())
         }
         [] => None,
+        _ if agreed => None,
         _ => return fail("непонятная просьба"),
     };
     let program = match installed(a.kind.id) {
@@ -297,9 +318,13 @@ fn run(a: &Account, task: &[String]) -> Result<()> {
             p
         }
         None => {
-            println!("{} в AgOS не входит: это программа {}, условия её: {}", a.kind.name, a.kind.company, a.kind.terms);
-            println!("Подойдёт подписка {} или ключ API. Вход откроется в самой программе.\n", a.kind.plans);
-            line("Скачать около 170 МБ с сайта npmjs.org? На диске займёт около 500 МБ. Enter: да. ")?;
+            if agreed {
+                println!("Скачиваю {} с сайта npmjs.org, около 170 МБ.\n", a.kind.name);
+            } else {
+                println!("{} в AgOS не входит: это программа {}, условия её: {}", a.kind.name, a.kind.company, a.kind.terms);
+                println!("Подойдёт подписка {} или ключ API. Вход откроется в самой программе.\n", a.kind.plans);
+                line("Скачать около 170 МБ с сайта npmjs.org? На диске займёт около 500 МБ. Enter: да. ")?;
+            }
             install(a.kind.id, true)?
         }
     };
@@ -308,6 +333,9 @@ fn run(a: &Account, task: &[String]) -> Result<()> {
     let links = run.join(format!("agos-code-{}", std::process::id()));
     fs::DirBuilder::new().mode(0o700).create(&links)?;
     serve_links(&links)?;
+    if !signed_in(a, &program) {
+        sign_in(a, &program, &links);
+    }
     let end = Command::new("bwrap").args(sandbox(a, &program, Some(&links))).args(options(a.kind.id, task.as_deref())).status();
     let _ = fs::remove_dir_all(&links);
     if a.kind.id == "codex" {
@@ -442,7 +470,7 @@ fn go(words: &[String]) -> Result<()> {
         [w, kind] if w == "install" && code::KINDS.iter().any(|k| k.id == kind) => install(kind, true).map(|p| println!("{}", p.display())),
         [w] if w == "status" => status(),
         [w, url] if w == "browse" => browse(url),
-        _ => fail("agos-code run АГЕНТ [game | crash НОМЕР] | limits АГЕНТ | install claude|codex"),
+        _ => fail("agos-code run АГЕНТ [new | game | crash НОМЕР] | limits АГЕНТ | install claude|codex"),
     }
 }
 

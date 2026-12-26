@@ -21,7 +21,7 @@ use iced::{Alignment, Color, Element, Length, Size, Subscription, Task, border, 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
-use talk::cloud::{Agent, Ask, MAX_AGENTS, Reply};
+use talk::cloud::{Agent, Ask, Reply};
 use talk::{Bot, OWN, Piece, Round};
 
 const LINE: &str = "line";
@@ -179,8 +179,8 @@ impl App {
             Message::Agents(Ok(_)) => {}
             Message::Agents(Err(why)) => {
                 self.trouble = Some(why);
-                // Правилам и своей модели служба внешних ИИ не нужна.
-                if let Some(show) = self.wanted.take_if(|s| matches!(s, Show::Rules | Show::Model)) {
+                // Правилам, своей модели и входу по подписке служба внешних ИИ не нужна.
+                if let Some(show) = self.wanted.take_if(|s| matches!(s, Show::Rules | Show::Model | Show::Connect)) {
                     return self.show(show);
                 }
             }
@@ -299,8 +299,8 @@ impl App {
                 return match c.update(m, &self.agents) {
                     connect::Next::Stay(task) => task.map(Message::Connecting),
                     connect::Next::Added(agents) => self.update(Message::Agents(Ok(Reply::Agents(agents)))),
-                    connect::Next::Account(a) => {
-                        a.open(code::Task::Talk);
+                    connect::Next::Account(a, new) => {
+                        a.open(if new { code::Task::New } else { code::Task::Talk });
                         (self.connect, self.accounts) = (None, code::accounts());
                         self.main = agents::main_agent(&self.agents);
                         Task::none()
@@ -385,15 +385,17 @@ impl App {
         if let Some(why) = &self.trouble {
             list = list.push(container(text(why).size(SMALL).color(RED)).padding(8));
         }
-        let more = self.connect.is_none() && self.trouble.is_none() && self.agents.len() < MAX_AGENTS;
-        let add = row![icon("plus", 20.0, TEXT), label("Подключить ИИ")].spacing(10).align_y(Alignment::Center);
+        let more = self.connect.is_none();
+        // Пока никто не подключён, это главная кнопка.
+        let first = self.agents.is_empty() && self.accounts.is_empty();
+        let add = row![icon("plus", 20.0, if first { ui::BG } else { TEXT }), label("Подключить ИИ")].spacing(10).align_y(Alignment::Center);
         let tools = row![icon("cable", 20.0, TEXT), label("Серверы MCP")].spacing(10).align_y(Alignment::Center);
         let shared = row![icon("document", 20.0, TEXT), label("Правила и навыки")].spacing(10).align_y(Alignment::Center);
         let model = row![icon("download", 20.0, TEXT), label("Локальная модель")].spacing(10).align_y(Alignment::Center);
         let fresh = row![icon("reload", 20.0, TEXT), label("Новый разговор")].spacing(10).align_y(Alignment::Center);
         let side = column![
             scrollable(container(list).padding(iced::Padding::ZERO.right(12))).direction(thin()).height(Length::Fill),
-            press(add, Look::Glass, more.then_some(Message::Connect)).width(Length::Fill),
+            press(add, if first { Look::Accent } else { Look::Glass }, more.then_some(Message::Connect)).width(Length::Fill),
             press(tools, Look::Glass, (self.servers.is_none() && self.trouble.is_none()).then_some(Message::Servers)).width(Length::Fill),
             press(shared, Look::Glass, self.rules.is_none().then_some(Message::Rules)).width(Length::Fill),
             press(model, Look::Glass, self.local.is_none().then_some(Message::Local)).width(Length::Fill),

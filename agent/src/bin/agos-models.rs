@@ -2,8 +2,9 @@
 //!
 //! Сеть есть, root нет. Качает только то, что записано в списке из образа, и сверяет sha256:
 //! подменённый или битый файл до `agos-llm` не дойдёт.
+//! На диске нет места, а памяти много: модель живёт в памяти и после включения качается заново (ADR 0036).
 
-use agos_agent::local::{self, Ask, Computer, EXTRA, Loading, Model, SOCKET, View};
+use agos_agent::local::{self, Ask, Computer, EXTRA, Loading, MEMORY, Model, SOCKET, View};
 use agos_control::{peer, start, wire};
 use std::ffi::CString;
 use std::fs::{self, Permissions};
@@ -19,6 +20,8 @@ use std::time::Duration;
 
 /// Столько места остаётся на диске под всё остальное.
 const SPARE: u64 = 2 << 30;
+/// Сколько раз после включения ждать интернета, по минуте.
+const PATIENCE: usize = 30;
 
 #[derive(Default)]
 struct Job {
@@ -38,8 +41,14 @@ struct Models {
     state: Mutex<State>,
 }
 
-fn partial(m: &Model) -> PathBuf {
-    local::weights(m).with_extension("partial")
+fn partial(home: &str, m: &Model) -> PathBuf {
+    local::place(home, m).with_extension("partial")
+}
+
+/// Куда качать. На диске модель останется навсегда, поэтому он первый.
+fn home(m: &Model) -> Option<&'static str> {
+    let disk = free() + len(&partial(EXTRA, m)) >= m.size_bytes + SPARE;
+    if disk { Some(EXTRA) } else { Computer::look().holds(m).then_some(MEMORY) }
 }
 
 fn len(path: &Path) -> u64 {
@@ -74,11 +83,15 @@ impl Models {
     fn view(&self) -> View {
         let computer = Computer { free_mb: free() >> 20, ..Computer::look() };
         let state = self.state();
-        let loading = state.job.as_ref().and_then(|j| self.find(&j.id).ok()).map(|m| Loading { id: m.id.clone(), got: len(&partial(m)) });
+        let loading = state.job.as_ref().and_then(|j| self.find(&j.id).ok()).map(|m| Loading { id: m.id.clone(), got: [EXTRA, MEMORY].map(|h| len(&partial(h, m))).into_iter().max().unwrap_or(0) });
+        let possible: Vec<Model> = self.all.iter().filter(|m| local::ready(m) || home(m).is_some()).cloned().collect();
+        let in_memory = |m: &&Model| local::weights(m).map_or(home(m) == Some(MEMORY), |w| w.starts_with(MEMORY));
         View {
-            best: computer.best(&self.all).map_or(String::new(), |m| m.id.clone()),
+            best: computer.best(&possible).map_or(String::new(), |m| m.id.clone()),
             computer,
             ready: self.all.iter().filter(|m| local::ready(m)).map(|m| m.id.clone()).collect(),
+            memory: self.all.iter().filter(in_memory).map(|m| m.id.clone()).collect(),
+            homeless: self.all.iter().filter(|m| !possible.contains(m)).map(|m| m.id.clone()).collect(),
             models: self.all.clone(),
             choice: local::choice(),
             running: local::running(),
@@ -106,8 +119,7 @@ impl Models {
                 if local::choice() == id {
                     saved(choose(""))?;
                 }
-                let dir = Path::new(EXTRA).join(&m.id);
-                if dir.exists() {
+                for dir in [EXTRA, MEMORY].map(|home| Path::new(home).join(&m.id)).iter().filter(|d| d.exists()) {
                     fs::remove_dir_all(dir).map_err(|e| format!("Не удалилось: {e}"))?;
                 }
             }
@@ -133,16 +145,16 @@ impl Models {
                 if state.job.is_some() {
                     return Err("Одна модель уже скачивается".into());
                 }
-                let need = m.size_bytes.saturating_sub(len(&partial(&m))) + SPARE;
-                if free() < need {
-                    return Err(format!("Не хватает места: нужно ещё {} ГБ", (need - free()).div_ceil(1 << 30)));
-                }
+                let Some(home) = home(&m) else {
+                    let need = (m.size_bytes + SPARE).saturating_sub(len(&partial(EXTRA, &m)) + free());
+                    return Err(format!("Не хватает места: нужно ещё {} ГБ", need.div_ceil(1 << 30)));
+                };
                 state.job = Some(Job { id, ..Job::default() });
                 state.trouble.clear();
                 drop(state);
                 let me = self.clone();
                 thread::spawn(move || {
-                    let end = me.load(&m);
+                    let end = me.load(home, &m);
                     let mut state = me.state();
                     let stopped = state.job.take().is_some_and(|j| j.stop);
                     if let (Err(why), false) = (end, stopped) {
@@ -158,8 +170,8 @@ impl Models {
     }
 
     /// Скачивает недостающее, сверяет сумму и включает модель.
-    fn load(&self, m: &Model) -> std::result::Result<(), String> {
-        let to = partial(m);
+    fn load(&self, home: &str, m: &Model) -> std::result::Result<(), String> {
+        let to = partial(home, m);
         let dir = to.parent().ok_or("нет папки")?;
         fs::create_dir_all(dir).and_then(|()| fs::set_permissions(dir, Permissions::from_mode(0o755))).map_err(|e| e.to_string())?;
         if len(&to) > m.size_bytes {
@@ -211,7 +223,26 @@ impl Models {
         if self.state().job.as_ref().is_some_and(|j| j.stop) {
             return Err("остановлено".into());
         }
-        fs::set_permissions(&to, Permissions::from_mode(0o644)).and_then(|()| fs::rename(&to, local::weights(m))).and_then(|()| choose(&m.id)).map_err(|e| format!("Не записалось: {e}"))
+        fs::set_permissions(&to, Permissions::from_mode(0o644)).and_then(|()| fs::rename(&to, local::place(home, m))).and_then(|()| choose(&m.id)).map_err(|e| format!("Не записалось: {e}"))
+    }
+
+    /// Выбранная модель жила в памяти, и её стёрло выключение: скачиваем снова, пока человек не остановит.
+    fn restore(self: &Arc<Self>) {
+        let id = local::choice();
+        for _ in 0..PATIENCE {
+            let lost = self.find(&id).is_ok_and(|m| !local::ready(m) && home(m) == Some(MEMORY));
+            if !lost || local::choice() != id || self.act(Ask::Get { id: id.clone() }).is_err() {
+                return;
+            }
+            while self.state().job.is_some() {
+                thread::sleep(Duration::from_secs(1));
+            }
+            // Без ошибки не скачалось: человек нажал «Остановить».
+            if self.state().trouble.is_empty() {
+                return;
+            }
+            thread::sleep(Duration::from_secs(60));
+        }
     }
 
     fn answer(self: &Arc<Self>, s: UnixStream) -> Result<()> {
@@ -238,6 +269,8 @@ fn run() -> Result<()> {
     let door = start::listen(SOCKET, me, human)?;
     peer::become_user(me)?;
     let models = Arc::new(Models { all: local::catalog(), state: Mutex::default() });
+    let again = models.clone();
+    thread::spawn(move || again.restore());
     for s in door.incoming() {
         let s = s?;
         if peer::uid_of(&s)? != human.uid {

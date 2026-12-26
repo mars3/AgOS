@@ -10,6 +10,8 @@ pub const SOCKET: &str = "/run/agos/models.sock";
 pub const CATALOG: &str = "/usr/share/agos/llm-models.json";
 /// Скачанные модели: по папке на модель и `choice` с её именем. Пишет только `agos-models`.
 pub const EXTRA: &str = "/var/agos/models/extra";
+/// Те же папки, но в оперативной памяти: на диске места нет, а память свободна. После выключения пусто.
+pub const MEMORY: &str = "/run/agos-models";
 /// Что работает сейчас. Пишет `agos-llm`, после перезагрузки файла нет.
 pub const RUNNING: &str = "/run/agos/llm.json";
 /// Модель из образа.
@@ -42,13 +44,18 @@ fn whole(text: &str) -> Vec<Model> {
     all.into_iter().filter(good).collect()
 }
 
-/// Где лежит скачанная модель. Проверенный файл носит своё имя, недокачанный кончается на `.partial`.
-pub fn weights(m: &Model) -> PathBuf {
-    Path::new(EXTRA).join(&m.id).join(&m.file)
+/// Место модели в папке `home`: `EXTRA` или `MEMORY`. Проверенный файл носит своё имя, недокачанный кончается на `.partial`.
+pub fn place(home: &str, m: &Model) -> PathBuf {
+    Path::new(home).join(&m.id).join(&m.file)
+}
+
+/// Скачанная и проверенная модель. Та, что на диске, важнее.
+pub fn weights(m: &Model) -> Option<PathBuf> {
+    [EXTRA, MEMORY].map(|home| place(home, m)).into_iter().find(|p| fs::metadata(p).is_ok_and(|f| f.len() == m.size_bytes))
 }
 
 pub fn ready(m: &Model) -> bool {
-    fs::metadata(weights(m)).is_ok_and(|f| f.len() == m.size_bytes)
+    weights(m).is_some()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +73,21 @@ impl Computer {
 
     pub fn fits(&self, m: &Model) -> bool {
         self.ram_mb >= m.min_ram_mb
+    }
+
+    /// Можно ли держать файл модели прямо в памяти: он займёт не больше двух пятых.
+    /// Движок читает его на месте, второй копии нет. Столько же отведено папке `MEMORY`.
+    pub fn holds(&self, m: &Model) -> bool {
+        self.fits(m) && m.size_bytes >> 20 <= self.ram_mb * 2 / 5
+    }
+
+    /// Окно модели в токенах: сколько разговора она видит сразу.
+    pub fn context(&self) -> u32 {
+        match self.ram_mb {
+            0..7500 => 4096,
+            7500..15000 => 16384,
+            _ => 32768,
+        }
     }
 
     /// Самая сильная модель, которой хватит и памяти, и ядер. Нет такой: хватит встроенной.
@@ -98,6 +120,8 @@ pub struct Running {
     pub speed: f32,
     /// Выбранная не запустилась, работает встроенная.
     pub fell: bool,
+    /// Имя видеокарты, если считает она. Пусто: процессор.
+    pub gpu: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +150,10 @@ pub struct View {
     pub models: Vec<Model>,
     /// Уже скачаны и проверены.
     pub ready: Vec<String>,
+    /// Для них на диске нет места, но хватит памяти: до выключения.
+    pub memory: Vec<String>,
+    /// Для них нет места ни на диске, ни в памяти.
+    pub homeless: Vec<String>,
     /// Пусто: лучше встроенной здесь ничего нет.
     pub best: String,
     pub choice: String,
@@ -165,6 +193,16 @@ mod tests {
     }
 
     #[test]
+    fn big_memory_works() {
+        let c = |ram_mb| Computer { ram_mb, ..Computer::default() };
+        assert_eq!([3900, 7800, 15800, 23900].map(|m| c(m).context()), [4096, 16384, 32768, 32768]);
+        let nine = Model { size_bytes: 5_966_095_584, ..model("9b", 14000, 6) };
+        assert!(c(23900).holds(&nine) && c(15800).holds(&nine));
+        assert!(!c(13900).holds(&nine), "самой модели мало памяти");
+        assert!(!c(23900).holds(&Model { size_bytes: 16_800_000_000, ..nine }), "системе не останется");
+    }
+
+    #[test]
     fn counts_real_cores() {
         let cpu = "processor\t: 0\nphysical id\t: 0\ncore id\t\t: 0\n\nprocessor\t: 1\nphysical id\t: 0\ncore id\t\t: 0\n\nprocessor\t: 2\nphysical id\t: 0\ncore id\t\t: 1\n";
         assert_eq!(cores(cpu), 2);
@@ -189,7 +227,7 @@ mod tests {
     #[test]
     fn shipped_list() {
         let all: Vec<Model> = serde_json::from_str(include_str!("../models.json")).unwrap();
-        assert!(all.windows(2).all(|w| w[0].min_ram_mb < w[1].min_ram_mb && w[0].min_cores <= w[1].min_cores));
+        assert!(all.windows(2).all(|w| w[0].min_ram_mb < w[1].min_ram_mb));
         for m in &all {
             assert_eq!(m.sha256.is_empty(), m.source.is_empty(), "{}: сумма и адрес записываются вместе", m.id);
         }

@@ -13,6 +13,7 @@
 
 pub mod aside;
 pub mod instant;
+pub mod gpu;
 pub mod llm;
 pub mod local;
 pub mod mcp;

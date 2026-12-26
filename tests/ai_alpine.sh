@@ -223,6 +223,10 @@ grep VmHWM "/proc/$pid/status"
 # Вопросов в журнале движка быть не должно.
 if grep -q -e 'ремонт' -e 'маме' /tmp/llm.log; then echo "вопрос попал в журнал"; exit 1; fi
 
+echo "=== движок понимает слова для видеокарты (ADR 0036)"
+llama-server --gpu-layers auto --fit on --fit-target 400 --cache-ram 2048 --load-mode mmap --list-devices
+grep -q 'считает процессор' /tmp/llm.log
+
 echo "=== смена модели"
 python3 -I /repo/tests/models_list.py > /usr/share/agos/llm-models.json
 /usr/libexec/agos-models > /tmp/models.log 2>&1 &

@@ -3,10 +3,10 @@
 use crate::talk::cloud::{Agent, Ask, MAX_NAME, Reply};
 use crate::talk::vendors::{self, VENDORS};
 use crate::{manage, thin};
-use agos_shell::ui::{self, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, icon, label, press, small, title};
+use agos_shell::ui::{self, ACCENT, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, icon, label, press, small, title};
 use agos_shell::code::{self, Account, KINDS, Kind};
 use iced::widget::{Space, column, container, operation, row, scrollable, text, text_input};
-use iced::{Alignment, Element, Length, Task};
+use iced::{Alignment, Color, Element, Length, Task, border};
 use std::process::{Command, Stdio};
 
 const FIRST: &str = "first";
@@ -30,8 +30,6 @@ enum Step {
     Vendor,
     /// Ключ сервиса из списка. `None`: другой сервис по адресу.
     Key(Option<&'static str>),
-    /// Официальная программа: имя аккаунта.
-    Account(&'static Kind),
     Model { link: String, models: Vec<String>, picked: Option<String> },
 }
 
@@ -39,7 +37,9 @@ enum Step {
 pub enum Message {
     Back,
     Vendor(&'static str),
+    /// Официальная программа: новый аккаунт и сразу вход.
     Account(&'static Kind),
+    Open(Account),
     Other,
     /// Ещё одна модель по ключу, который уже есть.
     Link(String),
@@ -57,7 +57,8 @@ pub enum Message {
 pub enum Next {
     Stay(Task<Message>),
     Added(Vec<Agent>),
-    Account(Account),
+    /// Открыть окно агента. `true`: он только что подключён.
+    Account(Account, bool),
     Close,
 }
 
@@ -74,6 +75,33 @@ fn free_name(link: &str, model: &str, agents: &[Agent]) -> String {
     let taken = |n: &str| agents.iter().any(|a| a.name.to_lowercase() == n.to_lowercase());
     let numbered = (2..).map(|i| format!("{} {i}", short.chars().take(MAX_NAME - 3).collect::<String>()));
     service.map(cut).into_iter().chain([cut(short)]).chain(numbered).find(|n| !taken(n)).expect("чисел хватит")
+}
+
+fn model_name(model: &str) -> &str {
+    model.split_once('/').map_or(model, |(_, m)| m)
+}
+
+/// Обычная модель сервиса, чтобы не выбирать из десятков: свежая из главной линейки.
+/// Сервис переименовал её или линейки нет: человек выбирает сам, как раньше.
+fn usual(link: &str, models: &[String]) -> Option<String> {
+    let line = match link {
+        "openai" => "gpt-",
+        "anthropic" => "claude-sonnet-",
+        "google" => "gemini-",
+        "xai" => "grok-",
+        "deepseek" => "deepseek-",
+        "moonshot" => "kimi-",
+        "mistral" => "mistral-large",
+        _ => return None,
+    };
+    const SPECIAL: [&str; 17] = ["mini", "nano", "lite", "embed", "tts", "image", "audio", "vision", "realtime", "search", "code", "instruct", "live", "turbo", "transcribe", "preview", "robotics"];
+    // Числа с начала имени: 5.4 новее 5.1. Дата выпуска в конце не считается.
+    let version = |m: &str| m.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).map_while(|n| n.parse::<u32>().ok().filter(|n| *n < 100)).collect::<Vec<_>>();
+    let fit = models.iter().filter(|m| {
+        let name = model_name(m);
+        name.starts_with(line) && !name.split('-').any(|part| SPECIAL.iter().any(|w| part.starts_with(w)))
+    });
+    fit.max_by_key(|m| (version(model_name(m)), std::cmp::Reverse(m.len()))).cloned()
 }
 
 fn field<'a>(hint: &'a str, value: &'a str) -> text_input::TextInput<'a, Message> {
@@ -99,10 +127,14 @@ impl Connect {
                 return Next::Stay(operation::focus(FIRST));
             }
             Message::Account(kind) => {
-                self.name = code::free_name(kind, &code::accounts());
-                self.step = Step::Account(kind);
-                return Next::Stay(operation::focus(FIRST));
+                // Имя придумываем сами: второй аккаунт бывает редко, а вопрос остановил бы каждого.
+                let a = Account { kind, name: code::free_name(kind, &code::accounts()) };
+                match a.create() {
+                    Ok(()) => return Next::Account(a, true),
+                    Err(e) => self.error = Some(format!("Папка аккаунта не создалась: {e}")),
+                }
             }
+            Message::Open(a) => return Next::Account(a, false),
             Message::Other => {
                 self.step = Step::Key(None);
                 return Next::Stay(operation::focus(FIRST));
@@ -130,7 +162,11 @@ impl Connect {
                 self.busy = false;
                 match reply {
                     Ok(Reply::Models { link, models }) => {
-                        self.step = Step::Model { link, models, picked: None };
+                        let picked = usual(&link, &models);
+                        if let Some(m) = &picked {
+                            self.name = free_name(&link, model_name(m), agents);
+                        }
+                        self.step = Step::Model { link, models, picked };
                         return Next::Stay(operation::focus(FIRST));
                     }
                     Ok(Reply::Agents(agents)) => return Next::Added(agents),
@@ -141,25 +177,12 @@ impl Connect {
             Message::Filter(filter) => self.filter = filter,
             Message::Pick(model) => {
                 if let Step::Model { link, picked, .. } = &mut self.step {
-                    self.name = free_name(link, model.split_once('/').map_or(&model, |(_, m)| m), agents);
+                    self.name = free_name(link, model_name(&model), agents);
                     *picked = Some(model);
                 }
             }
             Message::Name(name) => self.name = name.chars().take(MAX_NAME).collect(),
             Message::Add => {
-                if let Step::Account(kind) = self.step {
-                    let a = Account { kind, name: self.name.trim().into() };
-                    if !code::good_name(&a.name) {
-                        self.error = Some("В имени подойдут буквы, цифры, пробел, точка, дефис и подчёркивание".into());
-                    } else if a.exists() {
-                        self.error = Some("Аккаунт с таким именем уже есть".into());
-                    } else if let Err(e) = a.create() {
-                        self.error = Some(format!("Папка аккаунта не создалась: {e}"));
-                    } else {
-                        return Next::Account(a);
-                    }
-                    return Next::Stay(Task::none());
-                }
                 if let Step::Model { picked: Some(model), .. } = &self.step {
                     let ask = Ask::Add { name: self.name.clone(), model: model.clone() };
                     return self.go(ask);
@@ -173,7 +196,6 @@ impl Connect {
         let (name, inside): (String, Element<_>) = match &self.step {
             Step::Vendor => ("Подключить ИИ".into(), self.vendors(agents)),
             Step::Key(Some(id)) => (format!("Ключ {}", service(id)), self.key(Some(id))),
-            Step::Account(kind) => (kind.name.into(), self.account(kind)),
             Step::Key(None) => ("Другой сервис".into(), self.key(None)),
             Step::Model { link, models, picked } => (format!("Модель {}", service(link)), self.models(link, models, picked.as_deref())),
         };
@@ -201,8 +223,6 @@ impl Connect {
         mine.dedup();
         let mine = mine.into_iter().map(|l| tile(l, "Ключ уже есть", Message::Link(l.into())));
         let mut tiles: Vec<_> = known.chain(mine).chain([tile("Другой сервис", "По адресу, как у OpenAI", Message::Other)]).map(Element::from).collect();
-        let own = KINDS.iter().map(|k| tile(k.name, k.plans, Message::Account(k)).into());
-        let own = row(own.chain([Space::new().width(Length::Fill).into()])).spacing(12);
         let mut rows = column![].spacing(12);
         while !tiles.is_empty() {
             let n = tiles.len().min(3);
@@ -212,23 +232,13 @@ impl Connect {
             }
             rows = rows.push(line);
         }
-        let subscription = column![title("По подписке"), small("Официальные программы сервисов. Работают в своём окне, пределы подписки видны в панели агентов.")].spacing(4);
+        let accounts = code::accounts();
+        let own = row(KINDS.iter().map(|k| program(k, accounts.iter().find(|a| a.kind == k)))).spacing(12);
+        let subscription = column![title("По подписке"), small("Ключ не нужен. Нажмите кнопку, и AgOS скачает официальную программу и откроет вход в браузере.")].spacing(4);
+        let terms = KINDS.iter().map(|k| press(text(format!("Условия {}", k.company)).size(SMALL), Look::Row { selected: false }, Some(Message::Keys(k.terms))).padding([6, 8]).into());
+        let agree = column![small("Программы скачиваются с npmjs.org, каждая около 170 МБ, на диске около 500. Нажимая кнопку, вы принимаете условия производителя."), row(terms).spacing(4)].spacing(2);
         let note = column![title("По ключу"), small("Ключ API выдаёт сам сервис, обычно за отдельную плату. Подписка его не заменяет.")].spacing(4);
-        scrollable(column![subscription, own, note, rows].spacing(18).padding(iced::Padding::ZERO.right(14))).direction(thin()).into()
-    }
-
-    fn account(&self, kind: &'static Kind) -> Element<'_, Message> {
-        let terms = row![icon("browser", 20.0, TEXT), label("Условия сервиса")].spacing(10).align_y(Alignment::Center);
-        let ready = !self.name.trim().is_empty();
-        column![
-            small(format!("Подойдёт подписка {} или ключ API. {} это программа {}. В AgOS она не входит и скачается из официального выпуска в каталоге npm, когда вы согласитесь.", kind.plans, kind.name, kind.company)),
-            small("Как назвать аккаунт? Их может быть несколько, у каждого свой вход, настройки и история."),
-            field("Имя", &self.name).id(FIRST).on_input(Message::Name).on_submit(Message::Add),
-            row![press(label("Продолжить"), Look::Accent, ready.then_some(Message::Add)), press(terms, Look::Glass, Some(Message::Keys(kind.terms)))].spacing(12),
-            small("Агент откроется в своём окне и видит только папку «Агенты» и интернет. Вход вы делаете в самой программе."),
-        ]
-        .spacing(16)
-        .into()
+        scrollable(column![subscription, own, agree, note, rows].spacing(18).padding(iced::Padding::ZERO.right(14))).direction(thin()).into()
     }
 
     fn key(&self, vendor: Option<&'static str>) -> Element<'_, Message> {
@@ -280,6 +290,21 @@ impl Connect {
     }
 }
 
+/// Claude Code или Codex: одна кнопка до входа.
+fn program<'a>(kind: &'static Kind, have: Option<&Account>) -> Element<'a, Message> {
+    let button = |words: &'static str, look, m| press(label(words), look, Some(m)).padding([12, 18]);
+    let buttons = match have {
+        Some(a) => row![button("Открыть", Look::Accent, Message::Open(a.clone())), button("Ещё аккаунт", Look::Glass, Message::Account(kind))],
+        None => row![button(if code::installed(kind) { "Войти" } else { "Установить и войти" }, Look::Accent, Message::Account(kind))],
+    };
+    let words = column![text(kind.name).size(BIG).font(LIGHT).color(TEXT), small(format!("Для подписки {}", kind.plans))].spacing(4);
+    container(column![words, buttons.spacing(8)].spacing(16))
+        .padding(18)
+        .width(Length::Fill)
+        .style(|_| container::Style { background: Some(Color { a: 0.05, ..Color::WHITE }.into()), border: border::rounded(14).width(1).color(Color { a: 0.5, ..ACCENT }), ..container::Style::default() })
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,6 +317,16 @@ mod tests {
         assert_eq!(free_name("openai", "gpt", &[a("ChatGPT"), a("gpt")]), "gpt 2");
         assert_eq!(free_name("openrouter", "meta/llama:free", &[]), "llama:free");
         assert_eq!(free_name("my-host", &"м".repeat(50), &[]).chars().count(), MAX_NAME);
+    }
+
+    #[test]
+    fn usual_model_is_fresh_and_general() {
+        let pick = |link: &str, all: &[&str]| usual(link, &all.iter().map(|m| format!("{link}/{m}")).collect::<Vec<_>>()).map(|m| m.split_once('/').unwrap().1.to_string());
+        assert_eq!(pick("openai", &["gpt-4o", "gpt-5.1", "gpt-5.4-mini", "gpt-5.4", "gpt-5.4-2026-03-05", "gpt-image-2", "o3"]).as_deref(), Some("gpt-5.4"));
+        assert_eq!(pick("anthropic", &["claude-opus-4-6", "claude-sonnet-4-5-20250929", "claude-sonnet-4-6"]).as_deref(), Some("claude-sonnet-4-6"));
+        assert_eq!(pick("google", &["gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-3-flash"]).as_deref(), Some("gemini-3-flash"));
+        assert_eq!(pick("openrouter", &["meta/llama"]), None);
+        assert_eq!(pick("openai", &["whisper-1"]), None);
     }
 
     #[test]

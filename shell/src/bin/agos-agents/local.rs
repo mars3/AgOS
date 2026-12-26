@@ -6,6 +6,10 @@ use agos_shell::ui::{self, ACCENT, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TE
 use iced::widget::{column, container, progress_bar, row, scrollable, text};
 use iced::{Alignment, Color, Element, Length, Padding, Task, border};
 
+/// Столько `agos-models` оставляет на диске под всё остальное.
+const SPARE: u64 = 2 << 30;
+const IN_MEMORY: &str = "На диске для неё нет места, поэтому модель будет жить в оперативной памяти. После каждого включения компьютер скачает её снова.";
+
 #[derive(Default)]
 pub struct Local {
     now: Option<View>,
@@ -68,7 +72,7 @@ impl Local {
         for m in &now.models {
             page = page.push(self.model(now, m));
         }
-        page = page.push(small("Модели Qwen, лицензия Apache 2.0. Они скачиваются с huggingface.co, AgOS сверяет файл с записанной суммой. Считает процессор, видеокарту AgOS пока не использует."));
+        page = page.push(small("Модели Qwen, лицензия Apache 2.0. Они скачиваются с huggingface.co, AgOS сверяет файл с записанной суммой."));
         let page = scrollable(page.max_width(820).padding(Padding::ZERO.right(14))).direction(thin());
         container(page).padding(24).center_x(Length::Fill).height(Length::Fill).into()
     }
@@ -84,10 +88,14 @@ impl Local {
             Some(m) => format!("Этому компьютеру подойдёт {}", m.name),
             None => format!("Этому компьютеру лучше всего подходит встроенная {BUILT_IN}"),
         };
-        let mut card = column![text(words).size(BODY).font(ui::MEDIUM).color(TEXT), has].spacing(6);
+        let by = if now.running.gpu.is_empty() { "Считает процессор".into() } else { format!("Считает видеокарта {}", now.running.gpu) };
+        let mut card = column![text(words).size(BODY).font(ui::MEDIUM).color(TEXT), has, small(by)].spacing(6);
         if let Some(m) = best.filter(|m| m.id != now.choice && now.loading.is_none()) {
             let button = if now.ready.contains(&m.id) { "Включить".into() } else { format!("Скачать и включить, {}", gb(m.size_bytes)) };
             card = card.push(container(press(text(button).size(BODY).font(ui::MEDIUM), Look::Accent, Some(Message::Do(Ask::Get { id: m.id.clone() })))).padding(Padding::ZERO.top(8)));
+            if now.memory.contains(&m.id) && !now.ready.contains(&m.id) {
+                card = card.push(small(IN_MEMORY));
+            }
         }
         framed(card.into(), true)
     }
@@ -100,8 +108,8 @@ impl Local {
     }
 
     fn model<'a>(&self, now: &'a View, m: &'a Model) -> Element<'a, Message> {
-        let on = now.choice == m.id;
-        let words = column![text(&m.name).size(BODY).font(ui::MEDIUM).color(TEXT), small(format!("{}. Файл {}", m.about, gb(m.size_bytes)))].spacing(2);
+        let (on, in_memory) = (now.choice == m.id, now.memory.contains(&m.id));
+        let words = column![text(&m.name).size(BODY).font(ui::MEDIUM).color(TEXT), small(format!("{}. Файл {}{}", m.about, gb(m.size_bytes), if in_memory { ", только в памяти до выключения" } else { "" }))].spacing(2);
         let id = || m.id.clone();
         let loading = now.loading.as_ref().filter(|l| l.id == m.id);
         let (ready, fits) = (now.ready.contains(&m.id), now.computer.fits(m));
@@ -115,6 +123,8 @@ impl Local {
             right = right.push(button("Остановить", Some(Message::Do(Ask::Stop))));
         } else if !fits {
             right = right.push(small("Не хватит памяти"));
+        } else if now.homeless.contains(&m.id) {
+            right = right.push(small(format!("Нужно {} на диске", gb(m.size_bytes + SPARE))));
         } else if on {
             right = right.push(state(now, &m.id));
         } else {

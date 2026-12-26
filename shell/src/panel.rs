@@ -26,6 +26,7 @@ enum Message {
     Agents(Result<Reply, String>),
     Spent(Result<Reply, String>),
     Accounts(Vec<(Account, Option<Limits>)>),
+    Better(Option<local::Model>),
     Main(String),
     Open(Show),
     Seen(String),
@@ -44,6 +45,8 @@ struct Panel {
     crashes: Vec<Crash>,
     muted: Vec<String>,
     running: local::Running,
+    /// Модель, которую стоит поставить вместо той, что есть.
+    better: Option<local::Model>,
 }
 
 fn load() -> Task<Message> {
@@ -52,8 +55,8 @@ fn load() -> Task<Message> {
 
 impl Panel {
     fn new() -> (Panel, Task<Message>) {
-        let panel = Panel { agents: vec![], trouble: None, loaded: false, spent: vec![], accounts: accounts(), main: OWN.into(), crashes: agents::crashes(), muted: agents::muted(), running: local::running() };
-        (panel, Task::batch([load(), blocking(fresh, Message::Accounts)]))
+        let panel = Panel { agents: vec![], trouble: None, loaded: false, spent: vec![], accounts: accounts(), main: OWN.into(), crashes: agents::crashes(), muted: agents::muted(), running: local::running(), better: None };
+        (panel, Task::batch([load(), blocking(fresh, Message::Accounts), blocking(local::better, Message::Better)]))
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -72,6 +75,7 @@ impl Panel {
             }
             Message::Spent(Ok(Reply::Spent(all))) => self.spent = all,
             Message::Accounts(all) => self.accounts = all,
+            Message::Better(m) => self.better = m,
             Message::Main(id) => {
                 if let Err(e) = rules::set_main_agent(&id) {
                     self.trouble = Some(format!("Не записалось: {e}"));
@@ -111,6 +115,11 @@ impl Panel {
             list = list.push(self.crash(c));
         }
         list = list.push(self.bot(OWN, "ИИ компьютера", local::note(&self.running)));
+        if let Some(m) = &self.better {
+            let words = container(small(format!("Компьютеру по силам {}, она умнее", m.name))).width(Length::Fill);
+            let put = press(text("Поставить").size(SMALL).font(ui::MEDIUM), Look::Accent, Some(Message::Open(Show::Model))).padding([8, 14]);
+            list = list.push(container(row![words, put].spacing(8).align_y(Alignment::Center)).padding(Padding::from([0, 14]).bottom(6)));
+        }
         for (a, limits) in &self.accounts {
             list = list.push(self.account(a, limits.as_ref()));
         }

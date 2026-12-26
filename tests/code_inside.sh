@@ -13,6 +13,11 @@ as_human 'agos-code install claude && agos-code install codex' > /tmp/install.lo
 want "$(as_human 'agos-code exec claude:Личный --version')" 'Claude Code'
 want "$(as_human 'agos-code exec codex:Личный --version')" 'codex-cli'
 want "$(as_human 'agos-code limits codex:Личный' 2>&1 || true)" 'вход не сделан'
+# Вход AgOS просит у самих программ. Команды переименуют: человек увидит это здесь, а не на своём экране.
+want "$(as_human 'agos-code exec claude:Личный auth status' 2>&1 || true)" '"loggedIn": false'
+want "$(as_human 'agos-code exec claude:Личный auth login --help')" 'Claude subscription (default)'
+want "$(as_human 'agos-code exec codex:Личный login status' 2>&1 || true)" 'Not logged in'
+want "$(as_human 'agos-code exec codex:Личный login --help')" 'codex login'
 
 # Та же песочница, но внутри оболочка вместо программы.
 mkdir -p /tmp/shim

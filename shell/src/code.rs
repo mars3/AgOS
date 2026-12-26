@@ -28,8 +28,8 @@ pub struct Kind {
 }
 
 pub const KINDS: [Kind; 2] = [
-    Kind { id: "claude", name: "Claude Code", company: "Anthropic", plans: "Claude Pro и Max", terms: "https://code.claude.com/docs/en/legal-and-compliance" },
-    Kind { id: "codex", name: "Codex", company: "OpenAI", plans: "ChatGPT Plus и Pro", terms: "https://openai.com/policies/" },
+    Kind { id: "claude", name: "Claude Code", company: "Anthropic", plans: "Claude Pro или Max", terms: "https://code.claude.com/docs/en/legal-and-compliance" },
+    Kind { id: "codex", name: "Codex", company: "OpenAI", plans: "ChatGPT Plus или Pro", terms: "https://openai.com/policies/" },
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +116,7 @@ impl Account {
         c.args(["--config=/usr/share/agos/foot.ini", &format!("--app-id={WINDOW}"), &format!("--title={}", self.title()), "agos-code", "run", &self.id()]);
         match task {
             Task::Talk => {}
+            Task::New => drop(c.arg("new")),
             Task::Game => drop(c.arg("game")),
             Task::Crash(id) => drop(c.args(["crash", &id])),
         }
@@ -134,8 +135,15 @@ impl Account {
     }
 }
 
+/// Программа уже скачана.
+pub fn installed(kind: &Kind) -> bool {
+    root().join("programs").join(kind.id).join("current").exists()
+}
+
 pub enum Task {
     Talk,
+    /// Только что подключён: человек уже согласился поставить программу, остался вход.
+    New,
     Game,
     Crash(String),
 }
