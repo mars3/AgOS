@@ -3,7 +3,7 @@ name: Образ
 on:
   push:
     branches: [main]
-  # Временно: Марс просил не собирать образ без его разрешения. Перед слиянием вернуть pull_request.
+  pull_request:
   workflow_dispatch:
 
 permissions:
