@@ -27,10 +27,10 @@ mkdir -p /run/agos
 mount --bind /usr/lib/nvidia/ld-musl-x86_64.so.1 /lib/ld-musl-x86_64.so.1
 ln -sf /run/agos/ld.path /etc/ld-musl-x86_64.path
 python3 -c 'import ssl, threading, json; print("python работает")'
-/tmp/glibc_lib_test /out/glibc_lib.so
 
 echo "== экран рисует другая карта"
 echo /usr/lib/nvidia:/lib:/usr/local/lib:/usr/lib > /run/agos/ld.path
+/tmp/glibc_lib_test /out/glibc_lib.so
 cd /usr/lib/nvidia
 /tmp/open_all $(find . -maxdepth 1 -name '*.so.*' ! -type l ! -name 'ld-musl*' | sed 's|^\./||') /usr/lib/gbm/nvidia-drm_gbm.so
 vulkaninfo --summary 2>&1 | tee /tmp/hybrid | grep deviceName
