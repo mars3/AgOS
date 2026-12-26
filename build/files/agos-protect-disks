@@ -10,7 +10,7 @@ depend() {
 }
 
 start() {
-	root=$(mountpoint -d /)
+	root=$(cat /run/agos-system)
 	own=
 	for part in /sys/block/*/*/dev; do
 		[ "$(cat "$part" 2>/dev/null)" = "$root" ] || continue

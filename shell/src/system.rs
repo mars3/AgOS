@@ -85,6 +85,12 @@ fn other_disks(sys: &Path, root_dev: &str) -> Vec<Disk> {
     disks
 }
 
+/// Раздел с копией системы. Корень AgOS это слой без своего диска, поэтому номер записывает `image/init`.
+fn system_dev() -> String {
+    let told = read("/run/agos-system");
+    if told.is_empty() { root_dev(&read("/proc/self/mountinfo")) } else { told }
+}
+
 fn root_dev(mountinfo: &str) -> String {
     mountinfo.lines().map(|l| l.split(' ').collect::<Vec<_>>()).find(|f| f.get(4) == Some(&"/")).map(|f| f[2].to_string()).unwrap_or_default()
 }
@@ -192,7 +198,7 @@ impl Machine {
             cpu: or(cpu, "Не определён"),
             graphics: or(pci(sys, "0x03"), "Не найдена"),
             painter: painter(Path::new("/proc"), sys),
-            system: or(system_disk(sys, &root_dev(&read("/proc/self/mountinfo"))), "Не определён"),
+            system: or(system_disk(sys, &system_dev()), "Не определён"),
             wifi: or(pci(sys, "0x0280"), "Не найден (USB-адаптеры здесь не видны)"),
             sound: or(pci(sys, "0x0403"), "Не найден"),
             kernel: read("/proc/sys/kernel/osrelease"),
@@ -256,7 +262,7 @@ impl State {
             disk: root_disk(&output("df", &["-kP", "/home"])),
             uptime_min: read("/proc/uptime").split('.').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) / 60,
             battery,
-            others: other_disks(sys, &root_dev(&read("/proc/self/mountinfo"))),
+            others: other_disks(sys, &system_dev()),
             clock,
         }
     }

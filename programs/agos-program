@@ -1,0 +1,298 @@
+#!/bin/sh
+# Программы Linux из Alpine: найти, поставить, удалить (ADR 0036).
+#
+# От любого пользователя:
+#   agos-program find СЛОВА    найти; строка: имя, версия, байты, состояние, описание, русское название
+#   agos-program popular       свой список с русскими названиями, в том же виде
+#   agos-program list          что поставил человек, в том же виде
+#   agos-program size ИМЯ…     сколько места займёт вместе со всем нужным и сколько свободно, в байтах
+# От root, без вопросов:
+#   agos-program add ИМЯ…      поставить
+#   agos-program del ИМЯ…      удалить
+#   agos-program refresh       свежий список программ
+#   agos-program reset         заводская система после перезагрузки, файлы человека остаются
+#
+# Состояние программы: installed (поставил человек), system (часть AgOS) или «-».
+# Ход установки для окон лежит в /run/agos/program: дело, имя, проценты, слова.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+umask 022
+
+SHARE=${AGOS_SHARE:-/usr/share/agos}
+BASE_WORLD=${AGOS_BASE_WORLD:-/run/agos-base/etc/apk/world}
+STATE=${AGOS_STATE:-/run/agos/program}
+LOG=/var/log/agos-program.log
+# Столько на разделе данных остаётся человеку и самой системе.
+KEEP=$((200 * 1024 * 1024))
+TAB=$(printf '\t')
+
+die() {
+	echo "$1"
+	exit "${2:-1}"
+}
+
+need_root() {
+	[ "$(id -u)" = 0 ] || die "Нужны права root: sudo agos-program $1"
+}
+
+# Имена уходят в apk, поэтому ни ключей, ни версий, ни путей к файлам.
+check_names() {
+	[ $# -gt 0 ] || die "Назовите программу"
+	for name in "$@"; do
+		case "$name" in
+			[A-Za-z0-9]*) ;;
+			*) die "Непонятное имя программы: $name" ;;
+		esac
+		case "$name" in
+			*[!A-Za-z0-9+._-]*) die "Непонятное имя программы: $name" ;;
+		esac
+	done
+}
+
+fresh() {
+	[ -n "$(find /var/cache/apk -name 'APKINDEX*' -mmin -1440 2>/dev/null | head -n 1)" ]
+}
+
+refresh() {
+	if [ "$(id -u)" = 0 ]; then
+		apk --quiet --timeout 30 update > /dev/null 2>&1
+	else
+		doas -n /usr/sbin/agos-program refresh > /dev/null 2>&1
+	fi
+}
+
+# Старый список лучше, чем никакого: без сети искать и смотреть можно.
+index() {
+	fresh || refresh || [ -n "$(find /var/cache/apk -name 'APKINDEX*' 2>/dev/null | head -n 1)" ] ||
+		die "Список программ не скачался. Проверьте интернет"
+}
+
+# Что человек поставил сам: просьбы к apk, которых нет в самой копии системы.
+own() {
+	sed 's/[<>=~@].*//' /etc/apk/world | grep -v '^!' | sort -u > "$tmp/world"
+	sed 's/[<>=~@].*//' "$BASE_WORLD" 2>/dev/null | sort -u > "$tmp/base"
+	grep -vxF -f "$tmp/base" "$tmp/world"
+}
+
+# JSON от apk с одним полем в строке: в строки «имя, версия, байты, описание».
+rows() {
+	awk -F '": ' -v OFS="$TAB" '
+		function flush() { if (name != "") print name, version, size + 0, note; name = version = size = note = "" }
+		function value(v) {
+			sub(/,$/, "", v); sub(/^"/, "", v); sub(/"$/, "", v)
+			gsub(/\\"/, "\"", v); gsub(/\\[tnr]/, " ", v); gsub(/\\\//, "/", v); gsub(/\\\\/, "\\", v)
+			return v
+		}
+		/^ *"[a-z-]+": / {
+			key = $1; sub(/^ *"/, "", key)
+			v = value(substr($0, index($0, "\": ") + 3))
+			if (key == "name") name = v
+			else if (key == "version") version = v
+			else if (key == "installed-size") size = v
+			else if (key == "description") note = v
+		}
+		/^  }/ { flush() }
+	'
+}
+
+FIELDS="--fields name,version,installed-size,description --format json"
+
+# Добавляет состояние и русское название, расставляет по порядку: точное имя, свой список, начало имени, остальное.
+finish() {
+	own > "$tmp/own"
+	apk info 2>/dev/null > "$tmp/have"
+	awk -F "$TAB" -v OFS="$TAB" -v said="$1" '
+		FILENAME ~ /\/own$/ { own[$1] = 1; next }
+		FILENAME ~ /\/have$/ { have[$1] = 1; next }
+		FILENAME ~ /programs\.tsv$/ { if ($0 !~ /^#/) { title[$1] = $2; about[$1] = $3 } next }
+		seen[$1]++ { next }
+		{
+			state = ($1 in own) ? "installed" : ($1 in have) ? "system" : "-"
+			rank = ($1 == said) ? 0 : ($1 in title) ? 1 : (said != "" && index($1, said) == 1) ? 2 : (said != "" && index($1, said)) ? 3 : 4
+			print rank, length($1), $1, $2, $3, state, ($1 in about) ? about[$1] : $4, title[$1]
+		}
+	' "$tmp/own" "$tmp/have" "$SHARE/programs.tsv" - | sort -t "$TAB" -k1,1n -k2,2n -k3,3 | head -n 60 | cut -f 3-
+}
+
+find_programs() {
+	index
+	# Остаются буквы, цифры и знаки из имён пакетов. Кириллица приходит байтами, её не трогаем.
+	said=$(printf %s "$*" | tr '\t\n' '  ' | tr -d '][\\^$*?(){}|"`;&<>/=~!#%@,:'"'" | sed 's/^[ .+-]*//; s/ *$//')
+	[ -n "$said" ] || die "Что искать?"
+	set -f
+	# shellcheck disable=SC2086
+	set -- $said
+	grep -v '^#' "$SHARE/programs.tsv" > "$tmp/ours"
+	for word in "$@"; do
+		grep -i -e "$(printf %s "$word" | sed 's/[.]/[.]/g')" "$tmp/ours" > "$tmp/next"
+		mv "$tmp/next" "$tmp/ours"
+	done
+	{
+		if [ -s "$tmp/ours" ]; then
+			# shellcheck disable=SC2046,SC2086
+			apk query --available $FIELDS $(cut -f 1 "$tmp/ours") 2>/dev/null | rows
+		fi
+		# Описания в Alpine английские, русскими словами там искать нечего.
+		if ! printf %s "$said" | LC_ALL=C grep -q '[^ -~]'; then
+			# shellcheck disable=SC2086
+			apk query --available --search --match name,description $FIELDS "$(echo "$*" | tr ' ' '*')" 2>/dev/null | rows |
+				grep -v -E "^[^$TAB]*-(doc|dev|dbg|lang|pyc|pyc0|openrc|devhelp|static|libs|common|data|completion|vim|headers)$TAB"
+		fi
+	} | finish "$(echo "$*" | tr ' ' '-')"
+}
+
+popular() {
+	index
+	# shellcheck disable=SC2046,SC2086
+	apk query --available $FIELDS $(grep -v '^#' "$SHARE/programs.tsv" | cut -f 1) 2>/dev/null | rows | finish ""
+}
+
+list() {
+	own | while read -r name; do
+		# Перевод ставится вместе с программой и отдельно не показывается.
+		[ "${name%-lang}" != "$name" ] && grep -qxF "${name%-lang}" "$tmp/world" && continue
+		echo "$name"
+	done > "$tmp/mine"
+	[ -s "$tmp/mine" ] || return 0
+	# shellcheck disable=SC2046,SC2086
+	apk query --installed $FIELDS $(cat "$tmp/mine") 2>/dev/null | rows | finish ""
+}
+
+# Вместе с программой ставится её перевод, если он есть.
+with_lang() {
+	for name in "$@"; do
+		echo "$name"
+		if [ -n "$(apk query --available --fields name "$name-lang" 2>/dev/null)" ]; then echo "$name-lang"; fi
+	done
+}
+
+# Байты, которых не хватает до программы со всем нужным. Код 1: apk не знает, как её поставить.
+needed() {
+	apk --logfile=no add --simulate "$@" > "$tmp/plan" 2>&1 || return 1
+	new=$(sed -n 's/^([ 0-9/]*) Installing \([^ ]*\) .*/\1/p' "$tmp/plan")
+	[ -n "$new" ] || { echo 0; return 0; }
+	# shellcheck disable=SC2086
+	apk query --available $FIELDS $new 2>/dev/null | rows | awk -F "$TAB" '!seen[$1]++ { all += $3 } END { printf "%.0f\n", all }'
+}
+
+free() {
+	df -kP /var | awk 'NR == 2 { printf "%.0f\n", $4 * 1024 }'
+}
+
+mib() {
+	echo $((($1 + 1048575) / 1048576))
+}
+
+# Вызвать можно и без окна, тогда читать некому и папки может не быть.
+state() {
+	[ -d "${STATE%/*}" ] || return 0
+	printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" > "$STATE.new" && mv "$STATE.new" "$STATE"
+}
+
+fail() {
+	state failed "$what" 0 "$1"
+	die "$1"
+}
+
+why() {
+	if grep -q 'no such package' "$tmp/plan"; then
+		echo "Такой программы нет: $(sed -n 's/^ *\([^ ]*\) (no such package).*/\1/p' "$tmp/plan" | tr '\n' ' ')"
+	else
+		echo "Эту программу сейчас не поставить: она не сочетается с системой"
+	fi
+}
+
+# Ход установки: apk пишет «сделано/всего» много раз в секунду, окну хватает целых процентов.
+watch() {
+	awk -F '[/ ]' '$2 > 0 { p = int($1 * 100 / $2); if (p != last) { print p; fflush(); last = p } }' | while read -r percent; do
+		state "$1" "$what" "$percent" ""
+	done
+}
+
+lock() {
+	exec 9> /var/lock/agos-program || die "Не получилось начать"
+	flock -n 9 || die "Сейчас ставится или удаляется другая программа" 3
+}
+
+add() {
+	need_root add
+	check_names "$@"
+	lock
+	what=$*
+	state add "$what" 0 "Готовлю"
+	index
+	# shellcheck disable=SC2046
+	set -- $(with_lang "$@")
+	size=$(needed "$@") || fail "$(why)"
+	left=$(free)
+	[ $((size + KEEP)) -le "$left" ] || fail "Не хватает места: нужно $(mib "$size") МБ и запас $(mib "$KEEP"), свободно $(mib "$left")"
+	echo "Ставлю $what, займёт до $(mib "$size") МБ"
+	{ apk --wait 120 --timeout 60 --no-interactive --progress-fd 3 add "$@" 3>&1 >> "$LOG" 2>&1 9>&-; echo $? > "$tmp/code"; } | watch add
+	sync
+	for name in $what; do
+		if ! apk info -e "$name" > /dev/null 2>&1; then
+			# Иначе apk ставил бы её снова при каждой следующей просьбе.
+			apk --wait 120 --quiet del "$@" >> "$LOG" 2>&1
+			fail "Не получилось поставить $name. Проверьте интернет. Подробности: $LOG"
+		fi
+	done
+	state done "$what" 100 ""
+	echo "Готово: $what"
+	[ "$(cat "$tmp/code")" = 0 ] || echo "Были замечания, они в $LOG"
+}
+
+remove() {
+	need_root del
+	check_names "$@"
+	lock
+	what=$*
+	own > "$tmp/own"
+	extra=
+	for name in "$@"; do
+		grep -qxF "$name" "$tmp/own" || die "$name вы не ставили, удалять нечего"
+		if grep -qxF "$name-lang" "$tmp/own"; then extra="$extra $name-lang"; fi
+	done
+	state del "$what" 0 ""
+	# shellcheck disable=SC2086
+	{ apk --wait 120 --no-interactive --progress-fd 3 del "$@" $extra 3>&1 > "$tmp/said" 2>&1 9>&-; echo $? > "$tmp/code"; } | watch del
+	cat "$tmp/said" >> "$LOG"
+	sync
+	[ "$(cat "$tmp/code")" = 0 ] || fail "Не получилось удалить. Подробности: $LOG"
+	state removed "$what" 100 ""
+	echo "Удалено: $what"
+	if grep -q 'not removed due to' "$tmp/said"; then echo "Часть файлов осталась: они нужны другим программам"; fi
+}
+
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT TERM HUP
+
+command=$1
+[ $# -eq 0 ] || shift
+case "$command" in
+find) find_programs "$@" ;;
+popular) popular ;;
+list) list ;;
+size)
+	check_names "$@"
+	index
+	# shellcheck disable=SC2046
+	size=$(needed $(with_lang "$@")) || die "$(why)"
+	printf '%s\t%s\n' "$size" "$(free)"
+	;;
+add) add "$@" ;;
+del) remove "$@" ;;
+refresh)
+	need_root refresh
+	refresh || die "Список программ не скачался. Проверьте интернет"
+	;;
+reset)
+	need_root reset
+	touch /var/agos/reset-system && sync || die "Не записалось"
+	echo "После перезагрузки система станет заводской: поставленные программы и настройки системы пропадут."
+	echo "Ваши файлы, пароль и сети Wi-Fi останутся. Передумали: rm /var/agos/reset-system"
+	;;
+*)
+	sed -n '2,/^# Состояние/s/^# \{0,1\}//p' "$0" | sed '$d'
+	[ -z "$command" ] || [ "$command" = help ]
+	;;
+esac

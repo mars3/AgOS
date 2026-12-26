@@ -8,6 +8,8 @@ default-run = "agos-shell"
 
 [dependencies]
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "tokio", "canvas", "image-without-codecs", "svg", "advanced-shaping"] }
+# Значки поставленных программ: у iced своего чтения PNG без остальных форматов нет.
+image = { version = "0.25", default-features = false, features = ["png"] }
 # Верхняя полоса: обычным окном её не сделать, приложения её закроют.
 iced_layershell = "0.19"
 # Список открытых окон и переключение между ними.

@@ -35,6 +35,7 @@ enum Message {
 #[derive(Default)]
 struct Bar {
     apps: Vec<App>,
+    listed: Option<std::time::SystemTime>,
     windows: Vec<Window>,
     now: (Option<Clock>, Option<Battery>),
     link: Option<&'static str>,
@@ -50,7 +51,7 @@ fn now() -> Task<Message> {
 
 impl Bar {
     fn new() -> (Bar, Task<Message>) {
-        (Bar { apps: apps::load(), ..Bar::default() }, Task::batch([now(), blocking(net::link, Message::Link)]))
+        (Bar { listed: apps::changed(), apps: apps::load(), ..Bar::default() }, Task::batch([now(), blocking(net::link, Message::Link)]))
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -63,7 +64,14 @@ impl Bar {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Tick => return Task::batch([now(), blocking(|| (agents::crashes().into_iter().next().map(|c| c.program), !agents::invited()), |(c, i)| Message::Trouble(c, i))]),
+            Message::Tick => {
+                // Поставили или удалили программу.
+                let changed = apps::changed();
+                if changed != self.listed {
+                    (self.listed, self.apps) = (changed, apps::load());
+                }
+                return Task::batch([now(), blocking(|| (agents::crashes().into_iter().next().map(|c| c.program), !agents::invited()), |(c, i)| Message::Trouble(c, i))]);
+            }
             Message::NetTick => return blocking(net::link, Message::Link),
             Message::Now(n) => self.now = n,
             Message::Link(l) => self.link = l,
@@ -117,7 +125,7 @@ impl Bar {
     }
 
     fn tab<'a>(&'a self, w: &'a Window) -> Element<'a, Message> {
-        let app = self.apps.iter().find(|a| a.window == w.app);
+        let app = self.apps.iter().find(|a| a.owns(&w.app));
         // Два окна одной программы различаются только заголовком.
         let alone = self.windows.iter().filter(|o| o.app == w.app).count() == 1;
         let name = match app {
@@ -130,7 +138,7 @@ impl Bar {
             .interaction(iced::mouse::Interaction::Pointer)
             .on_press(Message::Close(w.clone()));
         let label = container(text(shorten(name)).size(SMALL).font(ui::MEDIUM).color(if w.active { TEXT } else { MUTED }).wrapping(text::Wrapping::None)).padding(Padding::ZERO.left(10));
-        let inner = row![ui::icon(app.map_or("grid", |a| a.icon.as_str()), ICON, color), label, close].align_y(Alignment::Center);
+        let inner = row![app.map_or_else(|| ui::icon("grid", ICON, color), |a| ui::app_icon(a, ICON, color)), label, close].align_y(Alignment::Center);
         tab(w.active, inner, 4.0, Message::Show(w.clone())).into()
     }
 }

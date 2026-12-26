@@ -50,13 +50,22 @@ macro_rules! icons {
     };
 }
 
-icons!("agents" "archive" "back" "browser" "cable" "check" "chevron-down" "chevron-right" "close" "copy" "cut" "disk" "document" "download" "eye" "file" "files" "folder-open" "forward" "grid" "home" "image" "list" "lock" "menu" "mic" "more" "music" "paste" "plus" "power" "reload" "rename" "search" "settings" "shield" "star" "trash" "up" "video" "wifi");
+icons!("agents" "archive" "back" "browser" "cable" "check" "chevron-down" "chevron-right" "close" "copy" "cut" "disk" "document" "download" "eye" "file" "files" "folder-open" "forward" "grid" "home" "image" "list" "lock" "menu" "mic" "more" "music" "package" "paste" "plus" "power" "reload" "rename" "search" "settings" "shield" "star" "terminal" "trash" "up" "video" "wifi");
 
 /// Значок из `style/icons`. Незнакомое имя показывает сетку.
 pub fn icon<'a, M: 'a>(name: &str, size: f32, color: Color) -> Element<'a, M> {
     let find = |n: &str| ICONS.iter().find(|(i, _)| *i == n).map(|(_, data)| *data);
     let data = find(name).or_else(|| find("grid")).expect("сетка есть всегда");
     svg(svg::Handle::from_memory(data)).width(size).height(size).style(move |_, _| svg::Style { color: Some(color) }).into()
+}
+
+/// Значок программы: у своих из общего стиля, у поставленных Linux их собственный, цветной.
+pub fn app_icon<'a, M: 'a>(app: &crate::apps::App, size: f32, color: Color) -> Element<'a, M> {
+    match &app.picture {
+        Some(p) if p.extension().is_some_and(|e| e == "svg") => svg(svg::Handle::from_path(p)).width(size).height(size).into(),
+        Some(p) => iced::widget::image(iced::widget::image::Handle::from_path(p)).width(size).height(size).into(),
+        None => icon(&app.icon, size, color),
+    }
 }
 
 pub fn title<'a, M: 'a>(s: impl text::IntoFragment<'a>) -> Element<'a, M> {

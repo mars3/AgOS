@@ -49,3 +49,11 @@ curl
 foot
 git
 onnxruntime
+xwayland
+python3
+nano
+htop
+less
+doas-sudo-shim
+pciutils
+usbutils

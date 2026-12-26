@@ -1,7 +1,7 @@
 # AgOS, этап 1. Закрыты вехи M0–M4.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m2-check m3-check speed-check build-check shell-check voice-check tts-check ai-check browser-check openers-check office-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: m0-check m2-check m3-check speed-check build-check shell-check voice-check tts-check ai-check browser-check openers-check office-check program-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
@@ -48,6 +48,10 @@ openers-check:
 # Офис под Alpine: вид, помощник, границы доступа. Нужны Docker и root.
 office-check:
 	tests/office_alpine.sh
+
+# Слой программ, установка и терминал под Alpine (ADR 0036). Нужны Docker и интернет.
+program-check:
+	tests/program_alpine.sh
 
 # Внешние ИИ под Alpine: ключи, границы сети, журнал. Нужны Docker и интернет.
 cloud-check:

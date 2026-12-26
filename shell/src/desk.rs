@@ -57,7 +57,8 @@ fn act(parts: &[&str], ring: &impl Fn(Ring) -> bool) -> Result<String, String> {
         ["open", id] => launch(id, None),
         ["open", id, what] => launch(id, Some(what)),
         ["close", app] => {
-            let ours: Vec<_> = open().into_iter().filter(|w| w.app == *app).collect();
+            let known = apps::load().into_iter().find(|a| a.window == *app);
+            let ours: Vec<_> = open().into_iter().filter(|w| w.app == *app || known.as_ref().is_some_and(|a| a.owns(&w.app))).collect();
             // Окно только просят закрыться: спросить о несохранённом программа успеет.
             let closed = ours.iter().filter(|w| windows::close(|o| o.id == w.id)).count();
             if closed > 0 { Ok(String::new()) } else { Err("Это приложение и так закрыто".into()) }
@@ -90,7 +91,7 @@ fn act(parts: &[&str], ring: &impl Fn(Ring) -> bool) -> Result<String, String> {
 
 pub fn launch(id: &str, what: Option<&str>) -> Result<String, String> {
     let app = apps::load().into_iter().find(|a| a.id == id).ok_or("Такого приложения нет")?;
-    let show = || windows::show(|w| w.app == app.window);
+    let show = || windows::show(|w| app.owns(&w.app));
     let already = show();
     if already && what.is_none() {
         return Ok(String::new());

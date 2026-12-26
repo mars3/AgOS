@@ -65,7 +65,7 @@ enum Message {
     Windows(Vec<windows::Window>),
     Open(usize),
     /// Программа закончилась. `false`: с ошибкой.
-    Ended(usize, bool),
+    Ended(String, bool),
 }
 
 struct App {
@@ -97,6 +97,7 @@ struct App {
     ai: ai::State,
     settings: Option<ai::Settings>,
     apps: Vec<apps::App>,
+    listed: Option<std::time::SystemTime>,
     windows: Vec<windows::Window>,
     /// Нажато, окна ещё нет.
     opening: Option<usize>,
@@ -143,6 +144,7 @@ impl App {
             voice_note: None,
             ai: ai::State::Loading,
             settings: None,
+            listed: apps::changed(),
             apps: apps::load(),
             windows: vec![],
             opening: None,
@@ -177,7 +179,10 @@ impl App {
             self.redraw = !self.redraw;
         }
         match message {
-            Message::Tick => return blocking(State::load, |s| Message::System(Box::new(s))),
+            Message::Tick => {
+                self.relist();
+                return blocking(State::load, |s| Message::System(Box::new(s)));
+            }
             Message::NetTick if self.busy => {}
             // Настройки могла поменять и консоль.
             Message::NetTick => return Task::batch([load_net(), blocking(ai::state, Message::AiState), blocking(|| ai::settings(None), Message::Settings)]),
@@ -252,7 +257,7 @@ impl App {
                 std::thread::spawn(move || assist::ask(&question));
             }
             Message::Windows(list) => {
-                if self.opening.is_some_and(|i| list.iter().any(|w| w.app == self.apps[i].window)) {
+                if self.opening.is_some_and(|i| list.iter().any(|w| self.apps[i].owns(&w.app))) {
                     self.opening = None;
                 }
                 self.windows = list;
@@ -260,15 +265,16 @@ impl App {
             Message::Open(i) => {
                 self.failed = None;
                 let app = self.apps[i].clone();
-                if windows::show(|w| w.app == app.window) {
+                if windows::show(|w| app.owns(&w.app)) {
                     return Task::none();
                 }
                 self.opening = Some(i);
-                return blocking(move || apps::run(&app, None), move |ok| Message::Ended(i, ok));
+                let id = app.id.clone();
+                return blocking(move || apps::run(&app, None), move |ok| Message::Ended(id, ok));
             }
-            Message::Ended(i, ok) => {
+            Message::Ended(id, ok) => {
                 // Вторая копия могла передать просьбу первой и сразу закончиться.
-                if self.opening == Some(i) {
+                if let Some(i) = self.opening.filter(|i| self.apps[*i].id == id) {
                     self.opening = None;
                     self.failed = (!ok).then_some(i);
                 }
@@ -342,6 +348,19 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// Программу поставили или удалили: плитки меняются сразу, номера открываемых ищутся заново.
+    fn relist(&mut self) {
+        let changed = apps::changed();
+        if changed == self.listed {
+            return;
+        }
+        let before = std::mem::replace(&mut self.apps, apps::load());
+        let now = |i: usize| self.apps.iter().position(|a| a.id == before[i].id);
+        (self.opening, self.failed) = (self.opening.and_then(now), self.failed.and_then(now));
+        self.listed = changed;
+        self.redraw = !self.redraw;
     }
 
     /// Короткое нажатие: разговор ведёт полоска (`assist.rs`), микрофон уже свободен.
@@ -453,7 +472,7 @@ impl App {
 
     fn apps(&self) -> Element<'_, Message> {
         let tile = |(i, app): (usize, &'_ apps::App)| {
-            let open = self.windows.iter().any(|w| w.app == app.window);
+            let open = self.windows.iter().any(|w| app.owns(&w.app));
             let (note, color) = if self.failed == Some(i) {
                 ("Не открылось", RED)
             } else if self.opening == Some(i) {
@@ -465,7 +484,7 @@ impl App {
             };
             let words = column![text(app.name.clone()).size(BODY).font(ui::BOLD), text(note.to_string()).size(ui::SMALL).font(ui::REGULAR).color(color)].spacing(4);
             let ready = self.opening != Some(i);
-            press(row![ui::icon(&app.icon, 32.0, ACCENT), words].spacing(16).align_y(Alignment::Center), Look::Tile, ready.then_some(Message::Open(i))).width(Length::Fill).into()
+            press(row![ui::app_icon(app, 32.0, ACCENT), words].spacing(16).align_y(Alignment::Center), Look::Tile, ready.then_some(Message::Open(i))).width(Length::Fill).into()
         };
         let tiles: Vec<Element<_>> = self.apps.iter().enumerate().filter(|(_, a)| !a.hidden).map(tile).collect();
         let mut rows = column![].spacing(16);

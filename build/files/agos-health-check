@@ -40,7 +40,7 @@ else
 	done
 fi
 
-part=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
+part=$(readlink -f "/sys/dev/block/$(cat /run/agos-system)")
 if set_tries "$(disk_of "${part##*/}")" "$slot" +1; then
 	touch /run/agos-boot-ok
 	logger -t agos-health "копия $slot: загрузка удачная"

@@ -89,7 +89,7 @@ impl App {
 
     fn open(id: &str) -> Res<App> {
         // Имя окна придумывает программа, а здесь оно становится частью пути.
-        let known = apps::load().into_iter().find(|a| a.window == id).ok_or("Это приложение AgOS не знает")?;
+        let known = apps::load().into_iter().find(|a| a.owns(id)).ok_or("Это приложение AgOS не знает")?;
         let run = std::env::var("XDG_RUNTIME_DIR").map_err(|_| "Нет сеанса")?;
         let bus = Builder::address(format!("unix:path={run}/{id}/a11y").as_str()).and_then(|b| b.method_timeout(ANSWER).build());
         Ok(App { id: id.into(), bus: bus.map_err(|_| silent(&known.name))? })

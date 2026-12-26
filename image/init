@@ -1,7 +1,8 @@
 #!/bin/sh
 # Первый процесс AgOS. Находит свою копию системы, открывает раздел данных
 # паролем и отдаёт управление OpenRC. Решения: docs/adr/0016-slots-and-data.md,
-# счётчик попыток и безопасный режим: docs/adr/0023-boot-counter.md
+# счётчик попыток и безопасный режим: docs/adr/0023-boot-counter.md,
+# программы человека поверх копии системы: docs/adr/0036-programs.md
 #
 # Пишет только на диск, где лежат agos-a и agos-b. Раздел форматируется, лишь
 # пока он называется agos-setup: имя agos-data он получает последним шагом.
@@ -240,6 +241,39 @@ if [ ! -e /mnt/agos/ready ]; then
 	umount /run/home
 	rmdir /run/home
 fi
+
+# «Вернуть заводскую систему» (agos-program reset). Файлы человека, пароль и сети Wi‑Fi остаются.
+if [ -z "$safe" ] && [ -e /mnt/agos/reset-system ]; then
+	say "Возвращаю заводскую систему. Ваши файлы остаются."
+	rm -rf /mnt/agos/system
+	find /mnt/agos/etc-upper -mindepth 1 -maxdepth 1 ! -name shadow ! -name NetworkManager -exec rm -rf {} +
+	rm -f /mnt/agos/reset-system
+	sync
+fi
+
+# Поверх копии системы лежит слой, куда root пишет как в обычном Linux: туда встают
+# программы. Сама копия не меняется. Слой годится только для той сборки, на которой
+# начат, поэтому у каждой свой. В безопасном режиме его нет.
+base=/sysroot
+if [ -z "$safe" ]; then
+	layer=/mnt/agos/system/$(cat /sysroot/usr/share/agos/build-id)
+	if [ ! -d "$layer/work" ]; then
+		mkdir -p "$layer/upper"
+		chmod 0755 "$layer/upper"
+		# Место на флешке дорогое, а программы сжимаются вдвое.
+		btrfs property set "$layer/upper" compression zstd
+		mkdir "$layer/work"
+	fi
+	base=/run/agos-base
+	mkdir -p "$base"
+	mount -o move /sysroot "$base"
+	if ! mount -t overlay -o "lowerdir=$base,upperdir=$layer/upper,workdir=$layer/work" overlay /sysroot; then
+		say "Не открылись поставленные программы. Запускаю систему без них."
+		mount -o bind "$base" /sysroot
+	fi
+fi
+# У слоя нет своего диска, а службам он нужен: по нему отличают флешку AgOS от чужих.
+cat "/sys/class/block/$system/dev" > /run/agos-system
 umount /mnt
 mount_data @var /sysroot/var
 mount_data @home /sysroot/home
@@ -290,7 +324,7 @@ if [ -n "$safe" ]; then
 	[ ! -d "$etc/etc-upper/NetworkManager/system-connections" ] ||
 		cp -a "$etc/etc-upper/NetworkManager/system-connections" "$upper/NetworkManager/"
 fi
-mount -t overlay -o "lowerdir=/sysroot/etc,upperdir=$upper,workdir=$work" overlay /sysroot/etc ||
+mount -t overlay -o "lowerdir=$base/etc,upperdir=$upper,workdir=$work" overlay /sysroot/etc ||
 	fail "Не открылись настройки."
 if [ -n "$safe" ]; then
 	rm -f /sysroot/etc/runlevels/default/agos-*
@@ -311,6 +345,11 @@ done
 if [ -n "$first" ]; then
 	printf 'root:%s\n' "$password" | chroot /sysroot /usr/sbin/chpasswd -c sha512 > /dev/null 2>&1 &&
 		touch /sysroot/var/agos/ready
+	sync
+fi
+# Тем же паролем человек подтверждает sudo в терминале.
+if grep -q '^agos:!' /sysroot/etc/shadow; then
+	printf 'agos:%s\n' "$password" | chroot /sysroot /usr/sbin/chpasswd -c sha512 > /dev/null 2>&1
 	sync
 fi
 unset password reply

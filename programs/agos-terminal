@@ -1,0 +1,17 @@
+#!/bin/sh
+# Терминал: сама система AgOS, без песочницы (ADR 0036).
+#   agos-terminal              оболочка человека
+#   agos-terminal root         сразу root, пароль тот же, что при включении
+#   agos-terminal КОМАНДА…     одна команда в своём окне
+[ "$1" != -- ] || shift
+title=Терминал
+if [ "$1" = root ] && [ $# -eq 1 ]; then
+	title='Терминал root'
+	set -- /bin/bash -c 'echo "Полный доступ к системе. Пароль тот же, что при включении компьютера."; exec sudo -i'
+elif [ $# -eq 0 ]; then
+	set -- /bin/bash -l
+	export AGOS_TERMINAL=1
+fi
+export LANG=ru_RU.UTF-8
+cd "${HOME:-/home/agos}" || exit 1
+exec foot --config=/usr/share/agos/foot.ini --app-id=agos-terminal --title="$title" -- "$@"
