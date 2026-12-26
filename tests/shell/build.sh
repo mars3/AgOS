@@ -4,7 +4,7 @@ apk add -q cargo pkgconf libxkbcommon-dev wayland-dev
 # Quickshell ставит свои пакеты сам, два apk одновременно мешают друг другу.
 if [ ! -d "/packages/$READY" ]; then
 	rm -rf /tmp/ready
-	/out/quickshell/.agos/build /out/quickshell /tmp/ready > /out/quickshell.log 2>&1 || { tail -n 40 /out/quickshell.log; exit 1; }
+	/out/quickshell/.agos/build /out/quickshell /tmp/ready > /out/quickshell.log 2>&1 || { grep -E -A3 '(error|Error|undefined)' /out/quickshell.log | grep -v deprecated | head -n 60; tail -n 5 /out/quickshell.log; exit 1; }
 	cp -a /tmp/ready "/packages/$READY"
 fi
 mkdir -p /work && cp -r /repo/shell /repo/style /repo/agent /repo/control /repo/cloud /work/
