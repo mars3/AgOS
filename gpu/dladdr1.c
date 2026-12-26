@@ -1,6 +1,8 @@
 /* dladdr1 из glibc: без неё не открываются libnvidia-glcore и libnvidia-eglcore.
  * Добавляется в gcompat, где её нет. */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <dlfcn.h>
 #include <link.h>
 
