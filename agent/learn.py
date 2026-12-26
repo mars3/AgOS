@@ -104,11 +104,14 @@ def main():
 
     held = []
     if a.keep:
+        # Вперемешку: когда пар меньше, чем просьб, до последних в списке очередь не дойдёт.
+        usual = [usual[i] for i in torch.randperm(len(usual)).tolist()[:a.epochs * len(teach)]]
         with torch.no_grad(), model.disable_adapter():
             for x in usual:
                 full = model.generate(input_ids=x, attention_mask=torch.ones_like(x), max_new_tokens=KEPT, do_sample=False, pad_token_id=tok.pad_token_id)
                 n = full.shape[1] - x.shape[1] + 1
-                held.append((full, n, sure(full, n)))
+                # Половинная точность: просьб десятки, а строка вероятностей на каждое слово весит мегабайт.
+                held.append((full, n, sure(full, n).half()))
 
     params = [p for p in model.parameters() if p.requires_grad]
     best = torch.optim.AdamW(params, lr=a.rate, weight_decay=0.01)
@@ -123,7 +126,7 @@ def main():
             value.backward()
             if held:
                 q, n, was = held[done % len(held)]
-                (a.keep * torch.nn.functional.kl_div(sure(q, n), was, log_target=True, reduction="sum") / n).backward()
+                (a.keep * torch.nn.functional.kl_div(sure(q, n), was.float(), log_target=True, reduction="sum") / n).backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
             best.step()
             plan.step()

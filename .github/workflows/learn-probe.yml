@@ -18,9 +18,15 @@ concurrency:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        keys: ["", "--rate 2e-4", "--keep 3"]
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: tests/learn_probe/run.sh "" "--rate 2e-4" "--keep 3"
+      - run: tests/learn_probe/run.sh "$KEYS"
+        env:
+          KEYS: ${{ matrix.keys }}
