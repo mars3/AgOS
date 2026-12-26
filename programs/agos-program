@@ -227,7 +227,8 @@ add() {
 	sync
 	left=$(free)
 	[ $((size + KEEP)) -le "$left" ] || fail "Не хватает места: нужно $(mib "$size") МБ и запас $(mib "$KEEP"), свободно $(mib "$left")"
-	began=$(($(wc -c < "$LOG" 2>/dev/null || echo 0) + 1))
+	: >> "$LOG"
+	began=$(($(wc -c < "$LOG") + 1))
 	echo "Ставлю $what, займёт до $(mib "$size") МБ"
 	{ apk --wait 120 --timeout 60 --no-interactive --progress-fd 3 add "$@" 3>&1 >> "$LOG" 2>&1 9>&-; echo $? > "$tmp/code"; } | watch add
 	sync

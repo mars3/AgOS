@@ -12,7 +12,7 @@ echo "== пробная копия системы"
 B=/work/base
 mkdir -p $B
 apk add -q --root $B --initdb --keys-dir /etc/apk/keys --repositories-file /repo/build/repositories \
-	alpine-base bash btrfs-progs python3 foot nano htop less doas doas-sudo-shim xwayland labwc font-liberation mesa-dri-gallium mesa-gles mesa-egl grim wtype wlrctl shared-mime-info dbus || exit 1
+	alpine-base bash btrfs-progs python3 foot nano htop less doas doas-sudo-shim xwayland labwc font-liberation mesa-dri-gallium mesa-gles mesa-egl grim wtype wlrctl xwininfo shared-mime-info dbus || exit 1
 cp /repo/build/repositories $B/etc/apk/repositories
 cp /etc/apk/keys/* $B/etc/apk/keys/
 echo linux-lts >> $B/etc/apk/world
@@ -152,7 +152,7 @@ grim /tmp/1-terminal.png
 galculator &
 sleep 4; wlrctl toplevel list; grim /tmp/2-galculator.png
 xeyes &
-for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; wlrctl toplevel list | grep -i '^xeyes: ' && break; done; sleep 1; grim /tmp/3-x11.png
+for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; xwininfo -name xeyes > /tmp/x11 2>&1 && grep -q 'Map State: IsViewable' /tmp/x11 && echo 'xeyes на экране' && break; done; cat /tmp/x11; sleep 1; grim /tmp/3-x11.png
 labwc --exit
 S
 chmod +x /sysroot/tmp/drive
@@ -164,7 +164,7 @@ cat /sysroot/tmp/drive.log; tail -n 5 /sysroot/tmp/labwc.log
 cp /sysroot/tmp/*.png /out/shots/
 check "окно терминала названо agos-terminal" grep -q '^agos-terminal: ' /sysroot/tmp/drive.log
 check "программа GTK открылась" grep -q '^galculator: ' /sysroot/tmp/drive.log
-check "программа X11 открылась" grep -qi '^xeyes: ' /sysroot/tmp/drive.log
+check "программа X11 открылась" grep -q '^xeyes на экране' /sysroot/tmp/drive.log
 root 'echo своё > /etc/своё; echo сеть > /etc/проба'
 halt_
 
