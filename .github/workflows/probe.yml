@@ -1,0 +1,33 @@
+name: Проба
+on:
+  push:
+    branches: [claude/project-thread-uakuqd]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          cat > p.sh <<'X'
+          cd /; set -x
+          apk --version; apk update; ls -la /var/cache/apk /etc/apk /lib/apk/db /usr/lib/apk/db; cat /etc/apk/world
+          apk query --help; apk search --help; apk add --help | tail -60
+          apk query --available --search --fields name,version,installed-size,description --format json gimp | head -40
+          apk query --available --format json --fields all gimp | head -60
+          apk query --installed --fields name,version --format json musl
+          apk list --installed | head -3
+          apk add --simulate gimp | tail -5
+          apk add --interactive --simulate gimp </dev/null | tail -12
+          for p in xwayland python3 nano htop less doas-sudo-shim pciutils usbutils flatpak xdg-desktop-portal-gtk openssh-client-default coreutils font-liberation; do echo "== $p"; apk add --simulate $p | tail -30; apk query --available --fields name,version,installed-size $p; done
+          adduser -D bob; su bob -c 'apk search -v nano; apk query --available --search --fields name,installed-size --format json nano | head; apk update'
+          apk add doas; doas -v; doas -h; strings /usr/bin/doas | grep -i persist
+          apk add doas-sudo-shim && cat /usr/bin/sudo
+          cat /etc/profile; ls /etc/profile.d; apk add bash; ls /etc/bash; cat /etc/bash/bashrc
+          time apk search -v office | head
+          apk add xeyes galculator && apk info -L galculator | grep -i -e desktop -e icons; cat /usr/share/applications/galculator.desktop | head -20
+          apk add nosuchpkg; echo $?
+          apk del musl; echo $?
+          cat /etc/apk/world
+          X
+          docker run --rm -v $PWD:/w alpine:3.25 sh /w/p.sh 2>&1
