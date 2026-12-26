@@ -204,11 +204,12 @@ impl Root {
     }
 }
 
-/// Строки `имя, версия, байты, installed или -, описание` через табуляцию.
+/// Строки `имя, версия, байты, installed, system или -, описание, русское название` через табуляцию.
 fn found(tsv: &str) -> String {
     let line = |l: &str| {
-        let [name, _, _, state, about] = l.splitn(5, '\t').collect::<Vec<_>>()[..] else { return None };
-        Some(format!("{name}{}: {about}", match state { "installed" => ", уже установлена", "system" => ", уже есть в системе", _ => "" }))
+        let [name, _, _, state, about, ref title @ ..] = l.split('\t').collect::<Vec<_>>()[..] else { return None };
+        let title = title.first().filter(|t| !t.is_empty()).map(|t| format!(" ({t})")).unwrap_or_default();
+        Some(format!("{name}{title}{}: {about}", match state { "installed" => ", уже установлена", "system" => ", уже есть в системе", _ => "" }))
     };
     let all: Vec<String> = tsv.lines().filter_map(line).take(15).collect();
     if all.is_empty() { if tsv.trim().is_empty() { "Такой программы не нашлось".into() } else { tsv.trim().into() } } else { all.join("\n") }
@@ -264,7 +265,7 @@ mod tests {
         fs::create_dir_all(home.join("ИИ")).unwrap();
         fs::write(home.join("тайна.txt"), "письмо\n").unwrap();
         let program = home.join("program");
-        fs::write(&program, "#!/bin/sh\n[ $1 = find ] && printf 'gimp\\t3.0\\t5\\tinstalled\\tРедактор картинок\\nkrita\\t5\\t5\\t-\\tРисование\\n' && exit\n[ $2 = bad ] && echo Нет места && exit 1\necho Качаю\necho Готово: $*\n").unwrap();
+        fs::write(&program, "#!/bin/sh\n[ $1 = find ] && printf 'gimp\\t3.0\\t5\\tinstalled\\tРедактор картинок\\tГИМП\\nkrita\\t5\\t5\\t-\\tРисование\\n' && exit\n[ $2 = bad ] && echo Нет места && exit 1\necho Качаю\necho Готово: $*\n").unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         Root { home, program, ..Root::default() }
     }
@@ -277,7 +278,7 @@ mod tests {
     #[test]
     fn programs_are_found_and_installed() {
         let r = root("program");
-        assert_eq!(act(&r, "program.find", "картинки", "").unwrap(), "gimp, уже установлена: Редактор картинок\nkrita: Рисование");
+        assert_eq!(act(&r, "program.find", "картинки", "").unwrap(), "gimp (ГИМП), уже установлена: Редактор картинок\nkrita: Рисование");
         assert_eq!(act(&r, "program.install", " krita  mpv", "").unwrap(), "Качаю\nГотово: add krita mpv");
         assert_eq!(act(&r, "program.remove", "krita", "").unwrap(), "Качаю\nГотово: del krita");
         assert!(act(&r, "program.install", "bad", "").unwrap_err().ends_with("Нет места"));
