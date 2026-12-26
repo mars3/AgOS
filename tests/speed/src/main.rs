@@ -126,7 +126,7 @@ fn main() {
             dirs.iter().for_each(|d| cached(Path::new(d), &mut found));
             found.sort_by(|a, b| b.cmp(a));
             println!("CACHED всего {} МиБ, файлов {}", found.iter().map(|f| f.0).sum::<usize>() / 1024, found.len());
-            found.iter().take(45).for_each(|(k, p)| println!("{k} {p}"));
+            found.iter().for_each(|(k, p)| println!("{k} {p}"));
         }
         _ => eprintln!("agos-speed: open <app_id> <команда…> | cached <каталог…>"),
     }
