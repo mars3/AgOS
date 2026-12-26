@@ -2,6 +2,7 @@
 
 use agos_control::command::Shell;
 use agos_control::journal::{self, Record, Store};
+use agos_control::root::{self, Root};
 use agos_control::service::{Answer, Ask, Card, Reply, Service};
 use agos_control::tools::{self, Tools};
 use agos_control::{peer, wire};
@@ -37,7 +38,7 @@ fn bench(name: &str, patience: u64) -> Bench {
     let screen = tools.clone();
     thread::spawn(move || screen.desk.serve(&d, me));
     thread::spawn(move || tools::serve(&t, &tools, me));
-    let service = Service::new(dir.join("journal.sock"), dir.join("tools.sock"), Duration::from_millis(patience));
+    let service = Service::new(dir.join("journal.sock"), dir.join("tools.sock"), dir.join("root.sock"), Duration::from_millis(patience));
     let (s1, s2) = (service.clone(), service.clone());
     thread::spawn(move || s1.serve_agent(&a, me));
     thread::spawn(move || s2.serve_trust(&h, me));
@@ -347,4 +348,75 @@ fn trusted_agent_does_small_things_alone() {
     assert!(matches!(b.agent(from("app.open", "x", "")).join().unwrap(), Reply::Denied(_)));
     // Без имени пометка ничего не даёт: своему ИИ команды по-прежнему не даны.
     assert!(matches!(b.agent(Ask { trusted: true, ..ask("cli.run", "", "ls") }).join().unwrap(), Reply::Denied(_)));
+}
+
+/// Своему ИИ доступно всё (ADR 0036): файлы и запертые команды сразу, система после одного «да» на просьбу.
+#[test]
+fn own_agent_reaches_everything_with_one_yes_for_a_task() {
+    let b = bench("root", 5000);
+    let home = b.dir.join("home");
+    fs::create_dir_all(home.join("ИИ")).unwrap();
+    let l = UnixListener::bind(b.dir.join("root.sock")).unwrap();
+    let hands = Root { home: home.clone(), program: "/bin/echo".into(), ..Root::default() };
+    thread::spawn(move || root::serve(hands, &l, peer::me().uid));
+    let of = |task: u64, tool: &str, object: &str, text: &str| Ask { task, ..ask(tool, object, text) };
+    let mut h = b.human();
+    let Reply::Done { said, undoable: true } = b.agent(of(1, "disk.write", "дела.txt", "секрет")).join().unwrap() else { panic!() };
+    assert_eq!(said, "Создан файл ~/ИИ/дела.txt");
+    assert!(matches!(b.agent(of(1, "disk.read", "дела.txt", "")).join().unwrap(), Reply::Done { said, .. } if said.contains("секрет")));
+    let first = b.agent(of(1, "system.run", "", "echo ядро"));
+    let card = h.card();
+    assert_eq!((card.text.as_str(), card.reversible), ("echo ядро", false));
+    assert!(card.details.contains("остальные системные шаги этой просьбы"));
+    // Пока человек думает и пока дело идёт, ничего лишнего не случилось.
+    h.say(card.id, true);
+    assert!(matches!(first.join().unwrap(), Reply::Done { said, .. } if said == "ядро\n"));
+    assert!(matches!(b.agent(of(1, "program.install", "mpv", "")).join().unwrap(), Reply::Done { said, .. } if said == "add mpv"));
+    assert!(matches!(b.agent(of(1, "disk.trash", "дела.txt", "")).join().unwrap(), Reply::Done { undoable: true, .. }));
+    assert!(!home.join("ИИ/дела.txt").exists());
+    // Отменить корзину: тот же путь, что у всех дел.
+    let undo = b.agent(of(1, "journal.undo", "", ""));
+    let card = h.card();
+    h.say(card.id, true);
+    assert!(matches!(undo.join().unwrap(), Reply::Done { .. }));
+    assert!(home.join("ИИ/дела.txt").exists());
+    // Следующая просьба спрашивает заново, и «нет» ничего не меняет.
+    let next = b.agent(of(2, "system.run", "", "touch x"));
+    let card = h.card();
+    h.say(card.id, false);
+    assert!(matches!(next.join().unwrap(), Reply::Denied(_)));
+    assert!(!home.join("ИИ/x").exists());
+    // Внешнему агенту руки не даны, кроме установки, и та с вопросом.
+    for tool in ["disk.read", "disk.write", "shell.run", "system.run"] {
+        assert!(matches!(b.agent(outside(tool, "дела.txt", "x")).join().unwrap(), Reply::Denied(_)), "{tool}");
+    }
+    let work = b.agent(outside("program.install", "mpv", ""));
+    let card = h.card();
+    assert_eq!((card.by.as_str(), card.details.as_str()), ("DeepSeek", "Установить: mpv"));
+    h.say(card.id, true);
+    assert!(matches!(work.join().unwrap(), Reply::Done { .. }));
+    // В журнале видно, какие программы запускались, но не слова и не команды.
+    let journal = b.journal();
+    assert!(journal.contains("\"object\":\"echo\"") && journal.contains("Разрешено вместе со всем делом"));
+    assert!(!journal.contains("секрет") && !journal.contains("ядро"), "{journal}");
+}
+
+/// Долгая команда не мешает остальному и останавливается, когда человек закрыл ответ.
+#[test]
+fn long_work_does_not_hold_the_rest() {
+    let b = bench("long", 5000);
+    let l = UnixListener::bind(b.dir.join("root.sock")).unwrap();
+    fs::create_dir_all(b.dir.join("home/ИИ")).unwrap();
+    let hands = Root { home: b.dir.join("home"), ..Root::default() };
+    thread::spawn(move || root::serve(hands, &l, peer::me().uid));
+    let mut h = b.human();
+    let s = UnixStream::connect(b.dir.join("broker.sock")).unwrap();
+    wire::send(&s, &ask("system.run", "", "touch начало; sleep 3; touch конец")).unwrap();
+    let card = h.card();
+    h.say(card.id, true);
+    thread::sleep(Duration::from_millis(500));
+    assert!(matches!(b.agent(ask("display.brightness", "30", "")).join().unwrap(), Reply::Done { .. }));
+    drop(s);
+    thread::sleep(Duration::from_secs(4));
+    assert!(b.dir.join("home/ИИ/начало").exists() && !b.dir.join("home/ИИ/конец").exists());
 }

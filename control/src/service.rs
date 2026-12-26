@@ -2,7 +2,7 @@
 
 use crate::journal::{self, Record, Undo};
 use crate::tools::{self, Job};
-use crate::{clock, peer, wire};
+use crate::{clock, peer, root, wire};
 use agos_broker::{Actor, Broker, Decision, Entry, Error, Facts, Input, Inverse, Journal, Question, Request, Verdict, registry};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,11 +26,18 @@ pub struct Ask {
     /// Программы через MCP и команда `agos` этого поля не ставят.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub trusted: bool,
+    /// Номер просьбы человека, ради которой это делается. Ставит `agos-agent`, а не модель.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub task: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// Всё, о чём может просить внешний агент. Его слова пришли из интернета, поэтому новые
 /// инструменты сами ему не достаются, даже те, что своему ИИ разрешены без вопроса.
-const OUTSIDE: &[&str] = &["audio.volume", "display.brightness", "notes.create", "journal.undo", "system.info", "network.status", "cli.run", "mcp.call"];
+const OUTSIDE: &[&str] = &["audio.volume", "display.brightness", "notes.create", "journal.undo", "system.info", "network.status", "cli.run", "mcp.call", "program.install", "program.remove"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,11 +119,16 @@ pub struct Service {
     changed: Condvar,
     /// Просьбы идут по одной, поэтому и вопрос на экране один.
     one: Mutex<()>,
+    /// Долгие дела идут по одному, но остального не держат: во время установки громкость меняется.
+    long: Mutex<()>,
     tools: PathBuf,
+    root: PathBuf,
     mcp: PathBuf,
     patience: Duration,
 }
 
+/// Человек должен знать, что разрешает не один шаг (решение Марса, ADR 0036).
+const WHOLE: &str = "«Да» разрешает и остальные системные шаги этой просьбы";
 const NO_JOURNAL: &str = "Журнал не отвечает, поэтому ничего не сделано";
 
 fn why(e: Error) -> String {
@@ -140,24 +152,26 @@ struct Plan {
 }
 
 impl Service {
-    pub fn new(journal: PathBuf, tools: PathBuf, patience: Duration) -> Arc<Service> {
+    pub fn new(journal: PathBuf, tools: PathBuf, root: PathBuf, patience: Duration) -> Arc<Service> {
         let inner = Inner { broker: Broker::new(Client(journal)), card: None, answer: None, done: BTreeMap::new() };
-        Arc::new(Service { inner: Mutex::new(inner), changed: Condvar::new(), one: Mutex::new(()), tools, mcp: crate::MCP_SOCKET.into(), patience })
+        Arc::new(Service { inner: Mutex::new(inner), changed: Condvar::new(), one: Mutex::new(()), long: Mutex::new(()), tools, root, mcp: crate::MCP_SOCKET.into(), patience })
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn tool(&self, ask: &tools::Ask) -> std::result::Result<tools::Reply, String> {
+    fn tool(&self, ask: &tools::Ask, gone: &dyn Fn() -> bool) -> std::result::Result<tools::Reply, String> {
         let (tools::Ask::Prepare(job) | tools::Ask::Run(job)) = ask;
         // Команда и чужой сервер работают дольше, чем регулятор громкости.
         let (socket, wait) = match job.tool.as_str() {
             "mcp.call" => (&self.mcp, 120),
             "cli.run" => (&self.tools, 90),
+            // Сам предел у `agos-root`, здесь только запас на ответ.
+            t if root::ours(t) => (&self.root, root::patience(t).as_secs() + 10),
             _ => (&self.tools, 20),
         };
-        match wire::call(socket, ask, Duration::from_secs(wait)) {
+        match wire::call_while(socket, ask, Duration::from_secs(wait), gone) {
             Ok(tools::Reply::Error(e)) => Err(e),
             Ok(r) => Ok(r),
             Err(e) => {
@@ -177,7 +191,7 @@ impl Service {
                 let details = inner.done.get(&id).map(|d| format!("Убрать это изменение. {d}")).ok_or("Отменять нечего")?;
                 Ok(Plan { job: Job { object: id.to_string(), text: String::new(), ..job }, details, reversible: false, by: ask.by.clone() })
             }
-            _ => match self.tool(&tools::Ask::Prepare(job))? {
+            _ => match self.tool(&tools::Ask::Prepare(job), &|| false)? {
                 tools::Reply::Ready { job, details, reversible } => Ok(Plan { job, details, reversible, by: ask.by.clone() }),
                 _ => Err("Непонятный ответ инструмента".into()),
             },
@@ -192,7 +206,7 @@ impl Service {
         if ask.tool == "cli.told" {
             return self.told(ask);
         }
-        let Ok(_one) = self.one.try_lock() else { return Reply::Denied("Предыдущая просьба ещё не закончена".into()) };
+        let Ok(one) = self.one.try_lock() else { return Reply::Denied("Предыдущая просьба ещё не закончена".into()) };
         let mut request = Request { case: None, tool: ask.tool.clone(), object: ask.object.clone(), object_to: None, reason: ask.reason.clone() };
         // Чего ИИ нельзя никогда, до инструмента не доходит. Остальное готовит инструмент.
         let forbidden = registry::find(&ask.tool).is_none_or(|t| t.level >= 4 || t.need == registry::Need::Human) || if ask.by.is_empty() {
@@ -201,7 +215,7 @@ impl Service {
             } else {
                 !OUTSIDE.contains(&ask.tool.as_str())
             };
-        let plan = match if forbidden { Err("Это ИИ нельзя".to_string()) } else { self.plan(ask) } {
+        let mut plan = match if forbidden { Err("Это ИИ нельзя".to_string()) } else { self.plan(ask) } {
             Ok(p) => p,
             Err(no) => {
                 // Имя, которого нет в реестре, придумал ИИ. В журнале чужим словам не место.
@@ -224,19 +238,29 @@ impl Service {
             }
         }
         request.object = plan.job.object.clone();
-        let facts = Facts { own: ask.by.is_empty(), trusted: ask.trusted && !ask.by.is_empty(), reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
+        let facts = Facts { own: ask.by.is_empty(), trusted: ask.trusted && !ask.by.is_empty(), task: ask.task, reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
         let decision = self.lock().broker.submit(Actor::Agent, request, facts, clock::now());
         let decision = match decision {
             Ok(Decision::Ask(q)) => {
+                if q.facts.own && q.facts.task != 0 && registry::find(&q.request.tool).is_some_and(|t| t.whole) {
+                    plan.details = format!("{}. {WHOLE}", plan.details).trim_start_matches(". ").into();
+                }
                 if let Err(e) = waiting(&Reply::Waiting { what: q.what.clone(), details: plan.details.clone() }) {
                     eprintln!("agos-broker: {e}");
                 }
-                self.wait(&q, &plan, gone)
+                self.wait(&q, &plan, &gone)
             }
             d => d,
         };
         match decision {
-            Ok(Decision::Allowed { journal_id, inverse }) => self.execute(&plan, journal_id, inverse),
+            Ok(Decision::Allowed { journal_id, inverse }) => {
+                let long = root::ours(&plan.job.tool) && root::patience(&plan.job.tool) > Duration::from_secs(60);
+                let _long = long.then(|| {
+                    drop(one);
+                    self.long.lock().unwrap_or_else(|e| e.into_inner())
+                });
+                self.execute(&plan, journal_id, inverse, &gone)
+            }
             Ok(Decision::Denied { reason }) => Reply::Denied(reason),
             Ok(Decision::Ask(_)) => Reply::Denied("Нужно спросить заново".into()),
             Err(e) => Reply::Denied(why(e)),
@@ -261,7 +285,7 @@ impl Service {
         }
     }
 
-    fn wait(&self, q: &Question, plan: &Plan, gone: impl Fn() -> bool) -> agos_broker::Res<Decision> {
+    fn wait(&self, q: &Question, plan: &Plan, gone: &dyn Fn() -> bool) -> agos_broker::Res<Decision> {
         let until = Instant::now() + self.patience;
         let mut inner = self.lock();
         inner.answer = None;
@@ -296,7 +320,7 @@ impl Service {
         }
     }
 
-    fn execute(&self, plan: &Plan, journal_id: u64, inverse: Option<Inverse>) -> Reply {
+    fn execute(&self, plan: &Plan, journal_id: u64, inverse: Option<Inverse>, gone: &dyn Fn() -> bool) -> Reply {
         let tool = plan.job.tool.as_str();
         if tool == "journal.read" {
             return self.history();
@@ -308,7 +332,7 @@ impl Service {
             None => plan.job.clone(),
         };
         let level = registry::find(tool).map_or(4, |t| t.level);
-        let ran = match self.tool(&tools::Ask::Run(job)) {
+        let ran = match self.tool(&tools::Ask::Run(job), gone) {
             Ok(tools::Reply::Done { said, undo }) => Ok((said, undo.filter(|_| !undoing))),
             Ok(_) => Err("Непонятный ответ инструмента".to_string()),
             Err(e) => Err(e),
