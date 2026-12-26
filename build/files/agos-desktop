@@ -9,6 +9,10 @@ soft=$XDG_RUNTIME_DIR/no-gpu
 n=0
 while [ ! -S /run/seatd.sock ] && [ $n -lt 20 ]; do n=$((n + 1)); sleep 0.5; done
 
+# Какой картой рисовать, решает agos-gpu (ADR 0040).
+if [ -f /run/agos/gpu.env ]; then
+	while read -r line; do export "$line"; done < /run/agos/gpu.env
+fi
 [ -e "$soft" ] && export WLR_RENDERER=pixman
 began=$(cut -d. -f1 /proc/uptime)
 labwc -C /etc/agos/labwc -S /usr/bin/agos-shell > "$log" 2>&1

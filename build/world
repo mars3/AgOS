@@ -49,3 +49,5 @@ curl
 foot
 git
 onnxruntime
+mesa-va-gallium
+intel-media-driver

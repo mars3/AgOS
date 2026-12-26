@@ -1,0 +1,8 @@
+# Последняя ветка NVIDIA, которая знает карты Maxwell и Pascal (GTX 750–1080).
+NVIDIA=580.196.11
+NVIDIA_SHA=ffc99e852d31cc0d01d246a35374c8ff18035b4adb328ead4cd06ef878dac57e
+# Та же версия, что пакет musl в packages.lock. Заплатки Alpine: patches/alpine.
+MUSL=1.2.6
+MUSL_SHA=1adad96eddb3a2eb0cacb3e363b0046568925fcdd75cf8b0503f2139df1f693d64730779ca0ce8131b7624ab2d37f4247bb1d3393c523de6e30d2b1d7732555c
+GCOMPAT=06600632096b14e03e32b234ec0b02a9d4d045e9
+GCOMPAT_SHA=d6135408a5806742d66a76c9fa40b8a1f7a5fc74d0d2fe35b1301b0b2f119699

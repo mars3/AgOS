@@ -40,6 +40,8 @@ else
 	done
 fi
 
+/usr/libexec/agos-gpu ok
+
 part=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
 if set_tries "$(disk_of "${part##*/}")" "$slot" +1; then
 	touch /run/agos-boot-ok
