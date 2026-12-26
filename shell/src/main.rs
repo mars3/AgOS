@@ -546,6 +546,8 @@ impl App {
                 fact("Модель", &m.model),
                 fact("Процессор", &m.cpu),
                 fact("Видео", &m.graphics),
+                fact("Экран рисует", &m.painter),
+                fact("Диск системы", &m.system),
                 fact("Wi‑Fi", &m.wifi),
                 fact("Звук", &m.sound),
                 fact("Ядро", format!("Linux {}", m.kernel)),

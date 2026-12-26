@@ -16,6 +16,10 @@ jobs:
   speed:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        try: ["0", "1"]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -28,6 +32,6 @@ jobs:
           run-id: 51784528843
           github-token: ${{ github.token }}
           path: build/out
-      - run: df -h . && ls -lh build/out && sudo python3 -u tests/speed_boot.py
+      - run: df -h . && ls -lh build/out && cp agent/target/x86_64-unknown-linux-musl/release/agos-{yield,warm} build/files/agos-warm-list tests/speed/target/x86_64-unknown-linux-musl/release/ && cp agent/openrc/agos-llm tests/speed/target/x86_64-unknown-linux-musl/release/init-llm && cp agent/openrc/agos-warm tests/speed/target/x86_64-unknown-linux-musl/release/init-warm && cp voice/openrc/agos-stt tests/speed/target/x86_64-unknown-linux-musl/release/init-stt && sudo AGOS_TRY=${{ matrix.try }} python3 -u tests/speed_boot.py
       - if: failure()
         run: sudo tail -c 5000 build/out/console.log

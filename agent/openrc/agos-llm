@@ -3,7 +3,9 @@
 
 name="Локальная модель"
 supervisor=supervise-daemon
-command=/usr/libexec/agos-llm
+# Пока модель читается, она уступает диск программам (ADR 0035).
+command=/usr/libexec/agos-yield
+command_args=/usr/libexec/agos-llm
 output_log=/var/log/agos-llm.log
 error_log=/var/log/agos-llm.log
 respawn_delay=5

@@ -1,0 +1,31 @@
+#!/bin/sh
+# Что agos-warm заранее читает в память, по порядку: сначала то, что открывают чаще (ADR 0035).
+# Выполняется внутри собранной системы, при сборке образа. Ничего из неё не запускает.
+set -eu
+
+# Сама программа и библиотеки, без которых она не запустится.
+with_libs() {
+	for file in "$@"; do
+		[ -f "$file" ] || continue
+		readlink -f "$file"
+		/lib/ld-musl-x86_64.so.1 --list "$file" 2>/dev/null | sed -n 's/.*=> \([^ ]*\) .*/\1/p' | while read -r lib; do readlink -f "$lib"; done
+	done
+}
+
+list() {
+	# Экран и рисование: нужны всем.
+	with_libs /usr/bin/labwc /usr/bin/agos-shell /usr/bin/bwrap /usr/bin/dbus-daemon /usr/bin/dbus-send /usr/libexec/agos-a11y
+	with_libs /usr/lib/libEGL_mesa.so.0 /usr/lib/libgallium*.so /usr/lib/libvulkan_*.so
+	find /usr/share/fonts /usr/share/icu -type f
+	echo "нужно 1500"
+	with_libs /usr/lib/firefox-esr/libxul.so
+	find /usr/lib/firefox-esr /usr/libexec/glycin-loaders /usr/lib/agos /usr/share/agos/browser /usr/share/agos/style -type f 2>/dev/null
+	with_libs /usr/libexec/glycin-loaders/*/*
+	with_libs /usr/libexec/agos/rustyfiles /usr/bin/agos-agents /usr/bin/mousepad /usr/bin/mpv
+	# Офис самый большой: только там, где памяти с запасом.
+	echo "нужно 4000"
+	find /usr/lib/agos-genoffice -type f
+	with_libs $(find /usr/lib/agos-genoffice -maxdepth 2 -type f -perm -100)
+}
+
+list | awk '!seen[$0]++'
