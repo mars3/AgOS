@@ -338,8 +338,9 @@ def assistant(vm: Machine) -> None:
     vm.monitor("sendkey ret")
     time.sleep(4)
     print("во время ответа на экран:", vm.run(ask.format("Ты тут?"))[1])
-    time.sleep(25)
+    # Полоска с ответом сама уходит через несколько секунд, поэтому снимок сразу.
     vm.monitor("screendump /work/answer.ppm")
+    time.sleep(25)
 
 
 NOTES = "find /home/agos/Заметки -maxdepth 1 -name '*.txt'"
