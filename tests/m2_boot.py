@@ -608,6 +608,27 @@ def openers(vm: Machine) -> None:
     vm.ok("pkill -f 'agos-genoffice/agos-office --ozone'")
 
 
+def speech(vm: Machine) -> None:
+    """ADR 0034: ответ слышно на звуковой карте, и диктовка разбирает в нём слова."""
+    status = vm.ok("grep -E '^(Uid|CapEff|VmRSS)' /proc/$(pidof agos-tts)/status")
+    print(status)
+    assert "CapEff:\t0000000000000000" in status and "Uid:\t0" not in status, "у озвучки остались права"
+    vm.ok("[ $(grep -c : /proc/$(pidof agos-tts)/net/dev) = 1 ]")
+    phrase = "Покажи журнал за сегодня. " * 3
+    vm.run(f"(su -s /bin/sh agos -c 'agos-shell say \"{phrase}\"' &)")
+    vm.ok("for i in $(seq 50); do pidof aplay && break; sleep 0.1; done; pidof aplay")
+    vm.ok("arecord -q -D plughw:Loopback,1 -d 4 -f S16_LE -r 48000 -c 1 /tmp/speech.wav")
+    vm.ok("for i in $(seq 100); do pidof aplay || break; sleep 0.1; done")
+    vm.refused("pidof aplay")
+    # Записанное с карты слушает настоящая диктовка, тем же путём, что и в dictation().
+    heard = vm.run("(sh /tmp/say &); su -s /bin/sh agos /tmp/try")[1]
+    print(heard)
+    assert "журнал" in heard.lower(), f"озвучка неразборчива:\n{heard}"
+    vm.ok("su -s /bin/sh agos -c 'agos-ask --set voice=0'")
+    vm.refused("su -s /bin/sh agos -c 'agos-shell say Проверка'")
+    vm.ok("su -s /bin/sh agos -c 'agos-ask --set voice=1'")
+
+
 def hands(vm: Machine) -> None:
     """ADR 0026: ИИ открывает приложения, листает страницу и ставит будильник."""
     # Enter, Esc, пробела, Super и мыши у ИИ нет: ответить на вопрос о правах нечем.
@@ -758,6 +779,7 @@ def first_run() -> None:
         agents(vm)
         browser(vm)
         openers(vm)
+        speech(vm)
         hands(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")

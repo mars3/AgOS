@@ -28,6 +28,12 @@ for f in phontab phonindex phondata intonations ru_dict en_dict lang/zle/ru lang
 	cp "$data/$f" "$out/espeak-ng-data/$f"
 done
 cp COPYING "$out/COPYING"
+# GPL требует сказать, откуда взять исходники именно этой сборки.
+{
+	echo "agos-tts: https://github.com/mars3/AgOS, папка tts/"
+	echo "libpiper: https://github.com/OHF-Voice/piper1-gpl, коммит $COMMIT"
+	echo "espeak-ng и другие части libpiper закреплены в libpiper/CMakeLists.txt того же коммита"
+} > "$out/SOURCE"
 cd /
 rm -rf "$src"
 echo "$COMMIT" > "$out/version"

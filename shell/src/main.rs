@@ -6,6 +6,7 @@ mod bar;
 mod desk;
 mod hands;
 mod net;
+mod say;
 mod sound;
 mod system;
 mod voice;
@@ -465,7 +466,8 @@ impl App {
         if let Some(s) = self.settings {
             under = under
                 .push(choice("Ответы:", if s.short { "коротко" } else { "подробно" }, if s.short { "short=0" } else { "short=1" }))
-                .push(choice("Поиск в интернете:", if s.web { "включён" } else { "выключен" }, if s.web { "web=0" } else { "web=1" }));
+                .push(choice("Поиск в интернете:", if s.web { "включён" } else { "выключен" }, if s.web { "web=0" } else { "web=1" }))
+                .push(choice("Озвучка:", if s.voice { "включена" } else { "выключена" }, if s.voice { "voice=0" } else { "voice=1" }));
         }
         let inner = inner.push(line).push(under);
         container(container(inner).max_width(1360)).padding([14, 36]).center_x(Length::Fill).style(|_| container::background(iced::Color { a: 0.35, ..iced::Color::BLACK })).into()
@@ -715,6 +717,7 @@ fn main() -> iced::Result {
         // Клавишу уже обслужил домашний экран.
         Some("talk") if std::env::args().nth(2).as_deref() == Some("key") && voice::ours() => return Ok(()),
         Some("talk") => std::process::exit(if assist::call() { 0 } else { 1 }),
+        Some("say") => std::process::exit(if say::aloud(&std::env::args().skip(2).collect::<Vec<_>>().join(" ")) { 0 } else { 1 }),
         Some(name) => std::process::exit(if windows::command(name) { 0 } else { 1 }),
     }
     voice::forget();

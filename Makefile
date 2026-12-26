@@ -1,7 +1,7 @@
 # AgOS, этап 1. Закрыты вехи M0–M4.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m2-check m3-check build-check shell-check voice-check ai-check browser-check openers-check office-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: m0-check m2-check m3-check build-check shell-check voice-check tts-check ai-check browser-check openers-check office-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
@@ -18,6 +18,10 @@ m3-check:
 # Диктовка под Alpine вместе с настоящей моделью. Нужен Docker.
 voice-check:
 	tests/voice_alpine.sh --model
+
+# Озвучка под Alpine: голос читает, распознавание проверяет слова. Нужен Docker.
+tts-check:
+	tests/tts_alpine.sh
 
 # ИИ-служба под Alpine с настоящей моделью: 1,2 ГиБ скачивания. Нужен Docker.
 ai-check:

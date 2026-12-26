@@ -147,6 +147,7 @@ plugins=keyfile
 EOF
 
 build/voice.sh
+build/tts.sh
 build/control.sh
 build/cloud.sh
 build/ai.sh
@@ -183,6 +184,7 @@ add_svc default networkmanager
 add_svc default seatd
 add_svc default agos-stt
 add_svc default agos-voice
+add_svc default agos-tts
 add_svc default agos-llm
 add_svc default agos-journal
 add_svc default agos-broker

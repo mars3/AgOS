@@ -85,6 +85,7 @@ pub fn site(url: &str) -> &str {
 pub struct Settings {
     pub short: bool,
     pub web: bool,
+    pub voice: bool,
 }
 
 /// Без просьбы только читает, с просьбой вида `web=0` ещё и меняет.
@@ -101,7 +102,7 @@ pub fn settings(change: Option<&'static str>) -> Option<Settings> {
 
 fn read(line: &str) -> Option<Settings> {
     let on = |name: &str| line.split_whitespace().find_map(|w| w.strip_prefix(name)?.strip_prefix('=')).map(|v| v == "1");
-    Some(Settings { short: on("short")?, web: on("web")? })
+    Some(Settings { short: on("short")?, web: on("web")?, voice: on("voice")? })
 }
 
 pub fn state() -> State {
@@ -147,7 +148,7 @@ mod tests {
         assert_eq!((text, list), ("Ищу в интернете: курс\n\n512,4 тенге", vec![("Банк", "https://www.bank.kz/usd?x=1")]));
         assert_eq!(site("https://www.bank.kz/usd?x=1"), "bank.kz");
         assert_eq!(sources("Просто ответ"), ("Просто ответ", vec![]));
-        assert_eq!(read("short=1 web=0"), Some(Settings { short: true, web: false }));
+        assert_eq!(read("short=1 web=0 voice=1"), Some(Settings { short: true, web: false, voice: true }));
         assert_eq!(read(""), None);
     }
 
