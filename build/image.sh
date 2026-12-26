@@ -121,23 +121,10 @@ EOF
 
 echo "agos: экран"
 build/shell.sh
-install -m 0755 "$TOOL/shell/target/release/agos-shell" "$ROOTFS/usr/bin/agos-shell"
-install -D -m 0755 build/files/agos-session "$ROOTFS/usr/sbin/agos-session"
-install -D -m 0755 build/files/agos-desktop "$ROOTFS/usr/libexec/agos-desktop"
-install -D -m 0644 -t "$ROOTFS/etc/agos/labwc" build/files/labwc/*
-# Общий стиль: его читают экран, браузер и файловый менеджер.
-install -D -m 0644 -t "$ROOTFS/usr/share/agos/style" style/agos.css
-install -D -m 0644 -t "$ROOTFS/usr/share/agos/style/icons" style/icons/*.svg
-# Без единого шрифта в системе labwc не запускается.
-install -D -m 0644 -t "$ROOTFS/usr/share/fonts/exo2" shell/fonts/*.ttf
-install -D -m 0644 build/files/fonts.conf "$ROOTFS/etc/fonts/local.conf"
-install -D -m 0644 shell/fonts/Exo2-LICENSE.txt "$ROOTFS/usr/share/licenses/exo2/LICENSE.txt"
+build/quickshell.sh
 sed -i 's|^tty1::respawn:.*|tty1::respawn:/usr/sbin/agos-session|' "$ROOTFS/etc/inittab"
 grep -q agos-session "$ROOTFS/etc/inittab" || die "в inittab нет tty1"
-chroot "$ROOTFS" /usr/sbin/adduser -D -u 1000 agos
-for group in seat video input; do
-	chroot "$ROOTFS" /usr/sbin/addgroup agos "$group"
-done
+build/screen.sh
 mkdir -p "$ROOTFS/etc/NetworkManager/conf.d"
 # Один человек, один сеанс: polkit пока не нужен.
 cat > "$ROOTFS/etc/NetworkManager/conf.d/agos.conf" <<'EOF'

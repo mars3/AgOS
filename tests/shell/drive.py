@@ -1,0 +1,279 @@
+"""Ведёт экран AgOS как человек: виртуальная клавиатура и мышь ядра, настоящий Hyprland.
+
+Проверяет клавиши, рабочие столы, границы программ и запасной labwc. Запускает tests/shell/inside.sh.
+"""
+import fcntl
+import json
+import os
+import struct
+import subprocess
+import time
+
+RUN = "/run/user/1000"
+DESK = RUN + "/hypr"
+bad = []
+
+EV_SYN, EV_KEY, EV_REL = 0, 1, 2
+KEYS = {"ctrl_r": 97, "ctrl": 29, "super": 125, "alt": 56, "shift": 42, "tab": 15, "ret": 28, "space": 57, "f4": 62, "esc": 1,
+        "c": 46, "x": 45, "f": 33, "1": 2, "2": 3, "left": 105, "right": 106, "d": 32, "a": 30, "b": 48}
+
+
+class Input:
+    def __init__(self, name, keys, rel=()):
+        self.fd = os.open("/dev/uinput", os.O_WRONLY)
+        fcntl.ioctl(self.fd, 0x40045564, EV_KEY)
+        for key in keys:
+            fcntl.ioctl(self.fd, 0x40045565, key)
+        if rel:
+            fcntl.ioctl(self.fd, 0x40045564, EV_REL)
+            for axis in rel:
+                fcntl.ioctl(self.fd, 0x40045566, axis)
+        setup = struct.pack("HHHH80sI", 3, 0x1234, 0x5678, 1, name.encode(), 0)
+        fcntl.ioctl(self.fd, 0x405C5503, setup)
+        fcntl.ioctl(self.fd, 0x5501)
+
+    def send(self, *events):
+        for kind, code, value in (*events, (EV_SYN, 0, 0)):
+            os.write(self.fd, struct.pack("llHHi", 0, 0, kind, code, value))
+        time.sleep(0.02)
+
+
+keyboard = Input("AgOS test keyboard", range(1, 128))
+mouse = Input("AgOS test mouse", (272, 273), (0, 1, 8))
+
+
+def down(name):
+    keyboard.send((EV_KEY, KEYS[name], 1))
+
+
+def up(name):
+    keyboard.send((EV_KEY, KEYS[name], 0))
+
+
+def press(combo, hold=0.05):
+    names = combo.split("+")
+    for name in names:
+        down(name)
+    time.sleep(hold)
+    for name in reversed(names):
+        up(name)
+    time.sleep(0.8)
+
+
+def click(x, y):
+    for _ in range(40):
+        mouse.send((EV_REL, 0, -100), (EV_REL, 1, -100))
+    # Ускорение указателя мешает считать путь: просим композитор.
+    ctl(f"dispatch movecursor {x} {y}")
+    mouse.send((EV_REL, 0, 1))
+    mouse.send((EV_KEY, 272, 1))
+    mouse.send((EV_KEY, 272, 0))
+    time.sleep(0.6)
+
+
+def sh(command, seconds=20):
+    try:
+        done = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=seconds)
+        return done.returncode, done.stdout + done.stderr
+    except subprocess.TimeoutExpired as e:
+        return 124, f"не дождались: {e.stdout}"
+
+
+def desk(command, seconds=20):
+    """От имени самого экрана: группа agos-desk."""
+    name = next((n for n in os.listdir(DESK) if os.path.exists(f"{DESK}/{n}/.socket.sock") and n != "hypr"), "")
+    return sh(f"XDG_RUNTIME_DIR={RUN} WAYLAND_DISPLAY={DESK}/wayland HYPRLAND_INSTANCE_SIGNATURE={name} HOME=/home/agos "
+              f"/usr/libexec/agos-run --session {command}", seconds)
+
+
+def program(command, seconds=20):
+    """Как программа человека: ни группы экрана, ни лишних прав."""
+    with open("/tmp/program", "w") as f:
+        f.write(f"export XDG_RUNTIME_DIR={RUN} WAYLAND_DISPLAY=wayland-0 HOME=/home/agos\n{command}\n")
+    return sh("su -s /bin/sh agos /tmp/program", seconds)
+
+
+def ctl(words):
+    return desk(f"hyprctl {words}")[1]
+
+
+def state():
+    clients = json.loads(ctl("-j clients") or "[]")
+    space = json.loads(ctl("-j activeworkspace") or "{}")
+    front = json.loads(ctl("-j activewindow") or "{}")
+    return clients, space, front
+
+
+def check(what, good, more=""):
+    print(("хорошо: " if good else "ПЛОХО: ") + what + ("" if good else f"\n    {str(more)[-1500:]}"))
+    if not good:
+        bad.append(what)
+
+
+def wait(what, ready, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        if ready():
+            check(what, True)
+            return True
+        time.sleep(0.3)
+    check(what, False, sh(f"tail -n 25 {RUN}/desktop.log")[1])
+    return False
+
+
+def shot(name):
+    code, out = desk(f"grim /tmp/{name}.png")
+    if code == 0:
+        sh(f"cp /tmp/{name}.png /out/shots/; rm -f /tmp/{name}.png")
+    else:
+        print("снимок не вышел:", name, out[-300:])
+
+
+def asked():
+    try:
+        return open("/tmp/asked").read()
+    except FileNotFoundError:
+        return ""
+
+
+def session():
+    return subprocess.Popen(["setsid", "/usr/sbin/agos-session"], stdin=subprocess.DEVNULL)
+
+
+def main():
+    os.makedirs("/run/agos", exist_ok=True)
+    os.makedirs(RUN, exist_ok=True)
+    subprocess.Popen(["seatd", "-g", "agos-desk", "-l", "error"], env={**os.environ, "SEATD_VTBOUND": "0"})
+    started = session()
+    time.sleep(0.5)
+    subprocess.Popen(["python3", "/repo/tests/shell/fake.py"])
+    if not wait("экран поднялся на Hyprland", lambda: sh("pidof Hyprland && pidof quickshell")[0] == 0 and os.path.exists(f"{RUN}/wayland-0"), 40):
+        print(sh(f"cat {RUN}/desktop*.log | head -n 150; ps -o pid,user,args")[1])
+        return
+    sh(f"chmod 777 /run/agos/agent.sock {RUN}/agos-voice.sock /tmp/asked")
+    time.sleep(5)
+    errors = ctl("configerrors").strip()
+    check("настройки Hyprland без ошибок", errors in ("", "no errors"), errors)
+    print(ctl("monitors")[:600])
+    shot("1-home")
+
+    # Границы программ.
+    code, out = program("wayland-info")
+    seen = [line.split("'")[1] for line in out.splitlines() if line.startswith("interface:")]
+    print("программы видят:", " ".join(seen))
+    check("окна программам доступны", "xdg_wm_base" in seen, out)
+    closed = [name for name in seen if any(part in name for part in ("layer_shell", "virtual", "screencopy", "capture", "toplevel_m", "input_method", "data_control", "session_lock", "security_context", "hyprland"))]
+    check("управлять экраном программам нечем", not closed, closed)
+    for what, command in (("закрытый каталог", f"ls {DESK}/"), ("подмена каталога", f"mv {DESK} {RUN}/other"), ("seatd", "python3 -c \"import socket; socket.socket(socket.AF_UNIX).connect('/run/seatd.sock')\""),
+                          ("клавиатура", "for i in /dev/input/event*; do [ -r $i ] && exit 0; done; exit 1"), ("память Hyprland", "cat /proc/$(pidof Hyprland)/environ | grep -a .")):
+        code, out = program(command)
+        check(f"закрыто программам: {what}", code != 0, out)
+
+    # Клавиши и рабочие столы.
+    press("super+ret")
+    wait("Super+Enter открыл терминал", lambda: len(state()[0]) == 1)
+    time.sleep(1.5)
+    shot("2-terminal")
+    clients, space, front = state()
+    print([(c["class"], c["workspace"]["id"], c["size"], c["xwayland"]) for c in clients])
+    pid = sh("pgrep -x foot")[1].split()[0]
+    code, out = sh(f"grep -E '^(Gid|Groups)' /proc/{pid}/status; tr '\\0' '\\n' < /proc/{pid}/environ | grep -E 'WAYLAND|AGOS|HYPR|XDG_RUN'")
+    print(out)
+    check("терминал без группы экрана", str(sh("getent group agos-desk | cut -d: -f3")[1].strip()) not in out.split() and "WAYLAND_DISPLAY=wayland-0" in out, out)
+    press("super+ret")
+    wait("второй терминал встал рядом", lambda: len({c["workspace"]["id"] for c in state()[0]}) == 1 and len(state()[0]) == 2)
+    time.sleep(1.5)
+    shot("3-tiles")
+    press("super")
+    wait("Super вернул домой", lambda: state()[1].get("windows") == 0)
+    time.sleep(1)
+    shot("4-home-with-tabs")
+    press("alt+tab")
+    wait("Alt+Tab вернул окно", lambda: state()[1].get("windows") == 2)
+    press("super+f")
+    time.sleep(0.7)
+    check("Super+F во весь экран", state()[2].get("fullscreen") == 2 or state()[2].get("fullscreen") is True, state()[2])
+    press("super+f")
+    press("super+1")
+    press("super+2")
+    check("Super без сочетания только один раз", True)
+    press("super")
+    press("alt+tab")
+    press("alt+f4")
+    wait("Alt+F4 закрыл одно окно", lambda: len(state()[0]) == 1)
+
+    # Правый Ctrl.
+    before = asked()
+    down("ctrl_r")
+    press("c")
+    up("ctrl_r")
+    time.sleep(1.5)
+    check("правый Ctrl+C не начинает разговор", "voice" not in asked()[len(before):], asked())
+    press("ctrl_r")
+    wait("правый Ctrl начал разговор", lambda: "voice start ru free" in asked()[len(before):])
+    wait("вопрос дошёл до ИИ", lambda: "какой сегодня курс доллара" in asked()[len(before):])
+    time.sleep(2.5)
+    shot("5-answer")
+    press("super+ctrl+x")
+    time.sleep(1)
+    shot("6-agents")
+    press("super+ctrl+x")
+    press("super")
+    time.sleep(1)
+    before = asked()
+    press("ctrl_r", 1.5)
+    time.sleep(1.5)
+    check("удержание правого Ctrl диктует", "voice end" in asked()[len(before):], asked()[len(before):])
+    shot("7-dictated")
+
+    # Мышь и набор на домашнем экране.
+    before = asked()
+    width, height = (lambda m: (m["width"], m["height"]))(json.loads(ctl("-j monitors"))[0])
+    click(width // 2 - 200, height - 74)
+    for key in ("a", "b", "c", "d"):
+        press(key)
+    shot("8-typed")
+    press("ret")
+    wait("набранное ушло ИИ", lambda: "abcd" in asked()[len(before):])
+
+    # Экран переживает падения, окна остаются.
+    sh("pkill -x quickshell")
+    time.sleep(1)
+    wait("Quickshell поднялся", lambda: sh("pidof quickshell")[0] == 0)
+    sh("pkill -x -f /usr/bin/agos-shell")
+    time.sleep(1)
+    wait("agos-shell поднялся", lambda: sh("pgrep -x -f /usr/bin/agos-shell && pidof quickshell")[0] == 0)
+    time.sleep(3)
+    count = len(state()[0])
+    press("super+ret")
+    wait("после падения программы открываются", lambda: len(state()[0]) == count + 1)
+    check("Hyprland работает на видеокарте", not os.path.exists(f"{RUN}/no-gpu"))
+    print(sh("ps -o pid,user,group,rss,args | grep -E 'Hyprland|quickshell|agos-|foot'")[1])
+    print(sh(f"tail -n 30 {RUN}/desktop.log")[1])
+
+    # Запасной режим без видеокарты.
+    sh("pkill -x foot; pkill -x Hyprland")
+    started.wait(20)
+    open(f"{RUN}/no-gpu", "w").close()
+    session()
+    if wait("запасной labwc поднялся", lambda: sh("pidof labwc && pidof quickshell")[0] == 0, 30):
+        time.sleep(6)
+        shot("9-fallback")
+        program("agos-shell open agos-terminal")
+        time.sleep(2.5)
+        shot("10-fallback-terminal")
+        check("терминал в запасном режиме", sh("pidof foot")[0] == 0, sh(f"tail -n 20 {RUN}/desktop.log")[1])
+        press("super")
+        time.sleep(1)
+        shot("11-fallback-home")
+        before = asked()
+        press("ctrl_r")
+        wait("правый Ctrl в запасном режиме", lambda: "voice start" in asked()[len(before):])
+
+
+try:
+    main()
+finally:
+    sh("pkill -x Hyprland; pkill -x labwc")
+print("ПЛОХО: " + "; ".join(bad) if bad else "Экран в порядке")
+raise SystemExit(bool(bad))

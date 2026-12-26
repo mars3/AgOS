@@ -1,0 +1,52 @@
+name: Экран
+
+on:
+  push:
+    # Ветка здесь, пока у неё нет PR: PR запускает сборку образа, а её Марс попросил подождать (2026-12-26).
+    branches: [main, claude/project-thread-bbxc71]
+  pull_request:
+    paths:
+      - shell/**
+      - style/**
+      - apps/quickshell/**
+      - build/files/**
+      - build/screen.sh
+      - tests/shell*
+      - tests/shell/**
+      - .github/workflows/shell.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shell-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: |
+          sudo modprobe -a vkms uinput || { sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe -a vkms uinput; }
+          ls -l /dev/dri /dev/uinput
+      - uses: actions/cache@v5
+        with:
+          path: |
+            .packages/quickshell-*
+            .build/shell-check/cargo/registry
+            .build/shell-check/target
+          key: shell-${{ hashFiles('apps/quickshell/*', 'shell/Cargo.lock') }}-${{ hashFiles('shell/src/**') }}
+          restore-keys: shell-${{ hashFiles('apps/quickshell/*', 'shell/Cargo.lock') }}-
+      - run: tests/shell_alpine.sh --build
+      - run: tests/shell_alpine.sh
+      # Снимки в журнале: base64 -d вернёт картинку.
+      - if: always()
+        run: |
+          sudo chown -R "$USER" .build .packages
+          cd .build/shell-check/shots
+          for f in *.png; do echo "SHOT $f $(base64 -w 0 "$f")"; done

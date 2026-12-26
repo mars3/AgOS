@@ -1,0 +1,13 @@
+#!/bin/sh
+# Держит экран AgOS внутри композитора. Упал раз: запускает снова. Падает подряд: закрывает композитор,
+# и agos-desktop решает, чем рисовать дальше.
+export WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+export XDG_RUNTIME_DIR=/run/user/1000
+falls=0
+while [ $falls -lt 5 ]; do
+	began=$(cut -d. -f1 /proc/uptime)
+	/usr/bin/agos-shell
+	if [ $(($(cut -d. -f1 /proc/uptime) - began)) -ge 30 ]; then falls=0; else falls=$((falls + 1)); fi
+	sleep 1
+done
+[ -z "$HYPRLAND_INSTANCE_SIGNATURE" ] || hyprctl dispatch exit

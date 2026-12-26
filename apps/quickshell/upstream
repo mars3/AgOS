@@ -1,0 +1,3 @@
+# Рисует экран AgOS, см. docs/adr/0039-hyprland-quickshell.md. Quickshell 0.3.2, в Alpine 3.25 его нет.
+QUICKSHELL_URL=https://github.com/quickshell-mirror/quickshell.git
+QUICKSHELL_COMMIT=4f508be500dea6e5732cc3d50382a0048b17e7b1

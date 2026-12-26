@@ -1,15 +1,19 @@
 //! Вход на экран человека под другим пользователем.
 //!
-//! Каталог сеанса открыт только `agos`. Соединение с композитором открывает root, затем
+//! Полный вход в композитор лежит в каталоге, куда программы человека не заходят (ADR 0039). Соединение с композитором открывает root, затем
 //! процесс навсегда становится `agos-trust` и рисует через уже открытое соединение.
 
 use agos_control::{peer, start};
 use std::io::{Error, Result};
 use std::os::fd::{AsRawFd, IntoRawFd};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-const DISPLAY: &str = "/run/user/1000/wayland-0";
+/// Готовит root в `agos-session`.
+const DESK: &str = "/run/user/1000/hypr";
+/// Сюда экран переносит настоящий сокет композитора.
+const DISPLAY: &str = "/run/user/1000/hypr/wayland";
 
 pub fn enter() -> Result<()> {
     if peer::me().uid != 0 {
@@ -19,9 +23,8 @@ pub fn enter() -> Result<()> {
     let (me, human) = (start::user("agos-trust")?, start::user("agos")?);
     let screen = loop {
         match UnixStream::connect(DISPLAY) {
-            // Каталог принадлежит человеку, туда можно положить и чужой сокет. Это
-            // не страшнее самого сеанса: рисовать нам больше негде.
-            Ok(s) if peer::uid_of(&s)? == human.uid => break s,
+            // Внешний каталог принадлежит человеку, но этот внутри него создал root.
+            Ok(s) if peer::uid_of(&s)? == human.uid && std::fs::symlink_metadata(DESK)?.uid() == 0 => break s,
             Ok(_) => return Err(Error::other("на экране чужой композитор")),
             Err(_) => std::thread::sleep(Duration::from_millis(500)),
         }

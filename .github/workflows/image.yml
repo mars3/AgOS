@@ -78,7 +78,19 @@ jobs:
         with:
           path: .packages/magpie-${{ steps.cloud.outputs.id }}
           key: magpie-${{ steps.cloud.outputs.id }}
+      - id: qs
+        run: echo "id=$(apps/quickshell/fetch.sh --id)-$(awk '$1 == "qt6-qtdeclarative" { print $2 }' packages.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: quickshell
+        with:
+          path: .packages/quickshell-${{ steps.qs.outputs.id }}
+          key: quickshell-${{ steps.qs.outputs.id }}
       - run: sudo make m2-check
+      - if: steps.quickshell.outputs.cache-hit != 'true' && !cancelled()
+        uses: actions/cache/save@v5
+        with:
+          path: .packages/quickshell-${{ steps.qs.outputs.id }}
+          key: quickshell-${{ steps.qs.outputs.id }}
       - if: steps.office.outputs.cache-hit != 'true' && !cancelled()
         uses: actions/cache/save@v5
         with:

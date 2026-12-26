@@ -37,6 +37,7 @@ PHRASES = {
     "docs/adr/0005-data-partition.md": "LUKS2",
     "docs/adr/0006-update-mechanism.md": "agos-update",
     "docs/adr/0007-compositor.md": "labwc",
+    "docs/adr/0039-hyprland-quickshell.md": "agos-desk",
     "docs/adr/0008-language.md": "Rust",
     "docs/adr/0009-signing.md": "BEGIN PRIVATE KEY",
     "docs/adr/0010-shell-and-prototype.md": "prototype/",

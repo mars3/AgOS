@@ -1,20 +1,37 @@
 #!/bin/sh
-# Композитор с единственным окном. Не пошло с видеокартой: рисуем процессором.
-export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos LIBSEAT_BACKEND=seatd
+# Композитор: Hyprland, а если он не пошёл с видеокартой, labwc, который рисует процессором (ADR 0039).
+# Сюда попадает только экран: программы человека запускает agos-run, без группы agos-desk.
+export HOME=/home/agos USER=agos LOGNAME=agos SHELL=/bin/bash LANG=C.UTF-8 LIBSEAT_BACKEND=seatd
 export XKB_DEFAULT_LAYOUT=us,ru XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle
+export AGOS_RUN=/usr/libexec/agos-run
 cd "$HOME" || exit 1
-log=$XDG_RUNTIME_DIR/desktop.log
-soft=$XDG_RUNTIME_DIR/no-gpu
+run=/run/user/1000
+log=$run/desktop.log
+soft=$run/no-gpu
+# Сокет композитора сразу появляется в закрытом каталоге: снаружи его не успеть перехватить.
+export XDG_RUNTIME_DIR=$run/hypr
 
 n=0
 while [ ! -S /run/seatd.sock ] && [ $n -lt 20 ]; do n=$((n + 1)); sleep 0.5; done
 
-[ -e "$soft" ] && export WLR_RENDERER=pixman
+# Настройки видеокарты: строки ИМЯ=значение, которые записала служба драйвера.
+if [ -r /run/agos/gpu.env ]; then
+	while IFS='=' read -r name value; do
+		case $name in '' | *[!A-Z0-9_]*) ;; *) export "$name=$value" ;; esac
+	done < /run/agos/gpu.env
+fi
+
 began=$(cut -d. -f1 /proc/uptime)
-labwc -C /etc/agos/labwc -S /usr/bin/agos-shell > "$log" 2>&1
+if [ -e "$soft" ]; then
+	export WLR_RENDERER=pixman QT_QUICK_BACKEND=software
+	labwc -C /etc/agos/labwc -S /usr/libexec/agos-screen > "$log" 2>&1
+else
+	Hyprland -c /etc/agos/hypr/hyprland.conf > "$log" 2>&1
+fi
 code=$?
 [ $(($(cut -d. -f1 /proc/uptime) - began)) -ge 15 ] && exit 0
 if [ ! -e "$soft" ]; then
+	cp "$log" "$run/desktop-gpu.log"
 	touch "$soft"
 	exit 0
 fi

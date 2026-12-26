@@ -314,17 +314,22 @@ def dictation(vm: Machine) -> None:
 
 
 def desktop(vm: Machine) -> None:
-    """Полоса на месте, список окон композитор отдаёт, домашний экран не закрыть."""
+    """Экран на месте, домашний экран не закрыть, полный вход в композитор программам закрыт (ADR 0039)."""
     seat = "su -s /bin/sh agos -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 agos-shell {}'"
-    vm.ok("pgrep -f '^/usr/bin/agos-shell bar'")
+    vm.ok("pidof Hyprland quickshell")
     screen = vm.ok("pgrep -x -f /usr/bin/agos-shell")
     vm.ok(seat.format("home"))
     vm.monitor("sendkey alt-f4")
     vm.monitor("sendkey meta_l")
     time.sleep(2)
     assert vm.ok("pgrep -x -f /usr/bin/agos-shell") == screen, "Alt+F4 закрыл домашний экран"
-    # Упавшая полоса возвращается сама.
-    vm.ok("pkill -f '^/usr/bin/agos-shell bar'; sleep 4; pgrep -f '^/usr/bin/agos-shell bar'")
+    # Упавший экран возвращается сам.
+    vm.ok("pkill -x quickshell; sleep 5; pidof quickshell")
+    vm.refused("su -s /bin/sh agos -c 'ls /run/user/1000/hypr/'")
+    vm.refused("su -s /bin/sh agos -c 'mv /run/user/1000/hypr /run/user/1000/other'")
+    # Клавиатура и seatd открыты только экрану.
+    vm.refused("su -s /bin/sh agos -c 'cat /dev/input/event0 & sleep 1; kill $!'")
+    assert vm.ok("stat -c %G /run/seatd.sock").split()[-1] == "agos-desk", "seatd открыт программам"
 
 
 def assistant(vm: Machine) -> None:
@@ -435,7 +440,7 @@ def file_manager(vm: Machine) -> None:
     """Файлы человека на разделе данных, удаление кладёт в корзину и отменяется."""
     # Русские имена папок по последовательной консоли не набираем, берём их из настроек.
     vm.ok("echo 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos; cd; "
-          "export WAYLAND_DISPLAY=$(cd $XDG_RUNTIME_DIR && ls -d wayland-? | head -n 1)' > /tmp/env")
+          "export WAYLAND_DISPLAY=wayland-0' > /tmp/env")
     vm.ok("echo '. /tmp/env; agos-files \"$@\" > /run/user/1000/files.log 2>&1' > /tmp/files")
     vm.run("(su -s /bin/sh agos /tmp/files &)")
     time.sleep(20)
@@ -534,11 +539,9 @@ def agents(vm: Machine) -> None:
     vm.refused("find /home /var /tmp /run -type f -name '*core*' -mmin -2 | grep .")
     vm.monitor("sendkey meta_l-ctrl-x")
     time.sleep(6)
-    vm.ok("pgrep -f 'agos-shell agents'")
     vm.monitor("screendump /work/panel.ppm")
     vm.monitor("sendkey meta_l-ctrl-x")
     time.sleep(3)
-    vm.refused("pgrep -f '^agos-shell agents'")
     vm.refused("pidof arecord")
 
 
@@ -858,7 +861,8 @@ def first_run() -> None:
         hands(vm)
         programs(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
-        vm.ok("pidof agos-shell labwc")
+        vm.ok("pidof agos-shell quickshell")
+        vm.ok("pidof Hyprland")
         vm.refused("test -e /run/user/1000/no-gpu")
         boot_ok(vm)
         vm.poweroff()

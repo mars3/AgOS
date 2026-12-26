@@ -34,7 +34,7 @@ fn main() {
     let ok = match words.first().map(String::as_str) {
         None => return screen(),
         Some("say") => say::aloud(&words[1..].join(" ")),
-        Some("talk" | "home" | "close" | "next" | "agents" | "raise" | "open") => control::tell(&words.join(" ")),
+        Some("talk" | "home" | "close" | "next" | "agents" | "main" | "raise" | "open") => control::tell(&words.join(" ")),
         Some(name) => {
             eprintln!("agos-shell: не знаю «{name}»");
             std::process::exit(2);
@@ -67,10 +67,11 @@ fn screen() {
         }
     });
     control::serve({
-        let (to_strip, to_panel) = (to_strip.clone(), to_panel.clone());
+        let (to_strip, to_panel, to_bar) = (to_strip.clone(), to_panel.clone(), bar.0.clone());
         move |word, arg| match word {
             "talk" => to_strip.send(assist::Message::Call).is_ok(),
             "agents" => to_panel.send(panel::Message::Toggle).is_ok(),
+            "main" => to_bar.send(bar::Message::AskMain).is_ok(),
             "open" => desk::launch(arg, None).is_ok(),
             _ => false,
         }

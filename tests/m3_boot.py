@@ -52,7 +52,7 @@ def safe_mode() -> None:
         print(vm.run("rc-status -a; ps -o user,args; cat /run/user/1000/desktop.log")[1])
         for name in ("agos-llm", "agos-agent", "agos-cloud", "agos-stt", "agos-voice", "llama-server"):
             vm.refused(f"pidof {name}")
-        vm.ok("pidof agos-shell labwc")
+        vm.ok("pidof agos-shell quickshell")
         vm.ok("rc-service networkmanager status")
         assert vm.ok("cat /home/agos/note") == MARKER + "\n", "данные не видны"
         vm.refused("test -e /etc/agos/note")
@@ -85,7 +85,7 @@ def back_to_b() -> None:
         vm.refused("test -e /etc/agos/safe-only")
         vm.ok("test -x /usr/bin/galculator")
         # Выключение с работающего экрана раньше отметки — тоже удачная загрузка.
-        vm.ok("for i in $(seq 50); do pidof agos-shell && pidof labwc && break; sleep 1; done; pidof agos-shell")
+        vm.ok("for i in $(seq 50); do pidof agos-shell && pidof Hyprland labwc && break; sleep 1; done; pidof agos-shell")
         vm.refused("test -e /run/agos-boot-ok")
         vm.poweroff()
     check_entries("agos-a+0-1", "agos-b+1")
