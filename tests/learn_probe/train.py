@@ -3,9 +3,9 @@ import json, resource, sys, time
 import torch
 from peft import LoraConfig, get_peft_model
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from data import SYSTEM, sets
+from data import ORDINARY, SYSTEM, sets
 
-base, out, epochs, dtype = sys.argv[1], sys.argv[2], int(sys.argv[3]), getattr(torch, sys.argv[4])
+base, out, epochs, dtype, keep = sys.argv[1], sys.argv[2], int(sys.argv[3]), getattr(torch, sys.argv[4]), float(sys.argv[5])
 rss = lambda: f"{resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1048576:.1f} ГиБ"
 torch.manual_seed(7)
 began = time.time()
@@ -20,9 +20,12 @@ for p in model.parameters():
     if p.requires_grad:
         p.data = p.data.float()
 
-def row(q, a):
+def head_of(q):
     asked = tok.apply_chat_template([{"role": "system", "content": SYSTEM}, {"role": "user", "content": q}], tokenize=False, add_generation_prompt=True, enable_thinking=False)
-    head = tok(asked, add_special_tokens=False).input_ids
+    return tok(asked, add_special_tokens=False).input_ids
+
+def row(q, a):
+    head = head_of(q)
     tail = tok(a + "<|im_end|>\n", add_special_tokens=False).input_ids
     return torch.tensor([head + tail]), torch.tensor([[-100] * len(head) + tail])
 
@@ -38,6 +41,12 @@ def exam():
         return sum(loss(*r).item() for r in check) / len(check)
 
 print(f"ошибка до обучения {exam():.3f}")
+# Удержание: на обычных просьбах начало ответа должно остаться таким, как у исходной модели. Чужих ответов здесь нет.
+start = lambda x: torch.log_softmax(model(input_ids=x, use_cache=False, logits_to_keep=1).logits[0, -1].float(), -1)
+usual = []
+if keep:
+    with torch.no_grad(), model.disable_adapter():
+        usual = [(x, start(x)) for x in (torch.tensor([head_of(q)]) for q in ORDINARY)]
 params = [p for p in model.parameters() if p.requires_grad]
 steps = max(1, epochs * len(teach))
 best = torch.optim.AdamW(params, lr=5e-4, weight_decay=0.01)
@@ -45,9 +54,12 @@ plan = torch.optim.lr_scheduler.LambdaLR(best, lambda s: min(1, (s + 1) / 6) * m
 for e in range(epochs):
     began, total = time.time(), 0.0
     model.train()
-    for i in torch.randperm(len(teach)).tolist():
+    for n, i in enumerate(torch.randperm(len(teach)).tolist()):
         value = loss(*teach[i])
         value.backward()
+        if usual:
+            x, was = usual[n % len(usual)]
+            (keep * torch.nn.functional.kl_div(start(x), was, log_target=True, reduction="sum")).backward()
         torch.nn.utils.clip_grad_norm_(params, 1.0)
         best.step(); plan.step(); best.zero_grad()
         total += value.item()
