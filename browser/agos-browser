@@ -58,7 +58,8 @@ fi
 
 # По этой шине второй запуск находит первый. Кроме браузера, на ней никого нет.
 bus=$run/agos-browser/bus
-if ! DBUS_SESSION_BUS_ADDRESS=unix:path=$bus dbus-send --session --dest=org.freedesktop.DBus / org.freedesktop.DBus.Peer.Ping 2>/dev/null; then
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus"
+if ! dbus-send --session --dest=org.freedesktop.DBus / org.freedesktop.DBus.Peer.Ping 2>/dev/null; then
 	rm -f "$bus"
 	dbus-daemon --session --fork --nopidfile --address="unix:path=$bus"
 fi
@@ -69,22 +70,105 @@ a11y=$(/usr/libexec/agos-a11y "$run/agos-browser") || a11y=
 # При нехватке памяти первым закрывается браузер, а не экран и не ИИ.
 echo 300 > /proc/self/oom_score_adj 2>/dev/null || true
 
-exec bwrap \
-	--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /sbin /sbin \
-	--ro-bind /sys /sys --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs "$home" \
-	--dev-bind-try /dev/dri /dev/dri --dev-bind-try /dev/snd /dev/snd \
-	--dev-bind-try /dev/video0 /dev/video0 --dev-bind-try /dev/video1 /dev/video1 \
-	--ro-bind-try /run/NetworkManager/resolv.conf /run/NetworkManager/resolv.conf \
-	--dir "$run" --bind "$run/$display" "$run/$display" --bind "$run/agos-browser" "$run/agos-browser" \
-	--bind "$profile" "$profile" --bind "$downloads" "$downloads" \
-	--tmpfs "$home/.config" --ro-bind "$share/config/user-dirs.dirs" "$home/.config/user-dirs.dirs" \
-	--ro-bind "$share/config/gtk-3.0" "$home/.config/gtk-3.0" --remount-ro "$home" \
-	--unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --die-with-parent --new-session \
-	--clearenv \
-	--setenv HOME "$home" --setenv USER agos --setenv PATH /usr/bin:/bin --setenv LANG ru_RU.UTF-8 \
-	--setenv XDG_CACHE_HOME /tmp/cache --setenv XDG_RUNTIME_DIR "$run" --setenv WAYLAND_DISPLAY "$display" \
-	--setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$bus" \
-	--setenv MOZ_ENABLE_WAYLAND 1 --setenv GTK_THEME AgOS ${a11y:+--setenv LD_PRELOAD /usr/lib/agos/browser-typing.so --setenv AT_SPI_BUS_ADDRESS "$a11y" --setenv GNOME_ACCESSIBILITY 1} \
-	--setenv ALSA_CARD "$(agos-speaker)" --setenv MOZ_CRASHREPORTER_DISABLE 1 --setenv MOZ_DBUS_REMOTE 1 \
-	--chdir "$home" \
-	/usr/lib/firefox-esr/firefox-esr --name agos-browser --profile "$profile" ${target:+"$target"}
+# Эти файлы браузеру не видны: иначе захваченный сайтом процесс подменил бы их ссылками.
+own=$run/agos-browser-watch
+journal=$home/.local/state/agos/browser.log
+mkdir -p "$own" "${journal%/*}"
+note() { echo "$(date '+%F %T') agos: $*" >> "$journal"; }
+
+# Отвечает ли главный поток браузера: 0 да, 1 его нет на шине, 2 молчит 10 секунд.
+answers() {
+	name=$(dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames 2>/dev/null |
+		sed -n 's/.*"\(org\.mozilla\.[^"]*\)".*/\1/p' | head -n 1)
+	[ -n "$name" ] || return 1
+	app=${name%.*}
+	reply=$(dbus-send --session --print-reply --reply-timeout=10000 --dest="$name" "/$(echo "$app" | tr . /)/Remote" \
+		org.freedesktop.DBus.Properties.GetAll "string:$app" 2>&1) && return 0
+	case "$reply" in *NoReply*) return 2 ;; *) return 1 ;; esac
+}
+
+web() {
+	gpu="--dev-bind-try /dev/dri /dev/dri"
+	[ ! -e "$own/no-gpu" ] || gpu=
+	# shellcheck disable=SC2086
+	exec bwrap \
+		--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /sbin /sbin \
+		--ro-bind /sys /sys --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs "$home" \
+		$gpu --dev-bind-try /dev/snd /dev/snd \
+		--dev-bind-try /dev/video0 /dev/video0 --dev-bind-try /dev/video1 /dev/video1 \
+		--ro-bind-try /run/NetworkManager/resolv.conf /run/NetworkManager/resolv.conf \
+		--dir "$run" --bind "$run/$display" "$run/$display" --bind "$run/agos-browser" "$run/agos-browser" \
+		--bind "$profile" "$profile" --bind "$downloads" "$downloads" \
+		--tmpfs "$home/.config" --ro-bind "$share/config/user-dirs.dirs" "$home/.config/user-dirs.dirs" \
+		--ro-bind "$share/config/gtk-3.0" "$home/.config/gtk-3.0" --remount-ro "$home" \
+		--unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --die-with-parent --new-session \
+		--clearenv \
+		--setenv HOME "$home" --setenv USER agos --setenv PATH /usr/bin:/bin --setenv LANG ru_RU.UTF-8 \
+		--setenv XDG_CACHE_HOME /tmp/cache --setenv XDG_RUNTIME_DIR "$run" --setenv WAYLAND_DISPLAY "$display" \
+		--setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$bus" \
+		--setenv MOZ_ENABLE_WAYLAND 1 --setenv GTK_THEME AgOS ${a11y:+--setenv LD_PRELOAD /usr/lib/agos/browser-typing.so --setenv AT_SPI_BUS_ADDRESS "$a11y" --setenv GNOME_ACCESSIBILITY 1} \
+		--setenv ALSA_CARD "$(agos-speaker)" --setenv MOZ_CRASHREPORTER_DISABLE 1 --setenv MOZ_DBUS_REMOTE 1 \
+		--chdir "$home" \
+		/usr/lib/firefox-esr/firefox-esr --name agos-browser --profile "$profile" "$@"
+}
+
+# Замок держит браузер, пока жив. Второй запуск ждёт, пока первый сможет принять адрес, и передаёт его.
+# Без ожидания Firefox показал бы «уже запущен, но не отвечает» и попросил перезагрузить компьютер.
+exec 9> "$own/lock"
+late=
+while ! flock -n 9; do
+	if answers; then
+		# Только что запущенный сначала возвращает прежние вкладки и новую в них теряет.
+		[ -z "$late" ] || sleep 4
+		web ${target:+"$target"} 9>&-
+	fi
+	late=1
+	sleep 0.3
+done
+
+# Смотрит за браузером $1. Молчит 30 секунд, долго закрывается или не запустился: завершает его.
+# Зависшее окно само не закроется, а занятый профиль не даст открыть новое.
+watch() {
+	seen='' bad=0 why='' began=$(cut -d. -f1 /proc/uptime)
+	while sleep 3; kill -0 "$1" 2>/dev/null; do
+		# Сайты пишут в журнал сколько хотят, флешка маленькая.
+		[ "$(stat -c %s "$journal")" -lt 1000000 ] || : > "$journal"
+		code=0
+		answers || code=$?
+		case $code in
+			0) seen=1 bad=0; continue ;;
+			1) bad=$((bad + 3)) why="не закрылся" ;;
+			*) bad=$((bad + 10)) why="не отвечает" ;;
+		esac
+		if [ -z "$seen" ]; then
+			[ $(($(cut -d. -f1 /proc/uptime) - began)) -ge 120 ] || continue
+			why="не запустился"
+		elif [ $bad -lt 30 ]; then
+			continue
+		fi
+		note "$why, завершаю. Нагрузка $(cat /proc/loadavg), $(grep MemAvailable /proc/meminfo)"
+		[ "$why" = "не закрылся" ] || touch "$own/again"
+		kill -9 "$1"
+		return
+	done
+}
+
+[ ! -f "$journal" ] || mv "$journal" "$journal.old"
+set -- ${target:+"$target"}
+while :; do
+	rm -f "$own/again"
+	note "запуск, видеокарта: $([ -e "$own/no-gpu" ] && echo выключена || echo включена)"
+	web "$@" 2>> "$journal" &
+	browser=$!
+	watch "$browser" 9>&- &
+	watcher=$!
+	code=0
+	wait "$browser" || code=$?
+	kill "$watcher" 2>/dev/null || true
+	note "конец, код $code"
+	[ -e "$own/again" ] || exit "$code"
+	# Чаще всего главный поток вешает драйвер видеокарты. До выключения компьютера рисует процессор.
+	# Вкладки Firefox вернёт сам, адрес второй раз не нужен.
+	touch "$own/no-gpu"
+	set --
+done

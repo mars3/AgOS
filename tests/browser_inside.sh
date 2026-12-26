@@ -115,11 +115,21 @@ check "кнопка возвращает обычный вид одному са
 timeout 20 $b http://localhost:8000/plain.html; shot k-other 4
 check "другой сайт остаётся тёмным" is 07080d
 wtype -M ctrl o -m ctrl; shot b-filechooser 4; wtype -k Escape; sleep 1
-pkill -o firefox-esr; sleep 3
+# Зависший браузер: окно мёртвое, адрес из другой программы ждёт. Firefox в таком случае просил перезагрузку.
+main=$(pgrep -o firefox-esr); kill -STOP "$main"
+$b $site/after > /dev/null 2>&1 &
+sleep 70; shot l-revived
+check "зависший браузер заменён новым" no kill -0 "$main" 2>/dev/null
+check "адрес не потерян" grep -q 'GET /after ' /tmp/http.log
+check "просьбы о перезагрузке нет" sh -c '[ "$(wlrctl toplevel list | grep -c "^agos-browser")" = 1 ]'
+check "причина записана" grep -q 'не отвечает, завершаю' "$HOME/.local/state/agos/browser.log"
+wtype -k Escape; pkill -o firefox-esr; sleep 3
 check "адрес с клавиатуры открылся" grep -q 'GET /typed ' /tmp/http.log
 check "браузер закрылся" no pgrep firefox-esr
 $b $site/ >> /tmp/browser.log 2>&1 &
 shot c-again 10
+check "второй запуск сразу после закрытия" sh -c 'pkill -o firefox-esr; sleep 0.2; '"$b $site/soon"' > /dev/null 2>&1 & sleep 12; grep -q "GET /soon " /tmp/http.log'
+$b $site/; sleep 4
 check "выбор для сайта пережил перезапуск" is ffffff
 echo "проверка дошла до конца"
 grep -v '^\[' /tmp/browser.log | grep -v 'channel error' | cut -c1-400 | head -60
@@ -128,7 +138,7 @@ S
 chmod +x /tmp/drive /tmp/drive-old; chmod 777 /out /out/shots
 su agos -s /bin/sh -c 'timeout 40 sh /tmp/session old' || true
 cp /tmp/new.ja $omni; cp /tmp/new.build /usr/share/agos/browser/build
-su agos -s /bin/sh -c 'timeout 210 sh /tmp/session new' || true
+su agos -s /bin/sh -c 'timeout 330 sh /tmp/session new' || true
 cat /out/drive.log; tail -5 /tmp/labwc.log
 grep -q "проверка дошла до конца" /out/drive.log
 ! grep -q "ПЛОХО" /out/drive.log
