@@ -73,7 +73,11 @@ fn act(parts: &[&str], ring: &impl Fn(Ring) -> bool) -> Result<String, String> {
         ["active"] => Ok(open().into_iter().find(|w| w.active).map_or(String::new(), |w| w.app)),
         ["find", said] => hands::find(said),
         ["press", id] => hands::press(id),
+        ["focus", id] => hands::focus(id),
         ["look"] => hands::look(),
+        ["site"] => Ok(hands::site().unwrap_or_default()),
+        ["mark"] => hands::mark(),
+        ["seek", text] => hands::seek(text),
         ["field", said] => hands::field(said),
         ["write", id, text] => hands::write(id, text),
         ["ring", time, late, card, text] => {

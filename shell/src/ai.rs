@@ -30,10 +30,10 @@ pub struct Talk {
 }
 
 impl Talk {
-    /// `find`: ответ обязательно искать в интернете.
-    pub fn start(question: String, find: bool) -> (Talk, Task<Piece>) {
+    /// `find`: ответ обязательно искать в интернете. `front`: `app_id` окна, которое видит человек.
+    pub fn start(question: String, find: bool, front: &str) -> (Talk, Task<Piece>) {
         let (tx, rx) = mpsc::unbounded();
-        let request = format!("{}\n{question}", if find { "find" } else { "ask" });
+        let request = if find { format!("find\n{question}") } else { format!("ask {front}\n{question}") };
         std::thread::spawn(move || {
             // Экран перестал слушать: выходим, сокет закрывается, модель замолкает.
             let end = wire::call(Path::new(SOCKET), &request, |t| tx.unbounded_send(Piece::Text(t.into())).is_ok());
@@ -49,10 +49,6 @@ impl Talk {
 
     pub fn running(&self) -> bool {
         self.running.is_some()
-    }
-
-    pub fn stop(&mut self) {
-        self.running = None;
     }
 
     pub fn hear(&mut self, piece: Piece) {
@@ -132,7 +128,7 @@ mod tests {
 
     #[test]
     fn answer_is_collected() {
-        let (mut t, _task) = Talk::start("Привет".into(), false);
+        let (mut t, _task) = Talk::start("Привет".into(), false, "");
         assert!(t.running());
         t.hear(Piece::Text("Доб".into()));
         t.hear(Piece::Text("рый день".into()));
@@ -154,7 +150,7 @@ mod tests {
 
     #[test]
     fn broken_answer_says_so() {
-        let (mut t, _task) = Talk::start("Привет".into(), false);
+        let (mut t, _task) = Talk::start("Привет".into(), false, "");
         t.hear(Piece::Text("Доб".into()));
         t.hear(Piece::End(Err("Ответ оборвался")));
         assert_eq!((t.answer.as_str(), t.error), ("Доб", Some("Ответ оборвался")));

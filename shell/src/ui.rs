@@ -127,6 +127,11 @@ pub fn press<'a, M: Clone + 'a>(content: impl Into<Element<'a, M>>, look: Look, 
     })
 }
 
+/// Узкая прокрутка.
+pub fn thin() -> iced::widget::scrollable::Direction {
+    iced::widget::scrollable::Direction::Vertical(iced::widget::scrollable::Scrollbar::new().width(6).scroller_width(6))
+}
+
 /// Кнопка, которую держат. Обычная срабатывает только после отпускания.
 pub fn hold<'a, M: 'a>(s: &'a str, on: bool) -> Element<'a, M> {
     container(text(s).size(BODY).font(MEDIUM).color(INK))

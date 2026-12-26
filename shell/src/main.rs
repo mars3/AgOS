@@ -1,4 +1,5 @@
-//! Домашний экран AgOS: приложения, состояние компьютера, сеть, выключение, строка ввода с диктовкой, ответ ИИ.
+//! Домашний экран AgOS: приложения, состояние компьютера, сеть, выключение, строка ввода с диктовкой.
+//! Отвечает ИИ в полоске поверх всех окон (`assist.rs`).
 
 mod ai;
 mod assist;
@@ -60,13 +61,6 @@ enum Message {
     Settings(Option<ai::Settings>),
     Set(&'static str),
     Send,
-    /// Тот же вопрос, но с поиском в интернете.
-    Find,
-    /// Страница источника в браузере.
-    Visit(String),
-    Stop,
-    Ai(ai::Piece),
-    CloseAnswer,
     Windows(Vec<windows::Window>),
     Open(usize),
     /// Программа закончилась. `false`: с ошибкой.
@@ -99,7 +93,6 @@ struct App {
     voice_note: Option<&'static str>,
     ai: ai::State,
     settings: Option<ai::Settings>,
-    chat: Option<ai::Talk>,
     apps: Vec<apps::App>,
     windows: Vec<windows::Window>,
     /// Нажато, окна ещё нет.
@@ -146,7 +139,6 @@ impl App {
             voice_note: None,
             ai: ai::State::Loading,
             settings: None,
-            chat: None,
             apps: apps::load(),
             windows: vec![],
             opening: None,
@@ -177,7 +169,7 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         // iced перерисовывает только изменившиеся места и пропускает надписи,
         // добавленные в середину. Раз в секунду меняются лишь числа, остальное рисуем целиком.
-        if !matches!(message, Message::Tick | Message::NetTick | Message::System(_) | Message::Password(_) | Message::Line(_) | Message::Release(_) | Message::AiState(_) | Message::Settings(_) | Message::Ai(ai::Piece::Text(_))) {
+        if !matches!(message, Message::Tick | Message::NetTick | Message::System(_) | Message::Password(_) | Message::Line(_) | Message::Release(_) | Message::AiState(_) | Message::Settings(_)) {
             self.redraw = !self.redraw;
         }
         match message {
@@ -245,47 +237,16 @@ impl App {
             Message::AiState(s) => self.ai = s,
             Message::Settings(s) => self.settings = s,
             Message::Set(change) => return blocking(move || ai::settings(Some(change)), Message::Settings),
-            Message::Find => {
-                let Some(chat) = self.chat.as_ref().filter(|c| !c.running() && self.ai == ai::State::Ready) else { return Task::none() };
-                let (chat, answer) = ai::Talk::start(chat.question.clone(), true);
-                self.chat = Some(chat);
-                return answer.map(Message::Ai);
-            }
-            Message::Visit(url) => {
-                let Some(i) = self.apps.iter().position(|a| a.window == "agos-browser") else { return Task::none() };
-                let app = self.apps[i].clone();
-                self.failed = None;
-                self.opening = Some(i);
-                // Браузер уже открыт: страница встанет вкладкой, и его окно надо показать.
-                windows::show(|w| w.app == app.window);
-                return blocking(move || apps::run(&app, Some(&url)), move |ok| Message::Ended(i, ok));
-            }
             Message::Send => {
                 let question = self.line.trim().to_string();
-                if question.is_empty() || self.chat.as_ref().is_some_and(ai::Talk::running) {
-                    return Task::none();
-                }
                 // Пока ИИ не готов, вопрос остаётся в строке.
-                if self.ai != ai::State::Ready {
+                if question.is_empty() || self.ai != ai::State::Ready {
                     return Task::none();
                 }
-                let (chat, answer) = ai::Talk::start(question, false);
-                self.chat = Some(chat);
                 self.line.clear();
                 self.voice_note = None;
-                return answer.map(Message::Ai);
+                std::thread::spawn(move || assist::ask(&question));
             }
-            Message::Stop => {
-                if let Some(chat) = &mut self.chat {
-                    chat.stop();
-                }
-            }
-            Message::Ai(piece) => {
-                if let Some(chat) = &mut self.chat {
-                    chat.hear(piece);
-                }
-            }
-            Message::CloseAnswer => self.chat = None,
             Message::Windows(list) => {
                 if self.opening.is_some_and(|i| list.iter().any(|w| w.app == self.apps[i].window)) {
                     self.opening = None;
@@ -375,7 +336,7 @@ impl App {
         Task::none()
     }
 
-    /// Короткое нажатие: разговор ведёт панель (`assist.rs`), микрофон уже свободен.
+    /// Короткое нажатие: разговор ведёт полоска (`assist.rs`), микрофон уже свободен.
     fn converse(&mut self) -> Task<Message> {
         self.voice_note = None;
         std::thread::spawn(assist::call);
@@ -438,7 +399,7 @@ impl App {
         let mut line = row![field].spacing(8).align_y(Alignment::Center);
         if !self.line.is_empty() {
             line = line.push(press(label("Очистить"), Look::Glass, Some(Message::Clear)));
-            let free = self.ai == ai::State::Ready && !self.chat.as_ref().is_some_and(ai::Talk::running);
+            let free = self.ai == ai::State::Ready;
             line = line.push(press(label("Спросить"), Look::Accent, free.then_some(Message::Send)));
         }
         line = line
@@ -458,18 +419,14 @@ impl App {
             let web = self.settings.is_some_and(|s| s.web);
             (if web { "Enter отправит вопрос. ИИ на этом компьютере, в интернет уйдёт только то, что нужно искать" } else { "Enter отправит вопрос. ИИ работает на этом компьютере" }, ui::MUTED)
         };
-        let mut inner = column![].spacing(8);
-        if let Some(chat) = &self.chat {
-            inner = inner.push(answer(chat, self.settings.is_some_and(|s| s.web)));
-        }
-        let mut under = row![container(text(note).size(ui::SMALL).font(ui::REGULAR).color(color)).padding([0, 4]).width(Length::Fill)].spacing(4).align_y(Alignment::Center);
+                let mut under = row![container(text(note).size(ui::SMALL).font(ui::REGULAR).color(color)).padding([0, 4]).width(Length::Fill)].spacing(4).align_y(Alignment::Center);
         if let Some(s) = self.settings {
             under = under
                 .push(choice("Ответы:", if s.short { "коротко" } else { "подробно" }, if s.short { "short=0" } else { "short=1" }))
                 .push(choice("Поиск в интернете:", if s.web { "включён" } else { "выключен" }, if s.web { "web=0" } else { "web=1" }))
                 .push(choice("Озвучка:", if s.voice { "включена" } else { "выключена" }, if s.voice { "voice=0" } else { "voice=1" }));
         }
-        let inner = inner.push(line).push(under);
+        let inner = column![line, under].spacing(8);
         container(container(inner).max_width(1360)).padding([14, 36]).center_x(Length::Fill).style(|_| container::background(iced::Color { a: 0.35, ..iced::Color::BLACK })).into()
     }
 
@@ -580,7 +537,7 @@ impl App {
                 c = c.push(small("Ищу сети Wi‑Fi"));
             }
             let list = column(n.wifi.iter().map(|w| self.wifi(w))).spacing(2);
-            c = c.push(container(scrollable(list).direction(thin()).spacing(6)).max_height(460));
+            c = c.push(container(scrollable(list).direction(ui::thin()).spacing(6)).max_height(460));
         }
         card(c).into()
     }
@@ -667,41 +624,9 @@ fn on_event(event: Event, _: event::Status, _: window::Id) -> Option<Message> {
     })
 }
 
-/// Высота постоянная: пока ответ растёт, остальной экран не сдвигается и не рисуется заново.
-fn answer(chat: &ai::Talk, web: bool) -> Element<'_, Message> {
-    let (said, sources) = ai::sources(&chat.answer);
-    // Ответ по памяти можно перепроверить: модель маленькая и в фактах ошибается.
-    let find = (web && !chat.running() && chat.error.is_none() && sources.is_empty()).then(|| press(label("Найти в интернете"), Look::Glass, Some(Message::Find)));
-    let head = if chat.running() { press(label("Остановить"), Look::Glass, Some(Message::Stop)) } else { press(label("Закрыть"), Look::Glass, Some(Message::CloseAnswer)) };
-    let said = if chat.answer.is_empty() && chat.running() { small("Думаю") } else { ui::body(said) };
-    let mut c = column![said].spacing(8).width(Length::Fill);
-    if let Some(e) = chat.error {
-        c = c.push(text(e).size(ui::SMALL).font(ui::REGULAR).color(RED));
-    }
-    // Источники стоят под текстом отдельной строкой: внутри прокрутки они вытесняли бы ответ.
-    let links = (!sources.is_empty()).then(|| {
-        let links = sources.into_iter().map(|(title, url)| {
-            let site = row![text(ai::site(url)).size(ui::SMALL).font(ui::BOLD).color(ACCENT), text(short(title)).size(ui::SMALL).font(ui::REGULAR).color(ui::MUTED)].spacing(8);
-            press(site, Look::Row { selected: false }, Some(Message::Visit(url.to_string()))).padding([5, 10]).into()
-        });
-        row(links).spacing(4).wrap()
-    });
-    let question = container(small(chat.question.as_str())).width(Length::Fill).max_height(40).clip(true);
-    let page = scrollable(container(c).padding(iced::Padding::ZERO.right(14))).direction(thin()).height(Length::Fill).anchor_bottom();
-    card(column![row![question].push(find).push(head).spacing(12).align_y(Alignment::Center), page].push(links).spacing(12)).height(300).into()
-}
-
-fn short(title: &str) -> String {
-    if title.chars().count() <= 32 { title.into() } else { title.chars().take(31).chain(['…']).collect() }
-}
-
 /// Настройка одной строкой: нажатие переключает.
 fn choice<'a>(name: &'a str, now: &'a str, change: &'static str) -> Element<'a, Message> {
     press(row![small(name), text(now).size(ui::SMALL).font(ui::BOLD).color(ACCENT)].spacing(6), Look::Row { selected: false }, Some(Message::Set(change))).padding([5, 10]).into()
-}
-
-fn thin() -> scrollable::Direction {
-    scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(6).scroller_width(6))
 }
 
 fn main() -> iced::Result {
@@ -736,7 +661,7 @@ fn platform() -> window::settings::PlatformSpecific {
     window::settings::PlatformSpecific { application_id: windows::HOME.into(), ..Default::default() }
 }
 
-/// Полоса и голосовая панель живут отдельными процессами. Упали: через секунду появятся снова.
+/// Полоса и голосовая полоска живут отдельными процессами. Упали: через секунду появятся снова.
 fn keep(part: &'static str) {
     let Ok(me) = std::env::current_exe() else { return };
     std::thread::spawn(move || {

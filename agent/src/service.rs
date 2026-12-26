@@ -54,7 +54,7 @@ impl Agent {
         s.set_read_timeout(Some(Duration::from_secs(5)))?;
         s.set_write_timeout(Some(Duration::from_secs(5)))?;
         let request = wire::read_request(&mut s)?;
-        let (question, find) = match request {
+        let (question, front, find) = match request {
             Request::Status => return say(&mut s, self.state()),
             Request::TooLong => return say(&mut s, State::TooLong),
             Request::Settings => return write!(s, "{}\n{}\0", State::Ready.word(), self.settings.get().line()),
@@ -62,13 +62,13 @@ impl Agent {
                 let new = self.settings.change(&word)?;
                 return write!(s, "{}\n{}\0", State::Ready.word(), new.line());
             }
-            Request::Ask(q) => (q, false),
-            Request::Find(q) => (q, true),
+            Request::Ask(q, front) => (q, front, false),
+            Request::Find(q) => (q, String::new(), true),
         };
         // Быстрой команде модель не нужна: она работает и пока та грузится, и пока занята.
         let apps = apps::load();
         // «Найди в интернете» и кнопка поиска важнее: там слова человека, а не команда.
-        let commands = if find { vec![] } else { instant::parse(&question, &apps) };
+        let commands = if find { vec![] } else { instant::parse(&question, &apps, &front) };
         if !commands.is_empty() {
             writeln!(s, "{}", State::Ready.word())?;
             for (i, call) in commands.iter().enumerate() {

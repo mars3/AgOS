@@ -1,6 +1,6 @@
 //! Вопрос к ИИ из консоли: `agos-ask Почему небо синее?`. Без вопроса показывает состояние.
 //! `agos-ask --find вопрос` ищет в интернете, `agos-ask --set` показывает настройки,
-//! `agos-ask --set web=0` меняет.
+//! `agos-ask --set web=0` меняет, `agos-ask --in agos-browser вопрос` спрашивает как из этого окна.
 
 use agos_agent::AGENT_SOCKET;
 use agos_agent::wire::{State, call};
@@ -12,11 +12,15 @@ fn main() {
     let (verb, rest) = match words.first().map(String::as_str) {
         None => ("status", &words[..]),
         Some("--find") => ("find", &words[1..]),
+        Some("--in") if words.len() > 2 => ("ask", &words[2..]),
         Some("--set") if words.len() == 1 => ("settings", &words[1..]),
         Some("--set") => ("set", &words[1..]),
         Some(_) => ("ask", &words[..]),
     };
-    let request = format!("{verb}\n{}", rest.join(" "));
+    let request = match words.first() {
+        Some(first) if first == "--in" && words.len() > 2 => format!("{verb} {}\n{}", words[1], rest.join(" ")),
+        _ => format!("{verb}\n{}", rest.join(" ")),
+    };
     let shown = call(Path::new(AGENT_SOCKET), &request, |text| {
         print!("{text}");
         std::io::stdout().flush().is_ok()
