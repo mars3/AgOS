@@ -38,10 +38,14 @@ impl Dispatch<Handle, ()> for Watch {
     }
 }
 
-/// Прочитано с дисков, МиБ.
-fn read_mib() -> f64 {
+/// Число из /sys/block/sda/stat: 2 — прочитано секторов, 4 — записей, 15 — сбросов кэша диска.
+fn disk(field: usize) -> f64 {
     let text = std::fs::read_to_string("/sys/block/sda/stat").unwrap_or_default();
-    text.split_whitespace().nth(2).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) / 2048.0
+    text.split_whitespace().nth(field).and_then(|s| s.parse().ok()).unwrap_or(0.0)
+}
+
+fn read_mib() -> f64 {
+    disk(2) / 2048.0
 }
 
 fn open(app: &str, command: &[String]) {
@@ -58,7 +62,7 @@ fn open(app: &str, command: &[String]) {
     while let Ok(old) = rx.try_recv() {
         assert_ne!(old, app, "окно уже открыто");
     }
-    let (before, began) = (read_mib(), Instant::now());
+    let (before, writes, began) = (read_mib(), disk(4) + disk(15), Instant::now());
     Command::new(&command[0]).args(&command[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("не запускается");
     let until = began + Duration::from_secs(120);
     loop {
@@ -68,7 +72,7 @@ fn open(app: &str, command: &[String]) {
             Err(_) => return println!("SPEED {app} окна нет 120 с"),
         }
     }
-    let (ms, window) = (began.elapsed().as_millis(), read_mib() - before);
+    let (ms, window, writes) = (began.elapsed().as_millis(), read_mib() - before, disk(4) + disk(15) - writes);
     // Окно часто пустое: читает ли программа с диска дальше.
     let (mut last, mut quiet, mut settled) = (read_mib(), Instant::now(), began.elapsed().as_millis());
     while quiet.elapsed() < Duration::from_secs(2) && began.elapsed() < Duration::from_secs(90) {
@@ -78,7 +82,7 @@ fn open(app: &str, command: &[String]) {
             (last, quiet, settled) = (now, Instant::now(), began.elapsed().as_millis());
         }
     }
-    println!("SPEED {app} окно {ms} мс, до окна {window:.0} МиБ, чтение закончилось {settled} мс, всего {:.0} МиБ", read_mib() - before);
+    println!("SPEED {app} окно {ms} мс, до окна {window:.0} МиБ и {writes} записей, чтение закончилось {settled} мс, всего {:.0} МиБ", read_mib() - before);
 }
 
 fn cached(dir: &Path, found: &mut Vec<(usize, String)>) {

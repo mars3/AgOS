@@ -63,20 +63,35 @@ def measure() -> None:
         vm.ok("echo 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WAYLAND_DISPLAY=wayland-0; cd; exec /home/agos-speed open \"$@\"' > /tmp/open")
         print(vm.run("mount | grep squashfs; cat /sys/block/sda/queue/scheduler /sys/block/sda/queue/read_ahead_kb; pidof labwc agos-shell; dmesg | grep -i -e squashfs -e decomp; free -m")[1])
         vm.run("for i in $(seq 60); do pidof agos-shell > /dev/null && break; sleep 1; done")
-        # Человек открывает программу сразу, как увидел экран: модель ещё читается.
-        open_app(vm, "сразу после запуска", "agos-browser")
-        open_app(vm, "сразу после запуска", "agos-files")
         for _ in range(150):
             if vm.run("su -s /bin/sh agos -c 'agos-ask '")[0] == 0:
                 break
             time.sleep(2)
         print("модель готова:", vm.run("cat /proc/uptime")[1].strip(), flush=True)
-        time.sleep(10)
-        for app in APPS:
-            forget(vm)
-            open_app(vm, "с диска", app)
-            print(vm.run("/home/agos-speed cached /usr /lib /bin | head -30")[1], flush=True)
-            open_app(vm, "из памяти", app)
+        for n in range(3):
+            open_app(vm, f"браузер {n}", "agos-browser")
+        # Где он ждёт.
+        vm.run("(for i in $(seq 60); do echo == $i $(cut -d' ' -f1 /proc/uptime); for t in /proc/[0-9]*/task/*; do case $(cat $t/comm 2>/dev/null) in agos*|su|sh|llama*|kworker*|sleep|cat) continue;; esac; grep -q '^State:.*D' $t/status 2>/dev/null && echo $(cat $t/comm) $(sed 's/+.*//; s/.* //' $t/stack | head -9 | tr '\\n' ' '); done; sleep 0.2; done > /tmp/waits 2>&1 &)")
+        open_app(vm, "браузер с пробой", "agos-browser")
+        print(vm.run("ps -o pid,args | grep firefox | head -3; cat /tmp/waits | cut -c1-230 | head -150", 60)[1], flush=True)
+        # Профиль в памяти: сколько стоят записи на флешку.
+        vm.ok("P=/home/agos/.local/share/agos-browser; cp -a $P /tmp/profile && mount --bind /tmp/profile $P")
+        for n in range(2):
+            open_app(vm, f"профиль в памяти {n}", "agos-browser")
+        vm.run("umount /home/agos/.local/share/agos-browser")
+        for scheduler in ("mq-deadline", "bfq"):
+            vm.run(f"modprobe bfq; echo {scheduler} > /sys/block/sda/queue/scheduler; cat /sys/block/sda/queue/scheduler")
+            for nice in ("", "ionice -c 3 "):
+                forget(vm)
+                vm.run(f"{nice}rc-service agos-llm restart > /dev/null 2>&1; sleep 3; ionice -p $(pidof llama-server)")
+                open_app(vm, f"рядом читается модель, {scheduler}, {nice or 'обычно'}", "agos-files")
+                open_app(vm, f"рядом читается модель, {scheduler}, {nice or 'обычно'}", "agos-browser")
+                began = time.time()
+                for _ in range(150):
+                    if vm.run("su -s /bin/sh agos -c 'agos-ask '")[0] == 0:
+                        break
+                    time.sleep(2)
+                print(f"модель дочиталась ещё через {time.time() - began:.0f} с", flush=True)
         vm.poweroff()
 
 
