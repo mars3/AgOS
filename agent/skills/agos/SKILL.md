@@ -5,7 +5,7 @@ description: Как устроена AgOS и что ты в ней можешь.
 
 # AgOS
 
-AgOS это своя операционная система на основе Alpine Linux: musl, OpenRC, композитор labwc. Не Windows, не Ubuntu.
+AgOS это своя операционная система на основе Alpine Linux: musl, OpenRC, композитор Hyprland, экран на Quickshell. Не Windows, не Ubuntu.
 Команд `systemctl`, `apt`, `journalctl` в ней нет.
 
 ## Где ты работаешь

@@ -14,9 +14,13 @@ fi
 out=$1
 [ "$(cat "$out/.agos/id" 2>/dev/null)" = "$id" ] && exit 0
 rm -rf "$out"
-git init -q "$out"
-git -C "$out" fetch -q --depth 1 "$QUICKSHELL_URL" "$QUICKSHELL_COMMIT"
-git -C "$out" -c advice.detachedHead=false checkout -q FETCH_HEAD
+take() {
+	git init -q "$1"
+	git -C "$1" fetch -q --depth 1 "$2" "$3"
+	git -C "$1" -c advice.detachedHead=false checkout -q FETCH_HEAD
+}
+take "$out" "$QUICKSHELL_URL" "$QUICKSHELL_COMMIT"
 mkdir "$out/.agos"
+take "$out/.agos/cli11" "$CLI11_URL" "$CLI11_COMMIT"
 cp "$here/build" "$out/.agos/"
 echo "$id" > "$out/.agos/id"

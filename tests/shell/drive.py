@@ -144,6 +144,14 @@ def main():
     os.makedirs("/run/agos", exist_ok=True)
     os.makedirs(RUN, exist_ok=True)
     subprocess.Popen(["seatd", "-g", "agos-desk", "-l", "error"], env={**os.environ, "SEATD_VTBOUND": "0"})
+    # Эту же дорогу займёт служба драйвера: выбирает виртуальную видеокарту.
+    for card in sorted(os.listdir("/sys/class/drm")):
+        if card.startswith("card") and "-" not in card:
+            driver = os.path.realpath(f"/sys/class/drm/{card}/device/driver")
+            print(card, driver, os.path.realpath(f"/sys/class/drm/{card}"))
+            if "vkms" in driver + os.path.realpath(f"/sys/class/drm/{card}"):
+                with open("/run/agos/gpu.env", "w") as f:
+                    f.write(f"AQ_DRM_DEVICES=/dev/dri/{card}\nWLR_DRM_DEVICES=/dev/dri/{card}\n")
     started = session()
     time.sleep(0.5)
     subprocess.Popen(["python3", "/repo/tests/shell/fake.py"])

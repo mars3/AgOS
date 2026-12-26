@@ -34,7 +34,7 @@ jobs:
       - run: |
           sudo modprobe -a vkms uinput || { sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe -a vkms uinput; }
           ls -l /dev/dri /dev/uinput
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
         with:
           path: |
             .packages/quickshell-*
@@ -43,6 +43,14 @@ jobs:
           key: shell-${{ hashFiles('apps/quickshell/*', 'shell/Cargo.lock') }}-${{ hashFiles('shell/src/**') }}
           restore-keys: shell-${{ hashFiles('apps/quickshell/*', 'shell/Cargo.lock') }}-
       - run: tests/shell_alpine.sh --build
+      - run: sudo chown -R "$USER" .build .packages
+      - uses: actions/cache/save@v5
+        with:
+          path: |
+            .packages/quickshell-*
+            .build/shell-check/cargo/registry
+            .build/shell-check/target
+          key: shell-${{ hashFiles('apps/quickshell/*', 'shell/Cargo.lock') }}-${{ hashFiles('shell/src/**') }}
       - run: tests/shell_alpine.sh
       # Снимки в журнале: base64 -d вернёт картинку.
       - if: always()
