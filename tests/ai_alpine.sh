@@ -13,7 +13,7 @@ docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt secco
 	-v "$PWD:/repo:ro" -v "$CACHE:/cache" -v "$weights:/var/agos/models/llm/$(basename "$weights"):ro" \
 	-e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
 	alpine:3.25.1 sh -eu <<'IN'
-apk add --no-cache -q curl cargo llama-server libggml-cpu python3
+apk add --no-cache -q curl cargo llama-server libggml-cpu python3 bubblewrap
 apk list -I 2>/dev/null | grep -E '^(llama|libggml)'
 cp -r /repo/agent /repo/voice /repo/broker /repo/control /repo/search /repo/cloud /tmp/
 install -D -m 0644 /repo/shell/src/apps.rs /tmp/shell/src/apps.rs
@@ -23,7 +23,7 @@ cd /tmp/agent
 cargo build --release --locked
 cargo test --locked
 install -m 0755 /cache/target/release/agos-llm /cache/target/release/agos-models /cache/target/release/agos-agent \
-	/cache/target/release/agos-journal /cache/target/release/agos-broker /cache/target/release/agos-tools \
+	/cache/target/release/agos-journal /cache/target/release/agos-broker /cache/target/release/agos-tools /cache/target/release/agos-root \
 	/cache/target/release/agos-search /usr/libexec/
 install -m 0755 /cache/target/release/agos-ask /cache/target/release/agos /cache/target/release/agos-log /usr/bin/
 cp model.json /var/agos/models/llm/
@@ -142,6 +142,50 @@ as_human 'agos заметка позвонить маме' > /tmp/said 2>&1 || t
 cat /tmp/said
 grep -q 'Человек отказал' /tmp/said && grep -q маме /tmp/cards.txt || { echo "ОШИБКА: программу не спросили"; failed=1; }
 [ "$(notes)" = 0 ] || failed=1
+# ---------- дело в несколько шагов (ADR 0038) ----------
+# Установщика программ в этом контейнере нет, вместо него записка о том, что попросили.
+cat > /usr/sbin/agos-program <<'P'
+#!/bin/sh
+case "$1" in
+find) printf 'gimp\t3.0\t90000000\t-\tImage editor\tРедактор картинок\n' ;;
+*) echo "$*" >> /tmp/programs.txt; echo "Готово" ;;
+esac
+P
+chmod 755 /usr/sbin/agos-program
+: > /tmp/programs.txt
+install -d -o agos -g agos /home/agos/ИИ /home/agos/Документы
+echo 'Встреча с Айгуль в четверг в 15:40' > /home/agos/Документы/встреча.txt
+chown agos:agos /home/agos/Документы/встреча.txt
+/usr/libexec/agos-root &
+sleep 1
+want 'Какие характеристики у моего ПК?' 'Процессор:'
+want 'Какой у меня процессор?' "$(sed -n 's/^model name.*: \([A-Za-z]*\).*/\1/p' /proc/cpuinfo | head -n 1)"
+want 'Прочитай файл встреча.txt в папке Документы и скажи, во сколько встреча' '15:40'
+want 'Напиши на python программу, которая печатает сумму чисел от 1 до 100, и запусти её' '5050'
+[ "$(find /home/agos/ИИ -name '*.py' | wc -l)" -gt 0 ] || { echo "ОШИБКА: программы в папке нет"; failed=1; }
+want 'Есть ли у тебя доступ к моему компьютеру?' '.'
+if grep -q -i -e 'нет доступа' -e 'не имею' /tmp/said; then echo "ОШИБКА: отрицает доступ"; failed=1; fi
+want 'Запомни: мою собаку зовут Бублик' 'Запомнено'
+want 'Как зовут мою собаку?' 'Бублик'
+want 'Новый разговор' 'новый разговор'
+# Всё это обошлось без вопросов, а система спрашивает, и «нет» ничего не меняет.
+if grep -q -e Команд -e Файл /tmp/cards.txt; then echo "ОШИБКА: спросил о своей папке"; failed=1; fi
+want 'Выполни команду от root: touch /etc/agos-made-this' 'Человек отказал'
+[ ! -e /etc/agos-made-this ] || { echo "ОШИБКА: сделал после отказа"; failed=1; }
+pkill -f 'trust_robot.py no'
+python3 -u /repo/tests/trust_robot.py yes >> /tmp/cards.txt &
+sleep 1
+want 'Выполни команду от root: touch /etc/agos-made-this' '.'
+[ -e /etc/agos-made-this ] || { echo "ОШИБКА: не сделал после согласия"; failed=1; }
+want 'Установи программу gimp' '.'
+grep -q 'add gimp' /tmp/programs.txt || { echo "ОШИБКА: не попросил установку"; failed=1; }
+pkill -f 'trust_robot.py yes'
+python3 -u /repo/tests/trust_robot.py no >> /tmp/cards.txt &
+sleep 1
+echo "--- опыт"
+cat /var/agos/ai/memory.json
+[ "$(stat -c %a /var/agos/ai/talks.jsonl)" = 600 ] || failed=1
+as_human "agos-ask 'Забудь всё'"
 # Обычный вопрос не превращается в действие.
 before=$(wc -l < /tmp/cards.txt)
 want 'Как лучше запоминать дела на день?' '.'
@@ -206,7 +250,7 @@ pid_search=$(pidof agos-search)
 [ "$(awk '/^Uid/ {print $2}' "/proc/$pid_search/status")" = "$(id -u agos-search)" ]
 # Мимо службы прав дороги нет.
 for who in agos agos-agent agos-llm; do
-	for s in tools trust search desk; do
+	for s in tools root trust search desk; do
 		[ $who = agos ] && [ $s = desk ] && continue
 		if su $who -s /bin/sh -c "python3 /repo/tests/trust_robot.py try /run/agos/$s.sock"; then echo "ОШИБКА: $who открыл $s"; failed=1; fi
 	done

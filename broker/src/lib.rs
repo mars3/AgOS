@@ -51,6 +51,8 @@ pub struct Facts {
     pub own: bool,
     /// Просит подключённый агент, и человек разрешил ему мелкое и команды насовсем (ADR 0030).
     pub trusted: bool,
+    /// Просьба человека, ради которой ИИ это делает. Номер ставит `agos-agent`, не модель (ADR 0038).
+    pub task: u64,
     /// Текст, который уйдёт. В журнал не пишется.
     pub text: String,
 }
@@ -203,9 +205,13 @@ pub struct Broker<J: Journal> {
     scenes: BTreeMap<String, BTreeSet<String>>,
     scene: String,
     stopped: bool,
+    /// Просьба, на системные дела которой человек уже сказал «да», и до какого времени это действует.
+    agreed: Option<(u64, u64)>,
     last_id: u64,
 }
 
+/// Дольше одно «да» не живёт, даже если дело не кончилось.
+const TASK: u64 = 3600;
 const NO_CASE: &str = "Для этого нужно дело";
 const CLOSED: &str = "Дело закрыто";
 
@@ -274,6 +280,7 @@ impl<J: Journal> Broker<J> {
             scenes: BTreeMap::new(),
             scene: String::new(),
             stopped: false,
+            agreed: None,
             last_id: 0,
         }
     }
@@ -364,6 +371,10 @@ impl<J: Journal> Broker<J> {
             let journal_id = self.put_grant(right, by)?;
             return Ok(Decision::Allowed { journal_id, inverse: None });
         }
+        // Одно «да» на дело: дальше до его конца о системном не спрашиваем (решение Марса, ADR 0038).
+        if q.facts.own && q.facts.task != 0 && registry::find(&q.request.tool).is_some_and(|t| t.whole) {
+            self.agreed = Some((q.facts.task, now + TASK));
+        }
         // Пока вопрос ждал, могли смениться сцена, право или остаток суммы.
         match self.check(q.actor, &q.request, &q.facts, now) {
             Check::Deny { level, why } => self.deny(q.actor, &q.request, level, why),
@@ -440,6 +451,7 @@ impl<J: Journal> Broker<J> {
             return Ok(());
         }
         self.stopped = true;
+        self.agreed = None;
         self.pending.clear();
         self.note("agent.stop", "", 1, "ИИ остановлен").map(|_| ())
     }
@@ -517,7 +529,8 @@ impl<J: Journal> Broker<J> {
         let small = level == 1 && self.small(tool, r);
         // Команда агента заперта в папке «Агенты», без сети и файлов человека.
         let alone = f.trusted && tool.name == "cli.run" && level == tool.level;
-        let free = level == 0 || actor == Actor::Agent && f.amount.is_none() && ((f.own || f.trusted) && small || alone);
+        let agreed = f.own && tool.whole && level == tool.level && self.agreed.is_some_and(|(task, until)| task == f.task && now < until);
+        let free = agreed || level == 0 || actor == Actor::Agent && f.amount.is_none() && ((f.own || f.trusted) && small || alone);
         if free && why == Why::Change { Check::Allow { level, grants } } else { Check::Ask { level, why, grants } }
     }
 
@@ -628,7 +641,8 @@ impl<J: Journal> Broker<J> {
 
     /// Сначала запись в журнал, потом изменение: без журнала ничего не разрешается.
     fn allow(&mut self, actor: Actor, r: &Request, f: &Facts, level: u8, grants: &[u64], by: Option<Input>) -> Res<Decision> {
-        let journal_id = self.log(actor_name(actor), r, level, Verdict::Allowed, by, grants.first().copied(), "")?;
+        let agreed = by.is_none() && registry::find(&r.tool).is_some_and(|t| t.whole);
+        let journal_id = self.log(actor_name(actor), r, level, Verdict::Allowed, by, grants.first().copied(), if agreed { "Разрешено вместе со всем делом" } else { "" })?;
         match r.tool.as_str() {
             // Это меняет состояние самого брокера, отдельного сервера у этих инструментов нет.
             "case.create" => {

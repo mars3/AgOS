@@ -241,7 +241,7 @@ fn module_cannot_change_rights() {
 
 #[test]
 fn registry_decides_the_level() {
-    assert_eq!(TOOLS.len(), 59);
+    assert_eq!(TOOLS.len(), 75);
     for t in TOOLS {
         assert_eq!(TOOLS.iter().filter(|x| x.name == t.name).count(), 1, "{}", t.name);
     }
@@ -452,7 +452,7 @@ fn settings_are_undone_in_order() {
 #[test]
 fn own_agent_does_small_things_alone() {
     let own = || Facts { own: true, text: "x".into(), ..Default::default() };
-    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "window.edit", "app.close", "browser.open", "journal.undo"];
+    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "window.edit", "app.close", "browser.open", "journal.undo", "disk.write", "disk.append", "disk.rename", "shell.run"];
     assert_eq!(TOOLS.iter().filter(|t| t.small).map(|t| t.name).collect::<Vec<_>>(), small);
     assert!(TOOLS.iter().all(|t| !t.small || t.level == 1 && t.need == Need::Nothing));
     let mut b = broker();
@@ -479,6 +479,43 @@ fn trusted_agent_gets_small_things_and_commands() {
     }
     q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, ..trusted() }, NOW).unwrap());
     q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, own: true, ..trusted() }, NOW).unwrap());
+}
+
+/// Решение Марса, ADR 0038: одно «да» на дело, следующее дело спрашивает заново.
+#[test]
+fn one_yes_covers_the_whole_task_and_nothing_else() {
+    let whole = ["disk.write_hidden", "disk.trash", "shell.change", "system.run", "program.install", "program.remove"];
+    assert_eq!(TOOLS.iter().filter(|t| t.whole).map(|t| t.name).collect::<Vec<_>>(), whole);
+    let mut b = broker();
+    let of = |task| Facts { own: true, task, text: "x".into(), ..Default::default() };
+    let mut send = |b: &mut B, tool: &str, f: Facts, now| b.submit(Actor::Agent, bare(tool, "x"), f, now).unwrap();
+    let a = q(send(&mut b, "system.run", of(7), NOW));
+    assert!(a.touch_only);
+    allowed(yes(&mut b, a.id));
+    for t in whole {
+        allowed(send(&mut b, t, of(7), NOW + 60));
+        // Другое дело, чужой агент, просьба без номера и просроченное «да» спрашивают.
+        q(send(&mut b, t, of(8), NOW));
+        q(send(&mut b, t, of(0), NOW));
+        q(send(&mut b, t, Facts { own: false, trusted: true, ..of(7) }, NOW));
+        q(send(&mut b, t, of(7), NOW + 4000));
+    }
+    // Оплата, отправка и обновление в это «да» не входят.
+    for t in ["window.press_serious", "system.reboot", "system.update.install", "network.connect"] {
+        q(send(&mut b, t, of(7), NOW));
+    }
+    // «Да» на громкость внешнему агенту или на обычное дело ничего не открывает.
+    let mut b = broker();
+    let a = q(send(&mut b, "network.connect", of(7), NOW));
+    allowed(yes(&mut b, a.id));
+    let a = q(send(&mut b, "system.run", of(7), NOW));
+    // «Нет» тоже ничего не открывает.
+    assert!(denied(b.resolve(a.id, false, Input::Touch, NOW).unwrap()));
+    let a = q(send(&mut b, "system.run", of(7), NOW));
+    allowed(yes(&mut b, a.id));
+    b.set_stopped(true).unwrap();
+    b.set_stopped(false).unwrap();
+    q(send(&mut b, "system.run", of(7), NOW));
 }
 
 #[test]

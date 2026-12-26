@@ -26,7 +26,7 @@ for part in control trust search; do
 	tool_sh "cd /$part && CARGO_HOME=/shell/cargo cargo build --release --locked"
 done
 
-for name in agos-journal agos-broker agos-tools agos-keys; do
+for name in agos-journal agos-broker agos-tools agos-keys agos-root; do
 	install -D -m 0755 "$TOOL/control/target/release/$name" "$ROOTFS/usr/libexec/$name"
 done
 # Сбои программ человека (ADR 0030). Снимок памяти ядро отдаёт программе, на диск он не попадает.
@@ -35,6 +35,8 @@ install -D -m 0644 build/files/agos-crash.conf "$ROOTFS/etc/sysctl.d/agos-crash.
 install -m 0755 "$TOOL/search/target/release/agos-search" "$ROOTFS/usr/libexec/agos-search"
 install -m 0755 "$TOOL/control/target/release/agos-log" "$ROOTFS/usr/bin/agos-log"
 install -m 0755 "$TOOL/trust/target/release/agos-trust" "$ROOTFS/usr/libexec/agos-trust"
+# Диски компьютера ИИ подключает по просьбе человека (ADR 0038), сами они остаются закрыты для записи.
+install -D -m 0755 build/files/agos-disks "$ROOTFS/usr/sbin/agos-disks"
 install -m 0755 control/openrc/agos-* search/openrc/agos-search "$ROOTFS/etc/init.d/"
 
 for name in agos-journal agos-broker agos-trust agos-keys agos-search; do
