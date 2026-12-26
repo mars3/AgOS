@@ -24,6 +24,12 @@ jobs:
   alpine:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [full, noa11y, nodark, plain]
+    env:
+      VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@v5
         with:

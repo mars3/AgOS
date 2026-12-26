@@ -125,6 +125,13 @@ echo "проверка дошла до конца"
 grep -v '^\[' /tmp/browser.log | grep -v 'channel error' | cut -c1-400 | head -60
 labwc --exit
 S
+if [ -n "${VARIANT:-}" ]; then
+	case $VARIANT in noa11y|plain) printf '#!/bin/sh\nexit 1\n' > /usr/libexec/agos-a11y ;; esac
+	case $VARIANT in full|noa11y) cp /tmp/new.ja $omni; cp /tmp/new.build /usr/share/agos/browser/build ;; esac
+	cp /repo/tests/browser_stress.sh /tmp/drive; chmod +x /tmp/drive; chmod 777 /out /out/shots
+	su agos -s /bin/sh -c "VARIANT=$VARIANT timeout 600 sh /tmp/session new" || true
+	cat /out/drive.log; exit 0
+fi
 chmod +x /tmp/drive /tmp/drive-old; chmod 777 /out /out/shots
 su agos -s /bin/sh -c 'timeout 40 sh /tmp/session old' || true
 cp /tmp/new.ja $omni; cp /tmp/new.build /usr/share/agos/browser/build
