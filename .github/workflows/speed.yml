@@ -21,6 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup target add x86_64-unknown-linux-musl && cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path tests/speed/Cargo.toml
+      - run: cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path agent/Cargo.toml --bin agos-yield --bin agos-warm
       - uses: actions/download-artifact@v5
         with:
           name: agos-image-0.6

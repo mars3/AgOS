@@ -76,23 +76,37 @@ def measure() -> None:
         time.sleep(35)
         vm.run("pkill -f firefox; sleep 2")
         print(vm.run("wc -l /tmp/trace; cat /tmp/traced.log | head -5; grep execve /tmp/trace | grep -v ENOENT | cut -c1-150 | head -40", 60)[1], flush=True)
-        print(vm.run("grep -E '<([2-9]|1[0-9])\\.[0-9]+>$' /tmp/trace | cut -c1-260 | head -40", 60)[1], flush=True)
-        print(vm.run("grep -E '<9\\.|<10\\.' /tmp/trace | cut -d' ' -f1 | sort -u | head -3 | while read p; do grep -n \"^$p \" /tmp/trace | grep -B 25 -E '<9\\.|<10\\.' | cut -c1-200 | head -60; done", 60)[1], flush=True)
-        for title, tune in (
-            ("read_expire 30, fifo_batch 1", "echo 30 > /sys/block/sda/queue/iosched/read_expire; echo 1 > /sys/block/sda/queue/iosched/fifo_batch"),
-            ("ещё и read_ahead 256", "for q in /sys/block/sda /sys/block/dm-0; do cat $q/queue/read_ahead_kb; echo 256 > $q/queue/read_ahead_kb; done; cat /sys/class/bdi/btrfs*/read_ahead_kb; for q in /sys/class/bdi/btrfs*; do echo 256 > $q/read_ahead_kb; done"),
+        # Главный поток браузера от запуска до glxtest: чего он ждёт.
+        vm.ok("P=$(grep -m1 'execve(\"/usr/lib/firefox-esr/firefox-esr' /tmp/trace | cut -d' ' -f1); grep \"^$P \" /tmp/trace > /tmp/main; wc -l /tmp/main")
+        print(vm.run("grep -n -E 'connect|socket\\(|poll|sendmsg|recvmsg|glxtest|dbus|portal' /tmp/main | grep -v Unavail | cut -c1-420 | head -90", 60)[1], flush=True)
+        run = "/usr/bin/agos-browser"
+        for name, change in (
+            ("без дерева доступности", "s/^a11y=.*/a11y=/"),
+            ("без MOZ_DBUS_REMOTE", "s/ --setenv MOZ_DBUS_REMOTE 1//"),
+            ("без прокси Wayland", "s/--clearenv/--clearenv --setenv MOZ_DISABLE_WAYLAND_PROXY 1/"),
+            ("без порталов", "s/--clearenv/--clearenv --setenv GTK_USE_PORTAL 0 --setenv GDK_DEBUG no-portals --setenv ADW_DISABLE_PORTAL 1/"),
         ):
-            print(vm.run(tune)[1])
-            forget(vm)
-            vm.run("rc-service agos-llm restart > /dev/null 2>&1; sleep 3")
-            open_app(vm, f"рядом читается модель, {title}", "agos-files")
-            open_app(vm, f"рядом читается модель, {title}", "agos-browser")
-            began = time.time()
-            for _ in range(150):
-                if vm.run("su -s /bin/sh agos -c 'agos-ask '")[0] == 0:
-                    break
-                time.sleep(2)
-            print(f"модель дочиталась ещё через {time.time() - began:.0f} с", flush=True)
+            vm.ok(f"sed '{change}' {run} > /home/variant; chmod 755 /home/variant")
+            APPS["agos-browser"] = ("/home/variant", "firefox")
+            open_app(vm, name, "agos-browser")
+        APPS["agos-browser"] = ("agos-browser", "firefox")
+        vm.ok("for f in agos-yield agos-warm; do wget -q -O /home/$f http://10.0.2.2:%d/$f; done; chmod 755 /home/agos-*" % PORT)
+        vm.run("rc-service agos-llm stop; sleep 2")
+        forget(vm)
+        vm.run("(ionice -c 3 /home/agos-yield /usr/libexec/agos-llm > /tmp/llm.log 2>&1 &) ; sleep 3")
+        for app in APPS:
+            open_app(vm, "модель уступает", app)
+        began = time.time()
+        for _ in range(150):
+            if vm.run("su -s /bin/sh agos -c 'agos-ask '")[0] == 0:
+                break
+            time.sleep(2)
+        print(f"модель дочиталась ещё через {time.time() - began:.0f} с", flush=True)
+        forget(vm)
+        vm.ok("(find /usr/lib/firefox-esr -type f -size +100k; for f in /usr/lib/firefox-esr/libxul.so /usr/libexec/agos/rustyfiles /usr/bin/mousepad /usr/bin/mpv; do ldd $f | sed -n 's/.*=> \\([^ ]*\\) .*/\\1/p'; done; ls /usr/lib/libgallium* /usr/lib/libvulkan_*.so /usr/lib/libLLVM* /usr/share/icu/*/*.dat /usr/libexec/agos/rustyfiles; find /usr/lib/agos-genoffice -type f -size +100k) | awk '!a[$0]++' > /tmp/list; wc -l /tmp/list")
+        print(vm.run("time /home/agos-warm /tmp/list", 200)[1], flush=True)
+        for app in APPS:
+            open_app(vm, "после прогрева", app)
         vm.poweroff()
 
 
@@ -104,6 +118,8 @@ def main() -> None:
     site = OUT / "speed"
     site.mkdir(exist_ok=True)
     shutil.copy(TOOL, site / "agos-speed")
+    for name in ("agos-yield", "agos-warm"):
+        shutil.copy(ROOT / "agent/target/x86_64-unknown-linux-musl/release" / name, site / name)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     global PORT
