@@ -241,7 +241,7 @@ fn module_cannot_change_rights() {
 
 #[test]
 fn registry_decides_the_level() {
-    assert_eq!(TOOLS.len(), 57);
+    assert_eq!(TOOLS.len(), 59);
     for t in TOOLS {
         assert_eq!(TOOLS.iter().filter(|x| x.name == t.name).count(), 1, "{}", t.name);
     }
@@ -452,7 +452,7 @@ fn settings_are_undone_in_order() {
 #[test]
 fn own_agent_does_small_things_alone() {
     let own = || Facts { own: true, text: "x".into(), ..Default::default() };
-    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "app.close", "browser.open", "journal.undo"];
+    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "window.edit", "app.close", "browser.open", "journal.undo"];
     assert_eq!(TOOLS.iter().filter(|t| t.small).map(|t| t.name).collect::<Vec<_>>(), small);
     assert!(TOOLS.iter().all(|t| !t.small || t.level == 1 && t.need == Need::Nothing));
     let mut b = broker();
@@ -466,6 +466,19 @@ fn own_agent_does_small_things_alone() {
     assert_eq!(q(b.submit(Actor::Agent, bare("calendar.create", "x"), others, NOW).unwrap()).level, 2);
     let paid = Facts { amount: Some(1), ..own() };
     q(b.submit(Actor::Agent, bare("browser.open", "x"), paid, NOW).unwrap());
+}
+
+/// Решение Марса, ADR 0030: подключённый агент сам делает мелкое и команды в своей папке, больше ничего.
+#[test]
+fn trusted_agent_gets_small_things_and_commands() {
+    let trusted = || Facts { trusted: true, text: "x".into(), ..Default::default() };
+    let mut b = broker();
+    for t in TOOLS.iter().filter(|t| t.level > 0 && t.need == Need::Nothing && !matches!(t.name, "journal.undo" | "case.create")) {
+        let d = b.submit(Actor::Agent, bare(t.name, "x"), trusted(), NOW).unwrap();
+        assert_eq!(matches!(d, Decision::Allowed { .. }), t.small || t.name == "cli.run", "{}", t.name);
+    }
+    q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, ..trusted() }, NOW).unwrap());
+    q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, own: true, ..trusted() }, NOW).unwrap());
 }
 
 #[test]

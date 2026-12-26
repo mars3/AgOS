@@ -16,6 +16,8 @@ pub mod magpie;
 pub mod manage;
 #[cfg(feature = "service")]
 pub mod mcp;
+#[cfg(feature = "service")]
+pub mod spent;
 pub mod store;
 pub mod vendors;
 pub mod wire;

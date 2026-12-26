@@ -22,6 +22,10 @@ pub struct Ask {
     pub reason: String,
     /// Имя внешнего агента (ADR 0027). Пусто у своего ИИ.
     pub by: String,
+    /// Человек разрешил подключённым агентам мелкое и команды без вопроса (ADR 0030).
+    /// Программы через MCP и команда `agos` этого поля не ставят.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trusted: bool,
 }
 
 /// Всё, о чём может просить внешний агент. Его слова пришли из интернета, поэтому новые
@@ -185,6 +189,9 @@ impl Service {
         if ask.tool == "cloud.send" {
             return self.sent(ask);
         }
+        if ask.tool == "cli.told" {
+            return self.told(ask);
+        }
         let Ok(_one) = self.one.try_lock() else { return Reply::Denied("Предыдущая просьба ещё не закончена".into()) };
         let mut request = Request { case: None, tool: ask.tool.clone(), object: ask.object.clone(), object_to: None, reason: ask.reason.clone() };
         // Чего ИИ нельзя никогда, до инструмента не доходит. Остальное готовит инструмент.
@@ -217,7 +224,7 @@ impl Service {
             }
         }
         request.object = plan.job.object.clone();
-        let facts = Facts { own: ask.by.is_empty(), reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
+        let facts = Facts { own: ask.by.is_empty(), trusted: ask.trusted && !ask.by.is_empty(), reversible: plan.reversible, text: plan.job.text.clone(), ..Facts::default() };
         let decision = self.lock().broker.submit(Actor::Agent, request, facts, clock::now());
         let decision = match decision {
             Ok(Decision::Ask(q)) => {
@@ -344,6 +351,24 @@ impl Service {
         }
     }
 
+    /// Claude Code или Codex сейчас запустит команду в своём окне (ADR 0031). Разрешать здесь нечего,
+    /// но без записи в журнале программа этого не сделает.
+    fn told(&self, ask: &Ask) -> Reply {
+        let plain = !ask.object.is_empty() && ask.object.len() <= 40 && ask.object.chars().all(|c| c.is_ascii_graphic());
+        if !plain || ask.by.is_empty() || ask.by.chars().count() > 40 {
+            return Reply::Denied("Непонятно, что записать".into());
+        }
+        let level = registry::find("cli.told").map_or(2, |t| t.level);
+        let record = Record { actor: "outside".into(), tool: "cli.told".into(), object: ask.object.clone(), level, decision: Some("told".into()), note: ask.by.clone(), ..Record::default() };
+        match self.lock().broker.journal.write(record) {
+            Ok(_) => Reply::Done { said: String::new(), undoable: false },
+            Err(e) => {
+                eprintln!("agos-broker: журнал: {e}");
+                Reply::Denied(NO_JOURNAL.into())
+            }
+        }
+    }
+
     fn history(&self) -> Reply {
         let entries = match self.lock().broker.journal.ask(&journal::Ask::Tail(40)) {
             Ok(journal::Reply::Entries(e)) => e,
@@ -353,7 +378,7 @@ impl Service {
         for e in entries.iter().rev() {
             let r = &e.record;
             // Вопросы, чтение и отправку внешним агентам не показываем: человеку нужны решения и дела.
-            if r.level == 0 || r.tool == "cloud.send" || !matches!(r.decision.as_deref(), Some("allowed" | "denied")) {
+            if r.level == 0 || r.tool == "cloud.send" || !matches!(r.decision.as_deref(), Some("allowed" | "denied" | "told")) {
                 continue;
             }
             let what = registry::find(&r.tool).map_or(r.tool.as_str(), |t| t.what);
@@ -361,6 +386,13 @@ impl Service {
                 Some("ok") => "сделано",
                 Some(_) => "не получилось",
                 None if r.decision.as_deref() == Some("denied") => "отказано",
+                None if r.decision.as_deref() == Some("told") => {
+                    lines.push(format!("{}, {}: {}", e.time.replace('T', " "), r.note, r.object));
+                    if lines.len() == 10 {
+                        break;
+                    }
+                    continue;
+                }
                 None => "разрешено",
             };
             lines.push(format!("{}, {what}: {end}", e.time.replace('T', " ")));

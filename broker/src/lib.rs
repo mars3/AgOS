@@ -49,6 +49,8 @@ pub struct Facts {
     pub reversible: bool,
     /// Просит свой ИИ по слову человека. Без этого вопрос задаётся и о мелком (ADR 0029).
     pub own: bool,
+    /// Просит подключённый агент, и человек разрешил ему мелкое и команды насовсем (ADR 0030).
+    pub trusted: bool,
     /// Текст, который уйдёт. В журнал не пишется.
     pub text: String,
 }
@@ -512,7 +514,10 @@ impl<J: Journal> Broker<J> {
                 }
             }
         }
-        let free = level == 0 || actor == Actor::Agent && f.own && level == 1 && f.amount.is_none() && self.small(tool, r);
+        let small = level == 1 && self.small(tool, r);
+        // Команда агента заперта в папке «Агенты», без сети и файлов человека.
+        let alone = f.trusted && tool.name == "cli.run" && level == tool.level;
+        let free = level == 0 || actor == Actor::Agent && f.amount.is_none() && ((f.own || f.trusted) && small || alone);
         if free && why == Why::Change { Check::Allow { level, grants } } else { Check::Ask { level, why, grants } }
     }
 

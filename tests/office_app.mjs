@@ -42,11 +42,20 @@ async function open(part) {
       js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.includes(${JSON.stringify(text)}));
         if (e) e.click(); return !!e })()`),
     )
-  const has = (text) => until(text, () => js(`document.body.textContent.includes(${JSON.stringify(text)})`))
+  const has = (text) =>
+    until(text, () => js(`document.body.textContent.includes(${JSON.stringify(text)})`)).catch(async (e) => {
+      console.log('на экране:', (await js('document.body.innerText')).slice(-1500))
+      throw e
+    })
   const ask = async (text) => {
     await until('поле просьбы', () => js(`(() => { const e = [...document.querySelectorAll('textarea')].find((e) => /ИИ|правк/.test(e.placeholder)); e?.focus(); return !!e })()`))
     await send('Input.insertText', { text })
-    await key('Enter', 'Enter', 13, 0, '\r')
+    // Пока помощник дописывает прошлый ответ, Enter он пропускает и слова остаются в поле.
+    await until('просьба ушла', async () => {
+      await key('Enter', 'Enter', 13, 0, '\r')
+      await sleep(250)
+      return js(`![...document.querySelectorAll('textarea')].some((e) => e.value.includes(${JSON.stringify(text)}))`)
+    })
   }
   return { js, key, click, has, ask, close: () => ws.close() }
 }

@@ -16,6 +16,9 @@
     <!-- Короткое нажатие, сочетания вроде Ctrl+C сюда не попадают. Удержание разбирает домашний экран. -->
     <keybind key="Control_R" onRelease="yes"><action name="Execute" command="agos-shell talk key"/></keybind>
     <keybind key="W-space"><action name="Execute" command="agos-shell talk"/></keybind>
+    <!-- Панель агентов и главный агент (ADR 0030). -->
+    <keybind key="W-C-x"><action name="Execute" command="agos-shell agents"/></keybind>
+    <keybind key="W-S-C-a"><action name="Execute" command="agos-agents ask main"/></keybind>
     <keybind key="A-Tab"><action name="NextWindow"/></keybind>
     <keybind key="A-S-Tab"><action name="PreviousWindow"/></keybind>
     <keybind key="A-F4"><action name="Execute" command="agos-shell close"/></keybind>

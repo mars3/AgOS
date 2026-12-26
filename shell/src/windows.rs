@@ -17,6 +17,8 @@ pub struct Window {
     pub app: String,
     pub title: String,
     pub active: bool,
+    /// Закрывает собой и полосу.
+    pub full: bool,
 }
 
 struct Entry {
@@ -84,6 +86,11 @@ fn act(wanted: impl Fn(&Window) -> bool, act: impl Fn(&Entry, &WlSeat)) -> bool 
     desk.connection.flush().is_ok()
 }
 
+/// Показать окно программы из процесса, у которого своего списка окон нет.
+pub fn raise(app: &str) -> bool {
+    command(app)
+}
+
 /// Для клавиш labwc: `agos-shell home` и `agos-shell close`.
 pub fn command(name: &str) -> bool {
     let mut lists = watch();
@@ -92,6 +99,7 @@ pub fn command(name: &str) -> bool {
     while !done && std::time::Instant::now() < until {
         done = match lists.try_recv() {
             Ok(_) if name == "home" => show(|w| w.app == HOME),
+            Ok(_) if name != "close" => show(|w| w.app == name),
             // Клавиша закрывает то окно, которое видно. Домашний экран закрыть нельзя.
             Ok(list) => list.iter().any(|w| w.active && (w.app == HOME || close(|o| o.id == w.id))),
             Err(_) => {
@@ -121,7 +129,7 @@ impl Dispatch<WlSeat, ()> for Watch {
 impl Dispatch<Manager, ()> for Watch {
     fn event(_: &mut Self, _: &Manager, event: manager::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if let manager::Event::Toplevel { toplevel } = event {
-            let window = Window { id: toplevel.id(), app: String::new(), title: String::new(), active: false };
+            let window = Window { id: toplevel.id(), app: String::new(), title: String::new(), active: false, full: false };
             desk().entries.push(Entry { window, child: false, handle: toplevel });
         }
     }
@@ -139,8 +147,9 @@ impl Dispatch<Handle, ()> for Watch {
             handle::Event::AppId { app_id } => entry.window.app = app_id,
             handle::Event::Parent { parent } => entry.child = parent.is_some(),
             handle::Event::State { state } => {
-                let on = handle::State::Activated as u32;
-                entry.window.active = state.chunks_exact(4).any(|s| u32::from_ne_bytes(s.try_into().expect("четыре байта")) == on);
+                let is = |one: handle::State| state.chunks_exact(4).any(|s| u32::from_ne_bytes(s.try_into().expect("четыре байта")) == one as u32);
+                entry.window.active = is(handle::State::Activated);
+                entry.window.full = is(handle::State::Fullscreen);
             }
             handle::Event::Closed => {
                 desk.entries.remove(at).handle.destroy();
