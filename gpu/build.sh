@@ -82,7 +82,7 @@ done
 # Общие имена EGL и GLES: их разводит GLVND. Каталог отдельный, потому что на
 # ноутбуке с картой Intel экран рисует Mesa, и её libEGL заслонять нельзя.
 for name in libEGL libGLESv1_CM libGLESv2 libGL libGLX libOpenGL libGLdispatch; do
-	lib "$(cd "$work/nvidia" && ls -d $name.so.* | tail -n 1)" "$dir/gl"
+	lib "$(cd "$work/nvidia" && ls -d $name.so.* | head -n 1)" "$dir/gl"
 done
 
 put() { install -D -m 0644 "$work/nvidia/$1" "$out/$2/$1"; }
