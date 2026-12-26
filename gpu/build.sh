@@ -94,6 +94,14 @@ ln -s ../nvidia/libnvidia-allocator.so.1 "$out/usr/lib/gbm/nvidia-drm_gbm.so"
 echo "gpu: модуль ядра"
 set -- /usr/src/linux-headers-*-lts
 uname=${1#/usr/src/linux-headers-}
+# objtool из пакета заводит себе слишком маленький стек для сигналов и на
+# процессорах с AVX-512 отказывается работать. Нужен он только для отчёта о сбоях.
+if [ ! -e "$1/tools/objtool/objtool.bin" ]; then
+	echo 'int sigaltstack(const void *new, void *old) { (void)new; (void)old; return 0; }' | gcc -shared -fPIC -o /usr/lib/no-sigaltstack.so -xc -
+	mv "$1/tools/objtool/objtool" "$1/tools/objtool/objtool.bin"
+	printf '#!/bin/sh\nLD_PRELOAD=/usr/lib/no-sigaltstack.so exec "$0.bin" "$@"\n' > "$1/tools/objtool/objtool"
+	chmod +x "$1/tools/objtool/objtool"
+fi
 make -s -C "$work/nvidia/kernel" -j"$(nproc)" SYSSRC="$1" KERNEL_UNAME="$uname" modules > "$work/module.log" 2>&1 || { tail -n 60 "$work/module.log" >&2; exit 1; }
 mods=$out/lib/modules/$uname/extra/nvidia
 mkdir -p "$mods"
