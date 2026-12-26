@@ -26,7 +26,7 @@ APPS = {
 }
 
 
-def first_run() -> None:
+def first_run(port: int) -> None:
     with Machine("первый запуск, быстрый диск", AGOS_MEMORY="8192", AGOS_CPUS="4") as vm:
         vm.expect("Новый пароль:", 120)
         time.sleep(3)
@@ -36,12 +36,8 @@ def first_run() -> None:
         vm.expect("Запускаю", 300)
         vm.login()
         time.sleep(30)
+        vm.ok(f"wget -q -O /home/agos-speed http://10.0.2.2:{port}/agos-speed && chmod 755 /home/agos-speed && sync")
         vm.poweroff()
-
-
-def prepare(vm: Machine, port: int) -> None:
-    vm.ok(f"wget -q -O /tmp/agos-speed http://10.0.2.2:{port}/agos-speed && chmod 755 /tmp/agos-speed")
-    vm.ok("echo 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WAYLAND_DISPLAY=wayland-0; cd; exec /tmp/agos-speed open \"$@\"' > /tmp/open")
 
 
 def open_app(vm: Machine, title: str, app: str) -> None:
@@ -56,11 +52,6 @@ def forget(vm: Machine) -> None:
 
 
 def measure() -> None:
-    site = OUT / "speed"
-    site.mkdir(exist_ok=True)
-    shutil.copy(TOOL, site / "agos-speed")
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site)))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
     with Machine("диск как дешёвая флешка", AGOS_MEMORY="8192", AGOS_CPUS="4", AGOS_SLOW="1") as vm:
         vm.expect("Пароль:", 240)
         time.sleep(3)
@@ -69,7 +60,7 @@ def measure() -> None:
         began = time.time()
         vm.login()
         print(f"вход через {time.time() - began:.0f} с после пароля")
-        prepare(vm, server.server_port)
+        vm.ok("echo 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WAYLAND_DISPLAY=wayland-0; cd; exec /home/agos-speed open \"$@\"' > /tmp/open")
         print(vm.run("mount | grep squashfs; cat /sys/block/sda/queue/scheduler /sys/block/sda/queue/read_ahead_kb; pidof labwc agos-shell; dmesg | grep -i -e squashfs -e decomp; free -m")[1])
         vm.run("for i in $(seq 60); do pidof agos-shell > /dev/null && break; sleep 1; done")
         # Человек открывает программу сразу, как увидел экран: модель ещё читается.
@@ -84,7 +75,7 @@ def measure() -> None:
         for app in APPS:
             forget(vm)
             open_app(vm, "с диска", app)
-            print(vm.run("/tmp/agos-speed cached /usr /lib /bin | head -30")[1], flush=True)
+            print(vm.run("/home/agos-speed cached /usr /lib /bin | head -30")[1], flush=True)
             open_app(vm, "из памяти", app)
         vm.poweroff()
 
@@ -94,8 +85,13 @@ def main() -> None:
         sys.exit("speed-boot: нет build/out/agos.img, сначала: make image")
     DISK.unlink(missing_ok=True)
     make_other_disk()
+    site = OUT / "speed"
+    site.mkdir(exist_ok=True)
+    shutil.copy(TOOL, site / "agos-speed")
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        first_run()
+        first_run(server.server_port)
         measure()
     except AssertionError as e:
         sys.exit(f"speed-boot: {e}")
