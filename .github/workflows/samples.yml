@@ -1,0 +1,50 @@
+name: Образцы голосов
+on:
+  push:
+    branches: [claude/project-thread-kth595]
+permissions:
+  contents: read
+jobs:
+  samples:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv p && p/bin/pip install -q piper-tts==1.9.2
+          p/bin/python tests/voice_samples.py piper
+      - if: always()
+        run: |
+          python3 -m venv s && s/bin/pip install -q torch numpy --index-url https://download.pytorch.org/whl/cpu
+          s/bin/pip install -q torchaudio --index-url https://download.pytorch.org/whl/cpu || true
+          s/bin/pip install -q omegaconf silero-stress==1.5
+          du -sh s ; du -sh ~/.cache/torch 2>/dev/null || true
+          s/bin/python tests/voice_samples.py silero
+          du -sh ~/.cache/torch; find ~/.cache/torch -name '*.pt' -size +1M -exec ls -la {} +
+      - if: always()
+        run: |
+          sudo apt-get install -y -q ffmpeg >/dev/null
+          cd samples && for f in *.wav; do ffmpeg -nostdin -v error -i "$f" -af loudnorm=I=-18:TP=-2 -ac 1 -ar 24000 -b:a 48k "${f%.wav}.mp3"; done; rm *.wav; ls -la
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: voice-samples
+          path: samples
+          retention-days: 7
+  # Собирается ли Piper под Alpine образа с её onnxruntime.
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - run: |
+          docker run --rm -i alpine:3.25.1 sh -eux <<'IN'
+          apk add --no-cache -q git cmake samurai g++ onnxruntime-dev
+          apk list -I | grep -E 'onnx|abseil|protobuf|re2'
+          git init -q /p && cd /p && git fetch -q --depth 1 https://github.com/OHF-Voice/piper1-gpl v1.9.2 && git checkout -q FETCH_HEAD && git rev-parse HEAD
+          cmake -G Ninja -S libpiper -B b -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/out 2>&1 | tail -30
+          cmake --build b 2>&1 | tail -40
+          cmake --install b | tail -20
+          du -sh /out/*; find /out -name '*.so*' | xargs ldd
+          IN
