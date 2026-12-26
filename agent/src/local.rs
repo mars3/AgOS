@@ -1,0 +1,197 @@
+//! Выбор локальной модели под железо (ADR 0032): список, правило подбора и разговор со службой `agos-models`.
+//! Файл общий с экраном, поэтому зависит только от serde.
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const SOCKET: &str = "/run/agos/models.sock";
+/// Список из образа. Менять его может только обновление системы.
+pub const CATALOG: &str = "/usr/share/agos/llm-models.json";
+/// Скачанные модели: по папке на модель и `choice` с её именем. Пишет только `agos-models`.
+pub const EXTRA: &str = "/var/agos/models/extra";
+/// Что работает сейчас. Пишет `agos-llm`, после перезагрузки файла нет.
+pub const RUNNING: &str = "/run/agos/llm.json";
+/// Модель из образа.
+pub const BUILT_IN: &str = "Qwen3.5 2B";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Model {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    /// Адрес закреплён на версию файла, иначе сумма однажды не сойдётся.
+    pub source: String,
+    pub file: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub license: String,
+    pub min_ram_mb: u64,
+    pub min_cores: usize,
+}
+
+/// От слабой к сильной. Модель без записанной суммы не предлагается.
+pub fn catalog() -> Vec<Model> {
+    whole(&fs::read_to_string(CATALOG).unwrap_or_default())
+}
+
+fn whole(text: &str) -> Vec<Model> {
+    let all: Vec<Model> = serde_json::from_str(text).unwrap_or_default();
+    let plain = |s: &str| !s.is_empty() && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    let good = |m: &Model| plain(&m.id) && plain(&m.file) && m.sha256.len() == 64 && m.size_bytes > 0 && m.source.starts_with("https://");
+    all.into_iter().filter(good).collect()
+}
+
+/// Где лежит скачанная модель. Проверенный файл носит своё имя, недокачанный кончается на `.partial`.
+pub fn weights(m: &Model) -> PathBuf {
+    Path::new(EXTRA).join(&m.id).join(&m.file)
+}
+
+pub fn ready(m: &Model) -> bool {
+    fs::metadata(weights(m)).is_ok_and(|f| f.len() == m.size_bytes)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Computer {
+    pub ram_mb: u64,
+    pub cores: usize,
+    pub free_mb: u64,
+}
+
+impl Computer {
+    pub fn look() -> Computer {
+        let read = |p: &str| fs::read_to_string(p).unwrap_or_default();
+        Computer { ram_mb: ram_mb(&read("/proc/meminfo")), cores: cores(&read("/proc/cpuinfo")), free_mb: 0 }
+    }
+
+    pub fn fits(&self, m: &Model) -> bool {
+        self.ram_mb >= m.min_ram_mb
+    }
+
+    /// Самая сильная модель, которой хватит и памяти, и ядер. Нет такой: хватит встроенной.
+    pub fn best<'a>(&self, all: &'a [Model]) -> Option<&'a Model> {
+        all.iter().rev().find(|m| self.fits(m) && self.cores >= m.min_cores)
+    }
+}
+
+fn ram_mb(meminfo: &str) -> u64 {
+    let kib = meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:")?.trim().split(' ').next()?.parse::<u64>().ok());
+    kib.unwrap_or(0) / 1024
+}
+
+/// Настоящие ядра, а не потоки: второй поток ядра счёт модели почти не ускоряет.
+fn cores(cpuinfo: &str) -> usize {
+    let value = |block: &str, name: &str| block.lines().find_map(|l| l.strip_prefix(name)?.split_once(':').map(|(_, v)| v.trim().to_string()));
+    let blocks: Vec<&str> = cpuinfo.split("\n\n").filter(|b| b.contains("processor")).collect();
+    let real: std::collections::BTreeSet<_> = blocks.iter().filter_map(|b| Some((value(b, "physical id")?, value(b, "core id")?))).collect();
+    if real.is_empty() { blocks.len() } else { real.len() }
+}
+
+/// Что работает на самом деле.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Running {
+    /// Что было выбрано при запуске. Пусто: встроенная.
+    pub choice: String,
+    pub name: String,
+    /// Токенов в секунду. Ноль: ещё не измерено.
+    pub speed: f32,
+    /// Выбранная не запустилась, работает встроенная.
+    pub fell: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ask {
+    State,
+    /// Скачать, проверить и включить.
+    Get { id: String },
+    /// Бросить скачивание. Скачанная часть остаётся и пригодится.
+    Stop,
+    /// Пусто: встроенная.
+    Use { id: String },
+    Remove { id: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Loading {
+    pub id: String,
+    pub got: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct View {
+    pub computer: Computer,
+    pub models: Vec<Model>,
+    /// Уже скачаны и проверены.
+    pub ready: Vec<String>,
+    /// Пусто: лучше встроенной здесь ничего нет.
+    pub best: String,
+    pub choice: String,
+    pub running: Running,
+    pub loading: Option<Loading>,
+    /// Что не вышло, словами для человека.
+    pub trouble: String,
+}
+
+/// Пусто: встроенная.
+pub fn choice() -> String {
+    fs::read_to_string(Path::new(EXTRA).join("choice")).unwrap_or_default().trim().into()
+}
+
+/// Файл могли застать недописанным, тогда ответ пустой.
+pub fn running() -> Running {
+    fs::read_to_string(RUNNING).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(id: &str, ram: u64, cores: usize) -> Model {
+        Model { id: id.into(), name: id.into(), about: String::new(), source: "https://x/".into(), file: "w.gguf".into(), size_bytes: 1, sha256: "0".repeat(64), license: String::new(), min_ram_mb: ram, min_cores: cores }
+    }
+
+    #[test]
+    fn best_for_the_computer() {
+        let all = [model("4b", 7000, 2), model("9b", 14000, 6), model("35b", 30000, 6)];
+        let best = |ram_mb, cores| Computer { ram_mb, cores, ..Computer::default() }.best(&all).map(|m| m.id.clone());
+        assert_eq!(best(4000, 8), None);
+        assert_eq!(best(7800, 4).as_deref(), Some("4b"));
+        assert_eq!(best(15800, 4).as_deref(), Some("4b"), "на четырёх ядрах 9B слишком медленная");
+        assert_eq!(best(15800, 8).as_deref(), Some("9b"));
+        assert_eq!(best(31800, 8).as_deref(), Some("35b"));
+    }
+
+    #[test]
+    fn counts_real_cores() {
+        let cpu = "processor\t: 0\nphysical id\t: 0\ncore id\t\t: 0\n\nprocessor\t: 1\nphysical id\t: 0\ncore id\t\t: 0\n\nprocessor\t: 2\nphysical id\t: 0\ncore id\t\t: 1\n";
+        assert_eq!(cores(cpu), 2);
+        assert_eq!(cores("processor\t: 0\n\nprocessor\t: 1\n"), 2);
+        assert_eq!(ram_mb("MemTotal:       16000000 kB\n"), 15625);
+    }
+
+    #[test]
+    fn only_checked_models_are_offered() {
+        let line = |m: &Model| serde_json::to_string(&[m]).unwrap();
+        let good = model("4b", 1, 1);
+        assert_eq!(whole(&line(&good)).len(), 1);
+        let bad: [fn(&mut Model); 5] = [|m| m.sha256.clear(), |m| m.source = "http://x/".into(), |m| m.file = "../w.gguf".into(), |m| m.id = "..".into(), |m| m.size_bytes = 0];
+        for spoil in bad {
+            let mut m = good.clone();
+            spoil(&mut m);
+            assert!(whole(&line(&m)).is_empty(), "{m:?}");
+        }
+        assert!(whole("мусор").is_empty());
+    }
+
+    #[test]
+    fn shipped_list() {
+        let all: Vec<Model> = serde_json::from_str(include_str!("../models.json")).unwrap();
+        assert!(all.windows(2).all(|w| w[0].min_ram_mb < w[1].min_ram_mb && w[0].min_cores <= w[1].min_cores));
+        for m in &all {
+            assert_eq!(m.sha256.is_empty(), m.source.is_empty(), "{}: сумма и адрес записываются вместе", m.id);
+        }
+    }
+}

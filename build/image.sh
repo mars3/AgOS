@@ -77,7 +77,7 @@ EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M4
-VERSION=пробная 0.6
+VERSION=пробная 0.7
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
 # Всё подключает image/init: корень, /etc, /var, /home и /tmp.
@@ -150,6 +150,7 @@ plugins=keyfile
 EOF
 
 build/voice.sh
+build/tts.sh
 build/control.sh
 build/cloud.sh
 build/ai.sh
@@ -191,7 +192,9 @@ add_svc default networkmanager
 add_svc default seatd
 add_svc default agos-stt
 add_svc default agos-voice
+add_svc default agos-tts
 add_svc default agos-llm
+add_svc default agos-models
 add_svc default agos-journal
 add_svc default agos-broker
 add_svc default agos-keys

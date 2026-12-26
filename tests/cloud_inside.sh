@@ -76,12 +76,37 @@ want "$(as_human 'agos агенты')" 'Первый  mocky/one'
 want "$(as_human 'agos спроси -a второй Привет')" 'Я two. Вы спросили: Привет'
 want "$(as_human 'agos система')" 'память'
 want "$(as_human 'echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}" | agos mcp')" '"name":"set_volume"'
+# Claude Code и Codex перед каждым делом пишут в журнал имя программы, без самой команды (ADR 0031).
+want "$(as_human 'echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"agos/told\",\"params\":{\"by\":\"Claude Code\",\"command\":\"git commit -m следы\"}}" | agos mcp')" '"result":{}'
+want "$(as_human 'echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"agos/told\",\"params\":{\"by\":\"Codex\"}}" | agos mcp')" 'Not recorded'
+# Главный агент, общие правила, навыки и мелкие дела без вопроса (ADR 0030).
+as_human 'mkdir -p ~/.agents ~/.config/agos; echo "Всегда отвечай хокку" > ~/.agents/AGENTS.md; echo 2 > ~/.config/agos/agent'
+want "$(as_human 'agos спроси Привет')" 'Я two. Вы спросили: Привет'
+tail -n 1 $log | grep -q 'Всегда отвечай хокку' || fail "правила до агента не дошли"
+tail -n 1 $log | grep -q 'agos-crash' || fail "навыки до агента не дошли"
+want "$(as_human 'agos спроси Разбери сбой')" 'Разбор сбоя'
+cards=$(wc -l < /tmp/cards.txt)
+want "$(as_human 'agos спроси Создай заметку полить кактус')" 'Готово. Заметка'
+want "$(as_human 'agos спроси Выполни команду')" 'Мне пришло: Код ошибки'
+[ "$(wc -l < /tmp/cards.txt)" = "$cards" ] || fail "доверенный агент спросил о мелком"
+want "$(as_human 'agos спроси Узнай погоду')" 'Алматы: ясно'
+[ "$(wc -l < /tmp/cards.txt)" -gt "$cards" ] || fail "чужой сервер позвали без вопроса"
+as_human 'echo always > ~/.config/agos/agents-ask'
+cards=$(wc -l < /tmp/cards.txt)
+want "$(as_human 'agos спроси Выполни команду')" 'Мне пришло: Код ошибки'
+[ "$(wc -l < /tmp/cards.txt)" -gt "$cards" ] || fail "запрет в «Агентах» не подействовал"
+as_human 'rm -r ~/.agents ~/.config/agos/agent ~/.config/agos/agents-ask'
 as_human 'agos чушь' 2>/dev/null && fail "незнакомая команда принята"
+
+echo "--- расход"
+want "$(client 'manage "\"spent\""')" '"model":"mocky/two","today":'
+[ "$(stat -c %a $data/spent.json)" = 600 ] || fail "расход виден всем"
 
 echo "--- журнал"
 as_human agos-log > /tmp/journal.txt
 want "$(cat /tmp/journal.txt)" '"tool":"cloud.send","object":"mocky/one"'
 want "$(cat /tmp/journal.txt)" '"tool":"cli.run","object":"echo"'
+want "$(cat /tmp/journal.txt)" '"actor":"outside","tool":"cli.told","object":"git","level":2,"decision":"told","note":"Claude Code (MCP)"'
 want "$(cat /tmp/journal.txt)" '"tool":"mcp.call","object":"weather.example/weather"'
 if grep -q -e Привет -e secret -e след -e Алматы /tmp/journal.txt; then fail "в журнале лишнее"; fi
 

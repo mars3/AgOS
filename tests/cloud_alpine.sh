@@ -21,5 +21,6 @@ for name in agos-journal agos-broker agos-trust agos-tools agos-agent agos-cloud
 	addgroup -S $name
 	adduser -S -D -H -h /var/empty -s /sbin/nologin -G $name $name
 done
+mkdir -p /usr/share/agos && cp -r /repo/agent/skills /usr/share/agos/skills
 /repo/tests/cloud_inside.sh
 IN

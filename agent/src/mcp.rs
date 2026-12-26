@@ -7,8 +7,9 @@
 use crate::llm::Call;
 use crate::skills::{self, End};
 use crate::{outside, peer};
-use agos_control::command::hidden;
-use agos_control::service::Ask;
+use agos_control::command::{hidden, program};
+use agos_control::service::{Ask, Reply};
+use agos_control::wire;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
@@ -71,6 +72,17 @@ fn act(broker: &Path, params: &Value, by: &str, client: &UnixStream) -> Option<i
     Some(run())
 }
 
+/// Claude Code и Codex сообщают о деле до того, как его сделать (ADR 0031). Из команды берётся
+/// только имя программы: в самой команде бывают слова человека.
+fn told(broker: &Path, params: &Value, by: &str) -> bool {
+    let object = match (params["command"].as_str(), params["tool"].as_str()) {
+        (Some(c), _) => program(c),
+        (None, Some(t)) => program(t),
+        _ => return false,
+    };
+    matches!(wire::call(broker, &Ask { tool: "cli.told".into(), object, by: by.into(), ..Ask::default() }, Duration::from_secs(10)), Ok(Reply::Done { .. }))
+}
+
 /// Ответ на одну строку. Уведомлениям не отвечают.
 fn answer(line: &str, broker: &Path, by: &mut String, client: &UnixStream) -> io::Result<Option<Value>> {
     let fail = |id: &Value, code: i32, message: &str, data: Value| {
@@ -113,6 +125,12 @@ fn answer(line: &str, broker: &Path, by: &mut String, client: &UnixStream) -> io
                 json!({"content": [{"type": "text", "text": text}], "isError": !good})
             }
         },
+        "agos/told" => {
+            if !told(broker, params, &name(&json!({"name": params["by"]}))) {
+                return fail(id, -32603, "Not recorded", Value::Null);
+            }
+            json!({})
+        }
         _ => return fail(id, -32601, "Method not found", Value::Null),
     };
     if modern || method == "server/discover" {

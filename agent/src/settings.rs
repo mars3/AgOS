@@ -10,11 +10,13 @@ pub struct Settings {
     pub short: bool,
     /// Можно ли искать в интернете.
     pub web: bool,
+    /// Читать ли ответы вслух. Читает экран, здесь только сама настройка.
+    pub voice: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { short: true, web: true }
+        Settings { short: true, web: true, voice: true }
     }
 }
 
@@ -39,13 +41,14 @@ impl Settings {
         match name {
             "short" => self.short = on,
             "web" => self.web = on,
+            "voice" => self.voice = on,
             _ => return false,
         }
         true
     }
 
     pub fn line(self) -> String {
-        format!("short={} web={}", u8::from(self.short), u8::from(self.web))
+        format!("short={} web={} voice={}", u8::from(self.short), u8::from(self.web), u8::from(self.voice))
     }
 }
 
@@ -98,12 +101,12 @@ mod tests {
         let path = std::env::temp_dir().join(format!("agos-settings-{}", std::process::id()));
         let _ = fs::remove_file(&path);
         let s = Store::open(path.clone());
-        assert_eq!(s.get(), Settings { short: true, web: true });
-        assert_eq!(s.change("web=0").unwrap().line(), "short=1 web=0");
+        assert_eq!(s.get(), Settings::default());
+        assert_eq!(s.change("web=0").unwrap().line(), "short=1 web=0 voice=1");
         for bad in ["web", "web=2", "root=1", ""] {
             assert!(s.change(bad).is_err(), "{bad}");
         }
-        assert_eq!(Store::open(path).get(), Settings { short: true, web: false });
-        assert_eq!(Settings::parse("жж short=0 x=1 web="), Settings { short: false, web: true });
+        assert_eq!(Store::open(path).get(), Settings { web: false, ..Settings::default() });
+        assert_eq!(Settings::parse("жж short=0 x=1 web="), Settings { short: false, ..Settings::default() });
     }
 }

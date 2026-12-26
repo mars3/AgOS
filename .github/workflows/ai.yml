@@ -17,6 +17,9 @@ on:
       - voice/src/peer.rs
       - build/model.sh
       - tests/ai_alpine.sh
+      - tests/models_inside.sh
+      - tests/models_list.py
+      - tests/models_check.py
       - .github/workflows/ai.yml
   workflow_dispatch:
 
@@ -35,4 +38,5 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - run: python3 -I tests/models_check.py
       - run: make ai-check

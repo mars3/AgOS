@@ -95,7 +95,7 @@ pub fn query(question: &str) -> Option<String> {
 }
 
 pub fn request(query: &str, question: String) -> Ask {
-    Ask { tool: "web.search".into(), object: String::new(), text: query.into(), reason: question, by: String::new() }
+    Ask { tool: "web.search".into(), object: String::new(), text: query.into(), reason: question, ..Ask::default() }
 }
 
 #[derive(Debug, Deserialize)]

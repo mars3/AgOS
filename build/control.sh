@@ -29,6 +29,9 @@ done
 for name in agos-journal agos-broker agos-tools agos-keys; do
 	install -D -m 0755 "$TOOL/control/target/release/$name" "$ROOTFS/usr/libexec/$name"
 done
+# Сбои программ человека (ADR 0030). Снимок памяти ядро отдаёт программе, на диск он не попадает.
+install -m 0755 "$TOOL/control/target/release/agos-crash" "$ROOTFS/usr/libexec/agos-crash"
+install -D -m 0644 build/files/agos-crash.conf "$ROOTFS/etc/sysctl.d/agos-crash.conf"
 install -m 0755 "$TOOL/search/target/release/agos-search" "$ROOTFS/usr/libexec/agos-search"
 install -m 0755 "$TOOL/control/target/release/agos-log" "$ROOTFS/usr/bin/agos-log"
 install -m 0755 "$TOOL/trust/target/release/agos-trust" "$ROOTFS/usr/libexec/agos-trust"
