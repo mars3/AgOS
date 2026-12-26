@@ -52,7 +52,7 @@ rm -rf "$work/gcompat"
 mkdir "$work/gcompat"
 tar -xzf "$work/gcompat.tar.gz" -C "$work/gcompat" --strip-components=1
 # Список исходников перечислен в Makefile, поэтому дописываем к готовому файлу.
-cat "$src/dladdr1.c" "$work/gcompat/libgcompat/utmp.c" > "$work/utmp.c"
+cat "$src/gcompat_extra.c" "$work/gcompat/libgcompat/utmp.c" > "$work/utmp.c"
 mv "$work/utmp.c" "$work/gcompat/libgcompat/utmp.c"
 make -s -C "$work/gcompat" WITH_LIBUCONTEXT=1 WITH_OBSTACK=musl-obstack LINKER_PATH=/lib/ld-musl-x86_64.so.1 LOADER_NAME=ld-linux-x86-64.so.2 libgcompat.so.0
 install -m 0755 "$work/gcompat/libgcompat.so.0" "$dir/"

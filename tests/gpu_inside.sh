@@ -14,6 +14,13 @@ for so in /out/tree/usr/lib/nvidia/*.so.* /out/tree/usr/lib/nvidia/gl/*.so.*; do
 	echo "$(basename "$so"): $(readelf -lW "$so" | awk '$1 == "TLS" { print "TLS", $6, "выравнивание", $8 }') $(readelf -d "$so" | grep -c STATIC_TLS || true) $(readelf -d "$so" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | tr '\n' ' ')"
 done
 
+echo "== слабые ссылки, которых нет ни в musl, ни в gcompat"
+nm -D --defined-only /out/tree/usr/lib/nvidia/ld-musl-x86_64.so.1 /out/tree/usr/lib/nvidia/libgcompat.so.0 | awk 'NF == 3 { print $3 }' | sed 's/@.*//' | sort -u > /tmp/have
+for so in /out/tree/usr/lib/nvidia/libnvidia-*.so.* /out/tree/usr/lib/nvidia/lib*_nvidia.so.*; do
+	[ -L "$so" ] || nm -D --undefined-only "$so" | awk '$1 == "w" { print $2 }' | sed 's/@.*//'
+done | sort -u | comm -23 - /tmp/have | tr '\n' ' '
+echo
+
 cp -a /out/tree/usr/. /usr/
 gcc -O2 -o /tmp/open_all /repo/tests/gpu/open_all.c
 gcc -O2 -o /tmp/glibc_lib_test /repo/tests/gpu/glibc_lib_test.c
