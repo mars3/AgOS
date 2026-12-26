@@ -78,7 +78,7 @@ pub fn watch(pid: u32) {
     // SAFETY: сигнал без дополнительных сведений. Процесса уже нет: вызов вернёт ошибку, это не беда.
     let send = |signal: libc::c_int| unsafe { libc::syscall(libc::SYS_pidfd_send_signal, door.as_raw_fd(), signal, std::ptr::null::<libc::siginfo_t>(), 0) };
 
-    // Поверх копии системы лежит слой программ (ADR 0036), своего диска у него нет: номер раздела записал image/init.
+    // Поверх копии системы лежит слой программ (ADR 0037), своего диска у него нет: номер раздела записал image/init.
     let system = fs::read_to_string("/run/agos-system").map_or_else(
         |_| {
             let system = fs::metadata("/").map_or(0, |m| m.st_dev());

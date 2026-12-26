@@ -193,6 +193,7 @@ add_svc default agos-tts
 add_svc default agos-llm
 add_svc default agos-models
 add_svc default agos-journal
+add_svc default agos-root
 add_svc default agos-broker
 add_svc default agos-keys
 add_svc default agos-search
@@ -300,7 +301,7 @@ models_img="$WORK/models.img"
 truncate -s $((MODELS_SECTORS * 512)) "$models_img"
 tool_sh "mkfs.vfat -F 32 -n MODELS /work/models.img && cd /work/models && mcopy -s -i /work/models.img * ::/"
 
-# Номер сборки: на нём держится слой программ (ADR 0036). Другое содержимое, другой номер.
+# Номер сборки: на нём держится слой программ (ADR 0037). Другое содержимое, другой номер.
 (cd "$ROOTFS" && find . -path ./boot -prune -o \( -type f -o -type l \) -printf '%p %m %s %l\n' | LC_ALL=C sort &&
 	find . -path ./boot -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 cat) | sha256sum | cut -c 1-16 > "$WORK/build-id"
 install -m 0644 "$WORK/build-id" "$ROOTFS/usr/share/agos/build-id"

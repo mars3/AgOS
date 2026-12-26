@@ -193,7 +193,7 @@ impl Tools {
                 let (ids, lines) = self.alarms.choose(&job.object, clock::now())?;
                 ready(ids, String::new(), format!("Не зазвонит: {lines}"), true)
             }
-            "alarm.list" | "system.info" | "network.status" => ready(String::new(), String::new(), String::new(), false),
+            "alarm.list" | "system.info" | "system.specs" | "network.status" => ready(String::new(), String::new(), String::new(), false),
             // Слова поиска идут в text: object попал бы в журнал.
             "web.search" => ready(String::new(), job.text.clone(), String::new(), false),
             "cli.run" => {
@@ -307,6 +307,7 @@ impl Tools {
             "alarm.list" => done(self.alarms.list(clock::now()), None),
             "cli.run" => done(self.shell.run(&job.text)?, None),
             "system.info" => done(self.info(), None),
+            "system.specs" => done(crate::specs::Specs::default().all(), None),
             "network.status" => done(network()?, None),
             "web.search" => done(self.search(&job.text)?, None),
             _ => Err("Этого AgOS пока не умеет".into()),

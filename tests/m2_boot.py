@@ -790,7 +790,7 @@ def hands(vm: Machine) -> None:
 
 
 def programs(vm: Machine) -> None:
-    """Программа Linux ставится в систему, терминал открывается, root только с паролем (ADR 0036)."""
+    """Программа Linux ставится в систему, терминал открывается, root только с паролем (ADR 0037)."""
     seat = "su -s /bin/sh agos -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 HOME=/home/agos {}'"
     print(vm.ok("agos-program add galculator"))
     vm.ok("test -x /usr/bin/galculator")
