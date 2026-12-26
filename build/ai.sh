@@ -35,7 +35,7 @@ for skill in agent/skills/*/SKILL.md; do
 done
 install -m 0755 agent/openrc/agos-llm "$ROOTFS/etc/init.d/agos-llm"
 install -m 0755 agent/openrc/agos-models "$ROOTFS/etc/init.d/agos-models"
-# Самообучение (ADR 0036). Без программы обучения служба только отвечает, что её ещё нет.
+# Самообучение (ADR 0039). Без программы обучения служба только отвечает, что её ещё нет.
 install -m 0755 agent/openrc/agos-learn "$ROOTFS/etc/init.d/agos-learn"
 # Что ещё можно скачать (ADR 0032). Самих этих моделей в образе нет.
 install -D -m 0644 agent/models.json "$ROOTFS/usr/share/agos/llm-models.json"

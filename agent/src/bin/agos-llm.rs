@@ -60,7 +60,7 @@ fn run() -> io::Result<()> {
         let mut now = Running { choice: choice.clone(), name, speed: 0.0, fell, broken_lora: broken.clone() };
         tell(&mut note, &now);
         let _ = fs::remove_file(LLM_SOCKET);
-        // Выученное (ADR 0036) прикладывается к модели при запуске, её файл не меняется.
+        // Выученное (ADR 0039) прикладывается к модели при запуске, её файл не меняется.
         let learned = learn::active(Path::new(LORA)).unwrap_or_default().file;
         let lora = learn::adapter(Path::new(LORA), &weights).filter(|_| learned != broken);
         let mut server = serve(&weights, lora.as_deref())?;

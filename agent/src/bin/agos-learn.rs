@@ -1,4 +1,4 @@
-//! Самообучение локальной модели (ADR 0036). Пока компьютер свободен и стоит на зарядке, учит надстройку (LoRA)
+//! Самообучение локальной модели (ADR 0039). Пока компьютер свободен и стоит на зарядке, учит надстройку (LoRA)
 //! на разговорах, которые удались, сдаёт за неё экзамен и включает, только если стало лучше.
 //!
 //! Сети нет, root нет. Сама модель на диске не меняется, поэтому вернуть прежнюю можно всегда.
@@ -27,7 +27,6 @@ const TRAINER: &str = "/usr/libexec/agos-finetune";
 /// Свой `llama-server` для экзамена. Папка закрыта всем, кроме службы.
 const EXAM: &str = "/run/agos-learn/exam.sock";
 
-const WINDOW: &str = "1024";
 const EPOCHS: usize = 2;
 /// Человек столько ничего не спрашивал: можно начинать.
 const SILENCE: Duration = Duration::from_secs(15 * 60);
@@ -355,11 +354,12 @@ impl Learner {
 
     fn train(&self, weights: &Path, rows: &str, args: &[&str], log: &Path) -> Outcome<String> {
         let to = File::options().create(true).append(true).open(log).map_err(said)?;
+        let window = fs::read_to_string(home("work/window")).map_err(said)?;
         let child = quiet(TRAINER)
             .arg("--model").arg(weights)
             .arg("--file").arg(home(rows))
             .arg("--chat-template-file").arg(home("work/plain.jinja"))
-            .args(["--assistant-loss-only", "--device", "none", "--ctx-size", WINDOW, "--batch-size", WINDOW, "--ubatch-size", WINDOW])
+            .args(["--assistant-loss-only", "--device", "none", "--ctx-size", &window, "--batch-size", &window, "--ubatch-size", &window])
             .args(["--lora-rank", "8", "--lora-alpha", "16", "--threads", &local::Computer::look().cores.to_string()])
             .args(args)
             .stdout(Stdio::null())
@@ -372,25 +372,21 @@ impl Learner {
 
     /// Складывает примеры так, как модель видит их в работе. Проверочные кладёт последними.
     fn prepare(&self, teach: &[&Lesson], check: &[&Lesson]) -> Outcome<(usize, usize)> {
-        let functions: Vec<Value> = skills::all(&apps::load()).into_iter().map(|(_, f)| f).collect();
-        let row = |l: &Lesson| -> Option<String> {
-            let shown: Vec<Value> = functions.iter().filter(|f| l.tools.iter().any(|t| f["function"]["name"] == t.as_str())).cloned().collect();
-            // Функции, которой больше нет, учить незачем.
-            if shown.len() != l.tools.len() {
-                return None;
-            }
-            let asked = llm::post(Path::new(LLM_SOCKET), "/apply-template", &lessons::prompt(l, &shown))?;
-            let row = lessons::row(asked["prompt"].as_str()?, l.messages.last()?["content"].as_str()?);
-            // Длиннее окна программа обучения молча выбросит и собьёт счёт проверочных. По-русски это не меньше двух байт на токен.
-            (row.len() < 2 * 1024).then_some(row)
+        let model = Path::new(LLM_SOCKET);
+        let row = |l: &Lesson| -> Option<(String, usize)> {
+            let asked = llm::post(model, "/apply-template", &lessons::prompt(l)?)?;
+            let (asked, answer) = (asked["prompt"].as_str()?, l.messages.last()?["content"].as_str()?);
+            let size = llm::post(model, "/tokenize", &json!({"content": format!("{asked}{answer}")}))?["tokens"].as_array()?.len();
+            // Две метки конца ответа в запас.
+            Some((lessons::row(asked, answer), size + 2))
         };
-        let mut learn: Vec<String> = vec![];
-        for l in teach {
-            if let Some(r) = row(l) {
-                learn.extend(std::iter::repeat_n(r, if l.strong { 2 } else { 1 }));
-            }
-        }
-        let held: Vec<String> = check.iter().filter_map(|l| row(l)).collect();
+        let teach: Vec<_> = teach.iter().filter_map(|l| Some((row(l)?, l.strong))).collect();
+        let check: Vec<_> = check.iter().filter_map(|l| row(l)).collect();
+        let window = lessons::window(&teach.iter().map(|((_, size), _)| *size).chain(check.iter().map(|(_, size)| *size)).collect::<Vec<_>>());
+        // Что длиннее окна, программа обучения молча выбросит и собьёт счёт проверочных. Выбрасываем сами.
+        let fits = |size: usize| size <= window;
+        let learn: Vec<String> = teach.into_iter().filter(|((_, size), _)| fits(*size)).flat_map(|((row, _), strong)| std::iter::repeat_n(row, if strong { 2 } else { 1 })).collect();
+        let held: Vec<String> = check.into_iter().filter(|(_, size)| fits(*size)).map(|(row, _)| row).collect();
         if learn.len() < lessons::NEED / 2 || held.len() < 4 {
             return Err("Подходящих примеров пока мало, обучение отложено".into());
         }
@@ -400,6 +396,7 @@ impl Learner {
         let put = |name: &str, rows: &[&[String]]| fs::write(work.join(name), rows.concat().join("\n") + "\n").map_err(said);
         put("rows.jsonl", &[&learn, &held])?;
         put("check.jsonl", &[&learn[..1], &held])?;
+        fs::write(work.join("window"), window.to_string()).map_err(said)?;
         fs::write(work.join("plain.jinja"), lessons::TEMPLATE).map_err(said)?;
         Ok((learn.len(), held.len()))
     }
@@ -425,7 +422,7 @@ impl Learner {
         lessons::questions().iter().take_while(|_| !self.state().stop).map(|q| {
             let functions = skills::functions(&q.ask, &apps);
             let mut body = json!({
-                "messages": [llm::system(!functions.is_empty(), true), {"role": "user", "content": q.ask}],
+                "messages": [llm::system(llm::Mode::of(&functions), true, ""), {"role": "user", "content": q.ask}],
                 "stream": true, "max_tokens": 200, "temperature": 0, "lora": scales,
                 "chat_template_kwargs": {"enable_thinking": false},
             });

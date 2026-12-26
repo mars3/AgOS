@@ -1,7 +1,7 @@
-//! Из каких разговоров модель учится и как решается, стала ли она лучше (ADR 0036).
+//! Из каких разговоров модель учится и как решается, стала ли она лучше (ADR 0039).
 
 use crate::learn::Active;
-use crate::llm;
+use crate::{llm, service};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -129,15 +129,24 @@ pub fn fresh(lessons: &[Lesson], seen: u64) -> usize {
 }
 
 /// Что отправить `llama-server`, чтобы он сам сложил вопрос так, как видит его в работе.
-/// Последний ответ не входит: его продолжением и учим.
-pub fn prompt(lesson: &Lesson, functions: &[Value]) -> Value {
-    let mut messages = vec![llm::system(!functions.is_empty(), lesson.short)];
-    messages.extend_from_slice(&lesson.messages[..lesson.messages.len() - 1]);
+/// Последний ответ не входит: его продолжением и учим. `None`: какой-то функции больше нет.
+pub fn prompt(lesson: &Lesson) -> Option<Value> {
+    let asked = &lesson.messages[..lesson.messages.len() - 1];
+    let (messages, functions) = service::replay(&json!({"messages": asked, "tools": lesson.tools, "short": lesson.short}))?;
+    if functions.len() != lesson.tools.len() {
+        return None;
+    }
     let mut body = json!({"messages": messages, "chat_template_kwargs": {"enable_thinking": false}});
     if !functions.is_empty() {
         body["tools"] = functions.into();
     }
-    body
+    Some(body)
+}
+
+/// Окно, в которое целиком входят почти все примеры. Лишнее окно стоит времени: короткий пример считается как длинный.
+pub fn window(sizes: &[usize]) -> usize {
+    let fits = |w: usize| sizes.iter().filter(|s| **s <= w).count() * 10 >= sizes.len() * 9;
+    if fits(1024) { 1024 } else { 2048 }
 }
 
 /// Готовая строка для программы обучения. Шаблон ей даём пустой: разговор уже сложен.
@@ -258,6 +267,12 @@ mod tests {
         let (_, again) = split(&all[50..]);
         assert!(again.iter().all(|l| check.contains(l)) && teach.len() + check.len() == 200);
         assert_eq!(fresh(&all, 149), 50);
+        assert_eq!((window(&[100, 1024]), window(&[100, 1025]), window(&[9000])), (1024, 2048, 2048));
+        let mut l = Lesson { messages: vec![json!({"role": "user", "content": "громче"}), json!({"role": "assistant", "content": "да"})], tools: vec!["set_volume".into()], ..all[0].clone() };
+        let asked = prompt(&l).unwrap();
+        assert_eq!((asked["messages"].as_array().unwrap().len(), asked["tools"][0]["function"]["name"].as_str()), (2, Some("set_volume")));
+        l.tools.push("fly".into());
+        assert_eq!(prompt(&l), None);
     }
 
     #[test]

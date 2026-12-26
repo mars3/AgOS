@@ -16,6 +16,7 @@ def trainer():
     rows = [json.loads(l)["messages"][0]["content"] for l in open(arg("--file")[0])]
     assert all(r.startswith("PROMPT") and r.endswith("<|im_end|>\n") for r in rows), rows[0]
     assert open(arg("--chat-template-file")[0]).read().startswith("{%")
+    assert int(arg("--ctx-size")[0]) == 1024
     train = int(len(rows) * (1.0 - float(arg("--val-split")[0])))
     lora = arg("--lora")
     say = lambda what, n, of, loss, end=" \r": print(f"{what}[#] data={n:07}/{of:07} loss={loss:.5f}±0.1 acc=1%", end=end, file=sys.stderr, flush=True)
@@ -52,6 +53,8 @@ class Server(BaseHTTPRequestHandler):
         if self.path == "/apply-template":
             assert body["messages"][0]["role"] == "system" and body["messages"][-1]["role"] != "assistant"
             return self.send(json.dumps({"prompt": "PROMPT " + body["messages"][-1]["content"]}).encode())
+        if self.path == "/tokenize":
+            return self.send(json.dumps({"tokens": [1] * (len(body["content"]) // 3)}).encode())
         on = [self.loras[l["id"]] for l in body.get("lora", []) if l["scale"]]
         q = next(q for q in json.load(open(EXAM)) if q["ask"] == body["messages"][-1]["content"])
         delta = {"content": "не знаю"}
