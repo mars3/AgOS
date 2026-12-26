@@ -48,22 +48,26 @@ export function agosStream<S>(
   let running: AgentStreamHandle | undefined
   const finish = (step: OwnStep) => {
     if (step.kind === 'say') cb.onDelta(step.text)
-    else if (step.kind === 'call')
+    else if (step.kind === 'call') {
+      if (step.note) cb.onDelta(step.note)
       for (const c of step.calls) cb.onToolCall({ id: crypto.randomUUID(), name: c.name, input: c.input })
+    }
     cb.onDone()
   }
-  // Не сразу: офис ждёт, что сначала получит, чем остановить ответ.
-  queueMicrotask(() => {
-    if (stopped) return cb.onDone()
-    const step = ownStep(request.system, request.messages, request.tools)
+  const take = (step: OwnStep) => {
     if (step.kind !== 'ask') return finish(step)
     let text = ''
     const { read } = step
     running = send(
       { ...request, system: step.system, messages: step.messages, tools: [] },
-      read ? { ...cb, onDelta: (d) => (text += d), onDone: () => (stopped ? cb.onDone() : finish(read(text))) } : cb,
+      read ? { ...cb, onDelta: (d) => (text += d), onDone: () => (stopped ? cb.onDone() : take(read(text))) } : cb,
       withSchema(settings, step.schema),
     )
+  }
+  // Не сразу: офис ждёт, что сначала получит, чем остановить ответ.
+  queueMicrotask(() => {
+    if (stopped) return cb.onDone()
+    take(ownStep(request.system, request.messages, request.tools))
   })
   return {
     cancel: () => {
