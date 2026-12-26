@@ -11,6 +11,7 @@ pub mod alarms;
 pub mod clock;
 pub mod desk;
 pub mod command;
+pub mod crash;
 pub mod journal;
 pub mod keys;
 pub mod service;

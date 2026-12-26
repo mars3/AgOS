@@ -66,6 +66,9 @@ mkdir -p "$ROOTFS/etc/apk/keys"
 cp "$TOOL/etc/apk/keys/"*.pub "$ROOTFS/etc/apk/keys/"
 cp build/repositories "$ROOTFS/etc/apk/repositories"
 printf '%s\n' agos > "$ROOTFS/etc/hostname"
+# Своё имя должно находиться без сети: браузер при запуске спрашивает его дважды
+# и без этой строки ждал ответа до десяти секунд.
+printf '%s\n' '127.0.0.1 agos localhost localhost.localdomain' '::1 agos localhost localhost.localdomain' > "$ROOTFS/etc/hosts"
 cat > "$ROOTFS/etc/issue" <<'EOF'
 AgOS
 Kernel \r on \m (\l)
@@ -74,7 +77,7 @@ EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M4
-VERSION=пробная 0.6
+VERSION=пробная 0.7
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
 # Всё подключает image/init: корень, /etc, /var, /home и /tmp.
@@ -147,6 +150,7 @@ plugins=keyfile
 EOF
 
 build/voice.sh
+build/tts.sh
 build/control.sh
 build/cloud.sh
 build/ai.sh
@@ -154,6 +158,11 @@ build/filemanager.sh
 build/browser.sh
 build/openers.sh
 build/office.sh
+
+echo "agos: что читать в память заранее"
+chroot "$ROOTFS" /bin/sh < build/files/agos-warm-list > "$ROOTFS/usr/share/agos/warm"
+grep -q /libxul.so "$ROOTFS/usr/share/agos/warm" || die "в списке для agos-warm нет браузера"
+wc -l "$ROOTFS/usr/share/agos/warm"
 
 add_svc() {
 	level="$1"
@@ -183,7 +192,9 @@ add_svc default networkmanager
 add_svc default seatd
 add_svc default agos-stt
 add_svc default agos-voice
+add_svc default agos-tts
 add_svc default agos-llm
+add_svc default agos-models
 add_svc default agos-journal
 add_svc default agos-broker
 add_svc default agos-keys
@@ -192,6 +203,7 @@ add_svc default agos-tools
 add_svc default agos-trust
 add_svc default agos-cloud
 add_svc default agos-agent
+add_svc default agos-warm
 add_svc default agos-health
 add_svc shutdown mount-ro
 add_svc shutdown killprocs

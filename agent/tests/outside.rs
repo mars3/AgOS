@@ -115,6 +115,25 @@ fn all_answer_at_once() {
 }
 
 #[test]
+fn rules_and_skills_reach_the_agent() {
+    let b = bench("skills", "200 OK", OK, |q| {
+        let last = q["messages"].as_array().unwrap().last().unwrap();
+        if last["role"] == "tool" {
+            assert_eq!(last["content"], "Полный текст");
+            return event(json!({"content": "Прочитал"})) + DONE;
+        }
+        event(json!({"tool_calls": [{"index": 0, "id": "c", "function": {"name": "read_skill", "arguments": "{\"name\":\"игра\"}"}}]})) + DONE
+    });
+    let skill = agos_agent::rules::Skill { name: "игра".into(), about: "Делать игры".into(), text: "Полный текст".into() };
+    let said = ask(&b.dir, &Ask { rules: "Отвечай стихами".into(), skills: vec![skill], trusted: true, ..to("1", true) });
+    assert!(said.contains("Читает навык «игра»") && said.ends_with("Прочитал"), "{said}");
+    let first = b.sent.recv().unwrap();
+    let system = first["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("Отвечай стихами") && system.contains("игра: Делать игры") && !system.contains("Полный текст"));
+    assert!(b.asked.iter().take(2).all(|a| a["tool"] == "cloud.send"), "навык человека читается без вопроса");
+}
+
+#[test]
 fn each_agent_remembers_its_own_talk() {
     let b = bench("turns", "200 OK", OK, |_| event(json!({"content": "Да"})) + DONE);
     ask(&b.dir, &Ask { turns: vec![("Раз".into(), "Два".into())], ..to("1", false) });
@@ -195,6 +214,6 @@ fn no_means_stop() {
 #[test]
 fn agent_cannot_go_on_forever() {
     let b = bench("forever", "200 OK", OK, |_| calls("run_command", r#"{"command":"ls"}"#));
-    assert!(ask(&b.dir, &to("1", true)).contains("12 шагов"));
-    assert_eq!(b.sent.try_iter().count(), 12);
+    assert!(ask(&b.dir, &to("1", true)).contains("30 шагов"));
+    assert_eq!(b.sent.try_iter().count(), 30);
 }

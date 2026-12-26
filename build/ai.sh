@@ -28,12 +28,19 @@ mkdir -p "$TOOL/agent"
 rm -rf "$TOOL/agent/src"
 cp -r agent/Cargo.toml agent/Cargo.lock agent/src "$TOOL/agent/"
 tool_sh "cd /agent && CARGO_HOME=/shell/cargo cargo build --release --locked"
-install -D -m 0755 -t "$ROOTFS/usr/libexec" "$TOOL/agent/target/release/agos-llm" "$TOOL/agent/target/release/agos-agent"
+install -D -m 0755 -t "$ROOTFS/usr/libexec" "$TOOL/agent/target/release/"{agos-llm,agos-models,agos-agent,agos-yield,agos-warm}
 install -m 0755 "$TOOL/agent/target/release/agos-ask" "$TOOL/agent/target/release/agos" "$ROOTFS/usr/bin/"
+for skill in agent/skills/*/SKILL.md; do
+	install -D -m 0644 "$skill" "$ROOTFS/usr/share/agos/skills/$(basename "$(dirname "$skill")")/SKILL.md"
+done
 install -m 0755 agent/openrc/agos-llm "$ROOTFS/etc/init.d/agos-llm"
+install -m 0755 agent/openrc/agos-models "$ROOTFS/etc/init.d/agos-models"
+# Что ещё можно скачать (ADR 0032). Самих этих моделей в образе нет.
+install -D -m 0644 agent/models.json "$ROOTFS/usr/share/agos/llm-models.json"
 install -m 0755 agent/openrc/agos-agent "$ROOTFS/etc/init.d/agos-agent"
+install -m 0755 agent/openrc/agos-warm "$ROOTFS/etc/init.d/agos-warm"
 
-for name in agos-llm agos-agent; do
+for name in agos-llm agos-models agos-agent; do
 	chroot "$ROOTFS" /usr/sbin/addgroup -S "$name"
 	chroot "$ROOTFS" /usr/sbin/adduser -S -D -H -h /var/empty -s /sbin/nologin -G "$name" "$name"
 done

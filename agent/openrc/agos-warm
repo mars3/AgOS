@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+# Программы читаются в память заранее, пока человек смотрит на экран (ADR 0035).
+
+name="Подготовка программ"
+
+depend() {
+	need localmount
+	after seatd agos-agent agos-voice
+}
+
+# Прочитает и закончит сама, следить за ней не нужно.
+start() {
+	log=/var/log/agos-warm.log
+	: > $log
+	ebegin "Готовлю программы"
+	start-stop-daemon --start --background --user nobody --stdout $log --stderr $log \
+		--exec /usr/libexec/agos-warm -- /usr/share/agos/warm
+	eend $?
+}
+
+stop() {
+	killall -q agos-warm
+	return 0
+}

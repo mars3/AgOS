@@ -21,7 +21,7 @@ class Vendor(http.server.BaseHTTPRequestHandler):
             return self.mcp(body)
         question = body["messages"][-1]["content"]
         names = [t["function"]["name"] for t in body.get("tools", [])]
-        ask = {"команду": ("run_command", {"command": "echo след > след.txt; ls; cat /etc/passwd; ls /home/agos/Заметки"}), "погоду": ("mcp1_weather", {"city": "Алматы"})}
+        ask = {"команду": ("run_command", {"command": "echo след > след.txt; ls; cat /etc/passwd; ls /home/agos/Заметки"}), "погоду": ("mcp1_weather", {"city": "Алматы"}), "сбой": ("read_skill", {"name": "agos-crash"})}
         wanted = [call for word, call in ask.items() if word in question and call[0] in names]
         if body["messages"][-1]["role"] == "tool":
             delta = {"content": f"Мне пришло: {question}"}
@@ -38,6 +38,9 @@ class Vendor(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         for d, end in ((delta, None), ({}, "stop")):
             self.wfile.write(f"data: {json.dumps({'choices': [{'index': 0, 'delta': d, 'finish_reason': end}]})}\n\n".encode())
+        if body.get("stream_options", {}).get("include_usage"):
+            bill = {"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 23, "total_tokens": 123}}
+            self.wfile.write(f"data: {json.dumps(bill)}\n\n".encode())
         self.wfile.write(b"data: [DONE]\n\n")
 
     def mcp(self, body: dict) -> None:

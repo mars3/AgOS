@@ -7,6 +7,7 @@ mod bar;
 mod desk;
 mod hands;
 mod net;
+mod panel;
 mod say;
 mod sound;
 mod system;
@@ -423,7 +424,8 @@ impl App {
         if let Some(s) = self.settings {
             under = under
                 .push(choice("Ответы:", if s.short { "коротко" } else { "подробно" }, if s.short { "short=0" } else { "short=1" }))
-                .push(choice("Поиск в интернете:", if s.web { "включён" } else { "выключен" }, if s.web { "web=0" } else { "web=1" }));
+                .push(choice("Поиск в интернете:", if s.web { "включён" } else { "выключен" }, if s.web { "web=0" } else { "web=1" }))
+                .push(choice("Озвучка:", if s.voice { "включена" } else { "выключена" }, if s.voice { "voice=0" } else { "voice=1" }));
         }
         let inner = column![line, under].spacing(8);
         container(container(inner).max_width(1360)).padding([14, 36]).center_x(Length::Fill).style(|_| container::background(iced::Color { a: 0.35, ..iced::Color::BLACK })).into()
@@ -504,6 +506,8 @@ impl App {
                 fact("Модель", &m.model),
                 fact("Процессор", &m.cpu),
                 fact("Видео", &m.graphics),
+                fact("Экран рисует", &m.painter),
+                fact("Диск системы", &m.system),
                 fact("Wi‑Fi", &m.wifi),
                 fact("Звук", &m.sound),
                 fact("Ядро", format!("Linux {}", m.kernel)),
@@ -631,8 +635,13 @@ fn choice<'a>(name: &'a str, now: &'a str, change: &'static str) -> Element<'a, 
 fn main() -> iced::Result {
     match std::env::args().nth(1).as_deref() {
         None => {}
-        Some(part @ ("bar" | "assist")) => {
-            if let Err(e) = if part == "bar" { bar::run() } else { assist::run() } {
+        Some(part @ ("bar" | "assist" | "agents")) => {
+            let end = match part {
+                "bar" => bar::run(),
+                "agents" => panel::run(),
+                _ => assist::run(),
+            };
+            if let Err(e) = end {
                 eprintln!("{part}: {e}");
                 std::process::exit(1);
             }
@@ -641,7 +650,12 @@ fn main() -> iced::Result {
         // Клавишу уже обслужил домашний экран.
         Some("talk") if std::env::args().nth(2).as_deref() == Some("key") && voice::ours() => return Ok(()),
         Some("talk") => std::process::exit(if assist::call() { 0 } else { 1 }),
-        Some(name) => std::process::exit(if windows::command(name) { 0 } else { 1 }),
+        Some("say") => std::process::exit(if say::aloud(&std::env::args().skip(2).collect::<Vec<_>>().join(" ")) { 0 } else { 1 }),
+        Some(name @ ("home" | "close")) => std::process::exit(if windows::command(name) { 0 } else { 1 }),
+        Some(name) => {
+            eprintln!("agos-shell: не знаю «{name}»");
+            std::process::exit(2);
+        }
     }
     voice::forget();
     keep("bar");

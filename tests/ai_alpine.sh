@@ -13,7 +13,7 @@ docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt secco
 	-v "$PWD:/repo:ro" -v "$CACHE:/cache" -v "$weights:/var/agos/models/llm/$(basename "$weights"):ro" \
 	-e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
 	alpine:3.25.1 sh -eu <<'IN'
-apk add --no-cache -q cargo llama-server libggml-cpu python3
+apk add --no-cache -q curl cargo llama-server libggml-cpu python3
 apk list -I 2>/dev/null | grep -E '^(llama|libggml)'
 cp -r /repo/agent /repo/voice /repo/broker /repo/control /repo/search /repo/cloud /tmp/
 install -D -m 0644 /repo/shell/src/apps.rs /tmp/shell/src/apps.rs
@@ -22,18 +22,18 @@ install -D -m 0644 /repo/shell/src/apps.rs /tmp/shell/src/apps.rs
 cd /tmp/agent
 cargo build --release --locked
 cargo test --locked
-install -m 0755 /cache/target/release/agos-llm /cache/target/release/agos-agent \
+install -m 0755 /cache/target/release/agos-llm /cache/target/release/agos-models /cache/target/release/agos-agent \
 	/cache/target/release/agos-journal /cache/target/release/agos-broker /cache/target/release/agos-tools \
 	/cache/target/release/agos-search /usr/libexec/
 install -m 0755 /cache/target/release/agos-ask /cache/target/release/agos /cache/target/release/agos-log /usr/bin/
 cp model.json /var/agos/models/llm/
 
 adduser -D -u 1000 agos
-for u in agos-llm agos-agent agos-journal agos-broker agos-trust agos-keys agos-search agos-cloud; do addgroup -S $u; adduser -S -D -H -h /var/empty -s /sbin/nologin -G $u $u; done
+for u in agos-llm agos-models agos-agent agos-journal agos-broker agos-trust agos-keys agos-search agos-cloud; do addgroup -S $u; adduser -S -D -H -h /var/empty -s /sbin/nologin -G $u $u; done
 adduser -S -D -H -h /var/empty -s /sbin/nologin -G audio agos-tools
 # Как в образе: диктовке нужен микрофон, поэтому человек тоже в audio.
 addgroup agos audio
-mkdir -p /run/agos /usr/share/applications
+mkdir -p /run/agos /usr/share/applications /usr/share/agos
 install -d -m 0700 -o agos-tools /var/agos/alarms
 cp /repo/browser/agos-browser.desktop /repo/files/agos-files.desktop /usr/share/applications/
 install -d -o agos-agent -g agos-agent /var/agos/ai
@@ -222,4 +222,20 @@ grep -E 'tokens per second|load time|model size|CPU.*buffer|KV|RS buffer' /tmp/l
 grep VmHWM "/proc/$pid/status"
 # Вопросов в журнале движка быть не должно.
 if grep -q -e 'ремонт' -e 'маме' /tmp/llm.log; then echo "вопрос попал в журнал"; exit 1; fi
+
+echo "=== смена модели"
+python3 -I /repo/tests/models_list.py > /usr/share/agos/llm-models.json
+/usr/libexec/agos-models > /tmp/models.log 2>&1 &
+sleep 1
+cat > /tmp/talk.sh <<'Q'
+for q in 'Сколько будет 2+2? Ответь одним числом.' 'Почему небо синее?' 'Переведи на английский: завтра я поеду к врачу.'; do
+	echo "--- 4B: $q"
+	su agos -s /bin/sh -c "agos-ask '$q'"
+done
+grep -E 'eval time' /tmp/llm.log | tail -n 6
+Q
+AFTER_REBOOT='sh /tmp/talk.sh' sh /repo/tests/models_inside.sh
+n=0
+until [ "$(as_human agos-ask || true)" = ready ]; do n=$((n + 1)); [ $n -lt 120 ] || { cat /tmp/llm.log; exit 1; }; sleep 1; done
+as_human "agos-ask 'Сколько будет 2+2? Ответь одним числом.'" | grep 4
 IN

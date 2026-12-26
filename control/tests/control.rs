@@ -330,3 +330,21 @@ fn outside_agent_is_named_and_gets_only_its_list() {
     assert_eq!((r[0].tool.as_str(), r[0].object.as_str(), r[0].note.as_str(), r[0].actor.as_str()), ("cloud.send", "deepseek/deepseek-chat", "DeepSeek", "human"));
     assert_eq!(r.iter().find(|r| r.result.is_some()).unwrap().note, "DeepSeek");
 }
+
+/// Марс разрешил подключённым агентам мелкое и команды насовсем (ADR 0030).
+#[test]
+fn trusted_agent_does_small_things_alone() {
+    let b = bench("trusted", 300);
+    let from = |tool: &str, object: &str, text: &str| Ask { by: "DeepSeek".into(), trusted: true, ..ask(tool, object, text) };
+    let _h = b.human();
+    for a in [from("display.brightness", "50", ""), from("cli.run", "", "ls"), from("journal.undo", "", "")] {
+        assert!(matches!(b.agent(a.clone()).join().unwrap(), Reply::Done { .. }), "{a:?}");
+    }
+    let r = b.records();
+    assert!(r.iter().filter(|r| r.decision.is_some()).all(|r| r.confirmed_by.is_none() && r.note == "DeepSeek" || r.actor != "agos-tools"));
+    assert!(r.iter().any(|r| r.tool == "cli.run" && r.result.as_deref() == Some("ok") && r.note == "DeepSeek"), "в журнале видно, кто это сделал");
+    // Чужой сервер спрашивает и у доверенного, а список дел прежний.
+    assert!(matches!(b.agent(from("app.open", "x", "")).join().unwrap(), Reply::Denied(_)));
+    // Без имени пометка ничего не даёт: своему ИИ команды по-прежнему не даны.
+    assert!(matches!(b.agent(Ask { trusted: true, ..ask("cli.run", "", "ls") }).join().unwrap(), Reply::Denied(_)));
+}
