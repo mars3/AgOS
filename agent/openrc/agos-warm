@@ -11,6 +11,8 @@ depend() {
 # Прочитает и закончит сама, следить за ней не нужно.
 start() {
 	log=/var/log/agos-warm.log
+	# Журнал открывает уже nobody: чужой файл он не откроет и молча не запустится.
+	checkpath -f -o nobody:nobody -m 0644 $log
 	: > $log
 	ebegin "Готовлю программы"
 	start-stop-daemon --start --background --user nobody --stdout $log --stderr $log \
