@@ -1,5 +1,5 @@
 //! Приложения на экране: свои `agos-*.desktop` (формат описан в `style/README.md`) и программы Linux,
-//! которые человек поставил сам (ADR 0036).
+//! которые человек поставил сам (ADR 0037).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

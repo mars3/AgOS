@@ -1,0 +1,92 @@
+#!/bin/sh
+# Диски самого компьютера, а не флешки AgOS (ADR 0038). Запускает ИИ или человек от root.
+#
+#   agos-disks         подключить разделы для чтения и показать, что где лежит
+#   agos-disks write   то же с правом записи, до перезагрузки
+#   agos-disks off     отключить
+set -u
+
+SYS=${AGOS_SYS:-/sys}
+DEV=${AGOS_DEV:-/dev}
+MEDIA=${AGOS_MEDIA:-/media}
+RUN=${AGOS_RUN:-/run}
+
+mode=${1:-read}
+case "$mode" in read|write|off) ;; *) echo "agos-disks [write|off]"; exit 2 ;; esac
+[ "$(id -u)" = 0 ] || { echo "Нужны права root"; exit 1; }
+
+root=$(cat "$RUN/agos-system" 2>/dev/null || mountpoint -d /)
+own=
+for part in "$SYS"/block/*/*/dev; do
+	[ "$(cat "$part" 2>/dev/null)" = "$root" ] || continue
+	own=${part%/*/dev}
+	own=${own##*/}
+done
+[ -n "$own" ] || { echo "Не найден диск самой AgOS, поэтому остальные не тронуты"; exit 1; }
+
+size() { awk -v s="$(cat "$1/size")" 'BEGIN { printf "%.0f ГБ", s * 512 / 1e9 }'; }
+# У blkid из util-linux русские имена выходят целыми только так, у busybox такого ключа нет.
+field() {
+	said=$(blkid -o value -s "$2" "$1" 2>/dev/null)
+	[ -n "$said" ] || said=$(blkid "$1" 2>/dev/null | sed -n "s/.* $2=\"\([^\"]*\)\".*/\1/p")
+	echo "$said"
+}
+
+found=
+for disk in "$SYS"/block/*; do
+	name=${disk##*/}
+	case "$name" in "$own"|loop*|ram*|zram*|dm-*|sr*|fd*) continue ;; esac
+	[ "$(cat "$disk/size" 2>/dev/null || echo 0)" -gt 0 ] || continue
+	for part in "$disk/$name"*; do
+		[ -e "$part/dev" ] || continue
+		id=${part##*/}
+		dev=$DEV/$id
+		where=$MEDIA/$id
+		if [ "$mode" = off ]; then
+			mountpoint -q "$where" || continue
+			umount "$where" && rmdir "$where" && blockdev --setro "$dev" "$DEV/$name" && echo "$id отключён"
+			found=1
+			continue
+		fi
+		found=1
+		label=$(field "$dev" LABEL)
+		about="$id, $(size "$part")${label:+, «$label»}"
+		if [ "$(dd if="$dev" bs=1 skip=3 count=8 2>/dev/null)" = -FVE-FS- ]; then
+			echo "$about: зашифрован BitLocker, без ключа Windows не открыть"
+			continue
+		fi
+		type=$(field "$dev" TYPE)
+		# Чужие права в Windows ничего не значат: файлы достаются человеку.
+		case "$type" in
+		ntfs) type=ntfs3 opts=uid=1000,gid=1000,umask=022 ;;
+		vfat|exfat) opts=uid=1000,gid=1000,umask=022 ;;
+		ext2|ext3|ext4)
+			type=ext4
+			# noload: журнал чужой системы не проигрываем, это уже запись.
+			opts=$([ "$mode" = write ] && echo noatime || echo noload) ;;
+		btrfs|xfs) opts=noatime ;;
+		swap|"") continue ;;
+		*) echo "$about: $type, такое AgOS не открывает"; continue ;;
+		esac
+		mountpoint -q "$where" && umount "$where"
+		access=ro
+		[ "$mode" = write ] || blockdev --setro "$dev" "$DEV/$name" 2>/dev/null
+		if [ "$mode" = write ]; then
+			access=rw
+			blockdev --setrw "$DEV/$name" && blockdev --setrw "$dev" || { echo "$about: диск не разрешает запись"; continue; }
+		fi
+		mkdir -p "$where"
+		if why=$(mount -t "$type" -o "$access,nosuid,nodev,$opts" "$dev" "$where" 2>&1); then
+			echo "$about: $where, $([ $access = rw ] && echo "чтение и запись" || echo "только чтение")"
+			continue
+		fi
+		rmdir "$where"
+		[ "$mode" = write ] && blockdev --setro "$dev" "$DEV/$name"
+		if [ "$type" = ntfs3 ] && [ "$mode" = write ]; then
+			echo "$about: Windows не выключена до конца. Перезагрузите её через «Перезагрузка», а не «Завершение работы»"
+		else
+			echo "$about: не открылся. $why"
+		fi
+	done
+done
+[ -n "$found" ] || echo "Других дисков нет"

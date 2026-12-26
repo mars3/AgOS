@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# Полный доступ для своего ИИ: файлы, команды, система, программы. Команды только от службы прав.
+
+name="Доступ ИИ к системе"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-root
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need localmount
+	after networkmanager
+}
+
+start_pre() {
+	checkpath -d -m 0755 /run/agos
+	# Сюда ИИ пишет без вопроса. Папка человека: он видит её в «Файлах».
+	checkpath -d -m 0755 -o agos:agos /home/agos/ИИ
+}

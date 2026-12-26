@@ -16,6 +16,7 @@ pub mod instant;
 pub mod llm;
 pub mod local;
 pub mod mcp;
+pub mod memory;
 pub mod model;
 pub mod openai;
 pub mod search;

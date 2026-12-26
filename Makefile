@@ -49,7 +49,7 @@ openers-check:
 office-check:
 	tests/office_alpine.sh
 
-# Слой программ, установка и терминал под Alpine (ADR 0036). Нужны Docker и интернет.
+# Слой программ, установка и терминал под Alpine (ADR 0037). Нужны Docker и интернет.
 program-check:
 	tests/program_alpine.sh
 

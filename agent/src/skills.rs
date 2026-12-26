@@ -31,15 +31,133 @@ pub fn functions(question: &str, apps: &[App]) -> Vec<Value> {
     let journal = you && about(&["делал", "сделал", "менял", "поменял", "изменил", "did", "done", "changed"]);
     // Просят убрать: список будильников только отвлекает модель от дела.
     let remove = about(&["убер", "убрат", "отмен", "удал", "выключ", "сним", "cancel", "remove", "delete"]);
-    all(apps).into_iter().filter(|(_, f)| !(remove && f["function"]["name"] == "list_alarms")).filter(|(stems, f)| about(stems) || journal && f["function"]["name"] == "read_journal").map(|(_, f)| f).collect()
+    let mut names: Vec<&str> = vec![];
+    // Переводят и сокращают сам текст, о чём бы он ни был.
+    if !own_text(&words) {
+        let make = about(MAKE);
+        if about(FILE) {
+            names.extend(FILES);
+        }
+        if about(CODE) && (make || about(&["запусти", "исправ", "почини", "проверь", "run", "fix"])) || make && about(&["программ", "игр"]) {
+            names.extend(CODING);
+        }
+        let install = about(INSTALL) || about(&["постав"]) && (about(&["программ", "приложен", "пакет"]) || !all(apps).iter().any(|(stems, _)| about(stems)));
+        if install || about(&["программ", "пакет"]) && (remove || about(&["найд", "есть", "какие"])) {
+            names.extend(PROGRAMS);
+        }
+        if about(SHELL) || about(SYSTEM) && (about(DO) || remove || make) {
+            names.extend(SYSTEMS);
+        }
+        if about(MINE) && about(PARTS) {
+            names.push("pc_specs");
+        }
+        if about(PAST) && (you || about(&["мы", "прошл", "раньше"])) {
+            names.push("search_memory");
+        }
+        if about(&["запомни", "remember"]) {
+            names.push("remember");
+        }
+    }
+    let mut out: Vec<Value> = all(apps).into_iter().filter(|(_, f)| !(remove && f["function"]["name"] == "list_alarms")).filter(|(stems, f)| about(stems) || journal && f["function"]["name"] == "read_journal").map(|(_, f)| f).collect();
+    out.extend(work().into_iter().filter(|f| f["function"]["name"].as_str().is_some_and(|n| names.contains(&n))));
+    out
 }
 
-/// Всё, о чём можно попросить: начала слов, которые напоминают о деле, и сама функция.
+/// Просят обработать текст, который тут же и дан.
+fn own_text(words: &[&str]) -> bool {
+    words.iter().take(2).any(|w| ["перевед", "сократ", "перескаж", "перепиш", "translat", "summar", "rewrit"].iter().any(|s| w.starts_with(s)))
+}
+
+/// Можно ли считать отказ модели ошибкой: сама просьба не про отказ и не про чужой текст.
+pub fn can_retry(question: &str) -> bool {
+    let q = question.to_lowercase();
+    let words: Vec<&str> = q.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    !own_text(&words) && !["не могу", "не умею", "не могл", "нет доступа"].iter().any(|w| q.contains(w))
+}
+
+const FILE: &[&str] = &["файл", "папк", "папоч", "документ", "каталог", "директор", "загрузк", "скачан", "прочитай", "прочти", "корзин", "file", "folder", "director"];
+const CODE: &[&str] = &["код", "скрипт", "python", "питон", "пайтон", "bash", "html", "javascript", "функци", "алгоритм", "script", "code"];
+const MAKE: &[&str] = &["напиш", "созда", "сделай", "сделать", "допиш", "сгенерир", "реализу", "запрограммир", "write", "create", "make"];
+const INSTALL: &[&str] = &["установи", "установк", "скачай", "инсталл", "install"];
+const SHELL: &[&str] = &["терминал", "консол", "sudo", "root", "рут", "kernel", "перезагруз", "ядр", "shell", "смонтир", "примонтир", "windows", "винд"];
+const SYSTEM: &[&str] = &["систем", "служб", "драйвер", "процесс", "настройк", "параметр", "сервис", "порт", "раздел", "диск", "флешк", "команд", "устройств", "модул", "журнал", "обновлен", "автозапуск", "time", "service", "driver"];
+const DO: &[&str] = &["включи", "выключи", "отключи", "настрой", "измени", "поменя", "провер", "покаж", "узна", "посмотр", "запуст", "останов", "перезапуст", "добав", "обнов", "почин", "исправ", "выполни", "найд", "убей", "заверш", "подключ", "открой", "какие", "check", "show", "run", "start", "stop", "fix"];
+const MINE: &[&str] = &["мой", "мое", "моя", "моего", "моем", "мои", "меня", "пк", "комп", "ноут", "этот", "этом", "здесь", "тут", "систем", "my", "this", "pc"];
+const PARTS: &[&str] = &["характеристик", "процессор", "видеокарт", "желез", "оператив", "озу", "проц", "экран", "ядер", "модель", "мощн", "потян", "видеопамят", "specs", "cpu", "gpu", "ram"];
+const PAST: &[&str] = &["помнишь", "вспомни", "говорил", "обсуждал", "спрашивал", "прошл", "remember"];
+
+const FILES: &[&str] = &["list_files", "find_files", "read_file", "write_file", "rename_file", "delete_file", "change_files"];
+const CODING: &[&str] = &["write_file", "read_file", "run_command"];
+const PROGRAMS: &[&str] = &["find_program", "install_program", "remove_program"];
+const SYSTEMS: &[&str] = &["run_command", "system_command", "read_file", "pc_specs"];
+/// С чем модель заходит второй раз, если отказалась от того, что умеет.
+pub const CORE: &[&str] = &["list_files", "find_files", "read_file", "write_file", "run_command", "system_command", "find_program", "install_program", "pc_specs"];
+
+/// Функции по именам: ими дополняют список опыт и прошлая просьба, по ним же самообучение
+/// восстанавливает, что видела модель.
+pub fn named(names: &[String], apps: &[App]) -> Vec<Value> {
+    let known = all(apps).into_iter().map(|(_, f)| f).chain(work());
+    known.filter(|f| names.iter().any(|n| f["function"]["name"] == n.as_str())).collect()
+}
+
+pub fn name(function: &Value) -> &str {
+    function["function"]["name"].as_str().unwrap_or("")
+}
+
+/// Рабочие шаги: их результат возвращается модели, и она решает, что дальше.
+pub fn is_work(name: &str) -> bool {
+    FILES.iter().chain(CODING).chain(PROGRAMS).chain(SYSTEMS).chain(&["search_memory", "remember"]).any(|n| *n == name)
+}
+
+fn function(name: &str, about: &str, args: Value) -> Value {
+    let required: Vec<_> = args.as_object().into_iter().flat_map(|a| a.keys().cloned()).collect();
+    json!({"type": "function", "function": {"name": name, "description": about, "parameters": {"type": "object", "properties": args, "required": required}}})
+}
+
+fn work() -> Vec<Value> {
+    let f = function;
+    let text = |about: &str| json!({"type": "string", "description": about});
+    let path = |about: &str| json!({"path": text(about)});
+    vec![
+        f("list_files", "Посмотреть, что лежит в папке", path("Папка. ~ это домашняя папка человека, например ~/Загрузки или /etc")),
+        f("find_files", "Найти файлы и папки человека по части имени", json!({"name": text("Часть имени без звёздочек, например отчёт или .mp4")})),
+        f("read_file", "Прочитать файл", path("Путь к файлу, например ~/Документы/план.txt")),
+        f("write_file", "Записать файл целиком: код, текст, настройки. Прежнее содержимое заменяется", json!({"path": text("Просто имя, например game.py, тогда файл ляжет в папку «ИИ», или полный путь"), "content": text("Всё содержимое файла")})),
+        f("rename_file", "Переименовать или переместить файл или папку", json!({"path": text("Что"), "to": text("Новое имя или путь")})),
+        f("delete_file", "Убрать файл или папку в корзину", path("Путь")),
+        f("change_files", "Выполнить команду sh, которая меняет файлы человека, когда их много. Человек сначала разрешит", json!({"command": text("Команда sh")})),
+        f("run_command", "Выполнить команду sh в папке «ИИ» и получить вывод: посчитать, запустить python3, посмотреть систему. Меняет только папку «ИИ», интернета нет", json!({"command": text("Команда sh, например python3 game.py")})),
+        f("system_command", "Выполнить команду sh от root с полным доступом к AgOS (Alpine Linux): службы rc-service, настройки, устройства, ядро, сеть. Диск самого ноутбука подключает команда agos-disks. Человек сначала разрешит", json!({"command": text("Команда sh")})),
+        f("find_program", "Найти программу, которую можно установить", json!({"name": text("Название или назначение латиницей, например gimp или image editor")})),
+        f("install_program", "Установить программу. Имя сначала узнай через find_program", json!({"name": text("Точное имя из find_program, несколько через пробел")})),
+        f("remove_program", "Удалить установленную программу", json!({"name": text("Точное имя")})),
+        f("pc_specs", "Узнать характеристики этого компьютера: модель, процессор, видеокарта, память, диски, экран", json!({})),
+        f("search_memory", "Найти, о чём человек говорил с тобой раньше", json!({"words": text("Главные слова")})),
+        f("remember", "Запомнить о человеке то, что он просит", json!({"fact": text("Одна короткая фраза")})),
+    ]
+}
+
+/// Что делает рабочий шаг, словами для человека.
+pub fn step(call: &Call) -> String {
+    let args: Value = serde_json::from_str(&call.arguments).unwrap_or_default();
+    let arg = |name: &str| words(args[name].as_str().unwrap_or(""));
+    match call.name.as_str() {
+        "list_files" => format!("Смотрю папку {}", arg("path")),
+        "find_files" => format!("Ищу файлы: {}", arg("name")),
+        "read_file" => format!("Читаю {}", arg("path")),
+        "write_file" => format!("Записываю {}", arg("path")),
+        "rename_file" => format!("Переношу {}", arg("path")),
+        "delete_file" => format!("Убираю в корзину {}", arg("path")),
+        "run_command" | "change_files" | "system_command" => format!("$ {}", arg("command")),
+        "find_program" => format!("Ищу программу {}", arg("name")),
+        "install_program" => format!("Устанавливаю {}", arg("name")),
+        "remove_program" => format!("Удаляю программу {}", arg("name")),
+        _ => String::new(),
+    }
+}
+
 pub fn all(apps: &[App]) -> Vec<(&'static [&'static str], Value)> {
-    let f = |name: &str, about: &str, args: Value| {
-        let required: Vec<_> = args.as_object().into_iter().flat_map(|a| a.keys().cloned()).collect();
-        json!({"type": "function", "function": {"name": name, "description": about, "parameters": {"type": "object", "properties": args, "required": required}}})
-    };
+    let f = function;
     let text = |about: &str| json!({"type": "string", "description": about});
     let one_of = |about: &str, all: Vec<&str>| json!({"type": "string", "enum": all, "description": about});
     let percent = |of: &str| json!({"percent": text(&format!("{of} от 0 до 100, например 60. Сдвиг пиши со знаком: громче или ярче +20, тише или темнее -20"))});
@@ -83,7 +201,7 @@ pub fn all(apps: &[App]) -> Vec<(&'static [&'static str], Value)> {
 // Начала слов, с которыми просят о каждом деле.
 const LOUD: &[&str] = &["громк", "громч", "погромч", "тиш", "тих", "потиш", "звук", "приглуш", "volume", "sound", "loud", "quiet", "mute"];
 const BRIGHT: &[&str] = &["ярк", "ярч", "поярч", "темн", "потемн", "светл", "посветл", "экран", "подсвет", "bright", "dim", "screen"];
-const NOTE: &[&str] = &["заметк", "запиш", "запис", "запомни", "note"];
+const NOTE: &[&str] = &["заметк", "запиш", "запис", "note"];
 const UNDO: &[&str] = &["отмен", "верни", "верну", "обратно", "undo", "revert"];
 const INFO: &[&str] = &["памят", "диск", "мест", "батаре", "заряд", "memory", "disk", "storage", "battery"];
 const NET: &[&str] = &["сеть", "сети", "интернет", "wifi", "wi", "вайфай", "подключ", "network", "internet"];
@@ -96,7 +214,7 @@ const TYPE: &[&str] = &["введи", "ввести", "впиши", "вбей", 
 const ALARM: &[&str] = &["будильник", "разбуди", "напомни", "напоминани", "alarm", "wake", "remind"];
 const TIMER: &[&str] = &["таймер", "разбуди", "напомни", "напоминани", "засеки", "timer", "remind"];
 
-/// Просьба для брокера и признак, что это только чтение.
+/// Просьба для брокера и признак, что результат нужен модели, а не человеку.
 pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
     let args: Value = if call.arguments.trim().is_empty() { json!({}) } else { serde_json::from_str(&call.arguments).ok()? };
     let arg = |name: &str| match args.get(name)? {
@@ -129,6 +247,19 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "undo_last_action" => ("journal.undo", String::new(), String::new(), false),
         "system_info" => ("system.info", String::new(), String::new(), true),
         "network_status" => ("network.status", String::new(), String::new(), true),
+        "list_files" => ("disk.list", arg("path").unwrap_or_default(), String::new(), true),
+        "find_files" => ("disk.find", arg("name")?, String::new(), true),
+        "read_file" => ("disk.read", arg("path")?, String::new(), true),
+        "write_file" => ("disk.write", arg("path")?, arg("content")?, true),
+        "rename_file" => ("disk.rename", arg("path")?, arg("to")?, true),
+        "delete_file" => ("disk.trash", arg("path")?, String::new(), true),
+        "run_command" => ("shell.run", String::new(), arg("command")?, true),
+        "change_files" => ("shell.change", String::new(), arg("command")?, true),
+        "system_command" => ("system.run", String::new(), arg("command")?, true),
+        "find_program" => ("program.find", arg("name")?, String::new(), true),
+        "install_program" => ("program.install", arg("name")?, String::new(), true),
+        "remove_program" => ("program.remove", arg("name")?, String::new(), true),
+        "pc_specs" => ("system.specs", String::new(), String::new(), true),
         "read_journal" => ("journal.read", String::new(), String::new(), true),
         _ => return None,
     };
@@ -137,9 +268,14 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
 
 /// Просьба человека одной короткой строкой: её увидят на экране подтверждения.
 pub fn words(question: &str) -> String {
-    let visible = |c: &char| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
-    let line = question.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(visible).collect::<String>();
+    let line = clean(question);
     if line.chars().count() <= 160 { line } else { line.chars().take(159).chain(['…']).collect() }
+}
+
+/// Одна строка без невидимых знаков.
+pub fn clean(text: &str) -> String {
+    let visible = |c: &char| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(visible).collect()
 }
 
 pub enum End {
@@ -178,11 +314,12 @@ fn no(text: String) -> End {
     End::Said { text, done: false }
 }
 
-pub fn ask(broker: &Path, call: &Call, question: &str, human: &mut UnixStream) -> io::Result<End> {
+/// `task`: номер просьбы человека. Одно «да» действует на все её системные шаги.
+pub fn ask(broker: &Path, call: &Call, question: &str, task: u64, human: &mut UnixStream) -> io::Result<End> {
     let Some((request, read)) = translate(call, question) else {
         return Ok(no("ИИ попросил о том, чего AgOS не понимает. Ничего не сделано".into()));
     };
-    self::request(broker, &request, read, human)
+    self::request(broker, &Ask { task, ..request }, read, human)
 }
 
 /// Готовая просьба, без модели: брокер решает, человек видит, чего ждут.

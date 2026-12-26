@@ -65,6 +65,11 @@ fn bench(name: &str, model: bool, health: &'static str, reply: impl Fn(&mut Unix
                 write!(s, "HTTP/1.1 {health}\r\nContent-Length: 2\r\n\r\n{{}}").unwrap();
                 continue;
             }
+            if head.starts_with("GET /props ") {
+                let body = r#"{"default_generation_settings":{"n_ctx":8192}}"#;
+                write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                continue;
+            }
             assert!(head.starts_with("POST /v1/chat/completions "));
             let mut body = vec![0; len];
             r.read_exact(&mut body).unwrap();
@@ -368,11 +373,11 @@ fn settings_change_answers() {
     let b = bench("settings", true, "200 OK", |s| chunked(s, &(event("Ответ") + "data: [DONE]\n\n"), true));
     let asked = broker(&b, &[FOUND]);
     let system = || serde_json::from_str::<serde_json::Value>(&b.asked.recv().unwrap()).unwrap()["messages"][0]["content"].as_str().unwrap().to_string();
-    assert_eq!(b.call("settings\n").1, "short=1 web=1 voice=1");
+    assert_eq!(b.call("settings\n").1, "short=1 web=1 voice=1 memory=1");
     assert_eq!(b.call("ask\nПочему небо синее?").1, "Ответ");
     assert!(system().contains("Отвечай очень коротко"));
-    assert_eq!(b.call("set\nshort=0").1, "short=0 web=1 voice=1");
-    assert_eq!(b.call("set\nweb=0").1, "short=0 web=0 voice=1");
+    assert_eq!(b.call("set\nshort=0").1, "short=0 web=1 voice=1 memory=1");
+    assert_eq!(b.call("set\nweb=0").1, "short=0 web=0 voice=1 memory=1");
     assert!(b.call("set\nroot=1").0.is_err());
     // Поиск выключен: свежий вопрос остаётся на компьютере, прямая просьба получает честный отказ.
     assert!(b.call("ask\nКакая сейчас погода?").1.starts_with("Поиск в интернете выключен"));
@@ -381,5 +386,198 @@ fn settings_change_answers() {
     assert_eq!(b.call("find\nПогода").1, "Поиск в интернете выключен в настройках ответов");
     assert!(asked.try_recv().is_err());
     let none = bench("settings-none", false, "200 OK", |_| {});
-    assert_eq!(none.call("settings\n").1, "short=1 web=1 voice=1");
+    assert_eq!(none.call("settings\n").1, "short=1 web=1 voice=1 memory=1");
+}
+
+// ---------- дело в несколько шагов ----------
+
+/// Модель, которая отвечает по очереди заготовленным.
+fn script(name: &str, turns: Vec<String>) -> Bench {
+    let turns = Mutex::new(turns.into_iter());
+    bench(name, true, "200 OK", move |s| {
+        let next = turns.lock().unwrap().next().unwrap_or_else(|| event("Больше нечего") + "data: [DONE]\n\n");
+        chunked(s, &next, true);
+    })
+}
+
+fn words(text: &str) -> String {
+    event(text) + "data: [DONE]\n\n"
+}
+
+/// Служба прав, у которой ответ зависит от просьбы.
+fn doer(b: &Bench, reply: impl Fn(&serde_json::Value) -> String + Send + 'static) -> Receiver<serde_json::Value> {
+    let (tx, asked) = channel();
+    let l = UnixListener::bind(b.dir.join("broker")).unwrap();
+    thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut line = String::new();
+            BufReader::new(s.try_clone().unwrap()).read_line(&mut line).unwrap();
+            let ask: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let said = reply(&ask);
+            tx.send(ask).unwrap();
+            s.write_all(format!("{said}\n").as_bytes()).unwrap();
+        }
+    });
+    asked
+}
+
+fn done(said: &str) -> String {
+    serde_json::json!({"done": {"said": said, "undoable": false}}).to_string()
+}
+
+fn sent(b: &Bench) -> serde_json::Value {
+    serde_json::from_str(&b.asked.recv().unwrap()).unwrap()
+}
+
+fn names(body: &serde_json::Value) -> Vec<String> {
+    body["tools"].as_array().into_iter().flatten().map(|f| f["function"]["name"].as_str().unwrap().into()).collect()
+}
+
+#[test]
+fn a_job_goes_on_until_it_is_done() {
+    let b = script("job", vec![
+        calls(&[("write_file", r#"{"path":"six.py","content":"print(6*7"}"#)]),
+        calls(&[("run_command", r#"{"command":"python3 six.py"}"#)]),
+        calls(&[("write_file", r#"{"path":"six.py","content":"print(6*7)"}"#)]),
+        calls(&[("run_command", r#"{"command":"python3 six.py"}"#)]),
+        words("Программа готова и печатает 42."),
+    ]);
+    let runs = Mutex::new(0);
+    let asked = doer(&b, move |a| match a["tool"].as_str().unwrap() {
+        "disk.write" => done("Создан файл ~/ИИ/six.py"),
+        _ => {
+            let mut n = runs.lock().unwrap();
+            *n += 1;
+            done(if *n == 1 { "Код ошибки 1\nSyntaxError" } else { "42\n" })
+        }
+    });
+    let text = b.call("ask\nНапиши программу на python, которая умножит 6 на 7").1;
+    assert_eq!(text, "Записываю six.py\nСоздан файл ~/ИИ/six.py\n$ python3 six.py\nКод ошибки 1\nSyntaxError\nЗаписываю six.py\nСоздан файл ~/ИИ/six.py\n$ python3 six.py\n42\n\nПрограмма готова и печатает 42.");
+    let all: Vec<_> = asked.try_iter().collect();
+    assert_eq!(all.len(), 4);
+    // Одно дело, один номер: «да» действует на все его системные шаги.
+    assert!(all[0]["task"].as_u64().unwrap() > 0 && all.iter().all(|a| a["task"] == all[0]["task"]));
+    assert_eq!(all[0]["text"], "print(6*7");
+    let bodies: Vec<_> = (0..5).map(|_| sent(&b)).collect();
+    assert!(bodies[0]["max_tokens"] == 2048 && names(&bodies[0]).contains(&"run_command".to_string()));
+    assert!(bodies[2]["messages"].to_string().contains("SyntaxError"), "ошибку модель видит");
+    // Удача записана: это и опыт, и пример для обучения.
+    let talks = fs::read_to_string(b.dir.join("talks.jsonl")).unwrap();
+    let lines: Vec<serde_json::Value> = talks.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines[0]["messages"][0]["content"], "Напиши программу на python, которая умножит 6 на 7");
+    assert_eq!(lines[0]["messages"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "assistant", "tool", "assistant", "tool", "assistant", "tool", "assistant", "tool", "assistant"]);
+    assert_eq!((&lines[1]["mark"], &lines[1]["id"]), (&serde_json::json!("good"), &lines[0]["id"]));
+    let (messages, tools) = agos_agent::service::replay(&lines[0]).unwrap();
+    assert_eq!((messages.len(), messages[0]["role"].as_str()), (11, Some("system")));
+    assert_eq!(names(&serde_json::json!({"tools": tools})), lines[0]["tools"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect::<Vec<_>>());
+
+    // Похожая просьба: модель видит, что сработало раньше. «Запусти его» понятно без слова «файл».
+    let _ = b.call("ask\nНапиши программу на python, которая умножит 6 на 8");
+    let next = sent(&b);
+    let last = next["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(last.contains("раньше сработало: write_file") && last.starts_with("Напиши программу"), "{last}");
+    assert!(next["messages"].to_string().contains("печатает 42"), "разговор помнится");
+    let _ = b.call("ask\nЗапусти её ещё раз");
+    assert!(names(&sent(&b)).contains(&"run_command".to_string()));
+}
+
+#[test]
+fn a_false_refusal_is_not_shown() {
+    let b = script("refusal", vec![
+        words("К сожалению, у меня нет доступа к вашему компьютеру."),
+        calls(&[("system_command", r#"{"command":"uname -r"}"#)]),
+        words("Ядро 7.3."),
+    ]);
+    let _asked = doer(&b, |_| done("7.3"));
+    assert_eq!(b.call("ask\nЧто под капотом у моей машины?").1, "$ uname -r\n7.3\n\nЯдро 7.3.");
+    assert!(sent(&b).get("tools").is_none());
+    assert!(names(&sent(&b)).contains(&"system_command".to_string()));
+    // Второй отказ человек видит, круга нет. А «не могу» в переводе это не отказ.
+    let b = script("refusal-twice", vec![words("Я не могу этого сделать."), words("Не могу."), words("I'm unable to come")]);
+    assert_eq!(b.call("ask\nСвари кофе").1, "Не могу.");
+    assert_eq!(b.call("ask\nПереведи: я не смогу прийти").1, "I'm unable to come");
+}
+
+#[test]
+fn no_means_the_whole_job_stops() {
+    let b = script("stop", vec![calls(&[("system_command", r#"{"command":"poweroff"}"#), ("system_command", r#"{"command":"reboot"}"#)])]);
+    let asked = doer(&b, |_| r#"{"denied":"Человек отказал"}"#.into());
+    assert_eq!(b.call("ask\nПерезагрузи систему через терминал").1, "$ poweroff\n\nНе сделано. Человек отказал");
+    assert_eq!(asked.try_iter().count(), 1);
+    b.asked.recv().unwrap();
+    assert!(b.asked.try_recv().is_err());
+}
+
+#[test]
+fn going_in_circles_ends() {
+    let same = || calls(&[("find_files", r#"{"name":"план"}"#)]);
+    let b = script("circle", (0..20).map(|_| same()).collect());
+    let asked = doer(&b, |_| done("Ничего не нашлось"));
+    let text = b.call("ask\nНайди файл план").1;
+    assert!(text.ends_with("Дальше не получается: повторяю одно и то же\n"), "{text}");
+    assert_eq!(asked.try_iter().count(), 1);
+}
+
+#[test]
+fn big_results_fit_the_window() {
+    let step = |i: usize| calls(&[("read_file", &format!(r#"{{"path":"{i}.txt"}}"#))]);
+    let b = script("big", (0..6).map(step).chain([words("Прочитано")]).collect());
+    let _asked = doer(&b, |_| done(&"строка ".repeat(5000)));
+    assert!(b.call("ask\nПрочитай файлы").1.ends_with("Прочитано"));
+    for _ in 0..7 {
+        let n = sent(&b).to_string().chars().count();
+        assert!(n < 8192 * 2 + 1000, "{n}");
+    }
+}
+
+#[test]
+fn memory_and_facts_reach_the_model() {
+    let b = script("facts", vec![words("Привет, Марс"), words("Ок")]);
+    assert_eq!(b.call("ask\nМеня зовут Марс").1, "Запомнено: Человека зовут Марс");
+    assert_eq!(b.call("ask\nКто я?").1, "Привет, Марс");
+    let body = sent(&b);
+    assert!(body["messages"][0]["content"].as_str().unwrap().contains("Человека зовут Марс"));
+    assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+    let _ = b.call("ask\nА почему?");
+    assert_eq!(sent(&b)["messages"].as_array().unwrap().len(), 4, "прошлый вопрос и ответ на месте");
+    let _ = b.call("ask\nНовый разговор");
+    let _ = b.call("set\nmemory=0");
+    let _ = b.call("ask\nПочему?");
+    let body = sent(&b);
+    assert!(!body.to_string().contains("Марс"));
+    assert_eq!(fs::read_to_string(b.dir.join("talks.jsonl")).unwrap().lines().count(), 2, "выключенная память не пишет");
+}
+
+#[test]
+fn the_system_answers_what_it_knows() {
+    let b = bench("known", true, "503 Service Unavailable", |_| {});
+    assert!(b.call("ask\nЧто ты умеешь?").1.contains("написать, запустить, исправить"));
+    let now = b.call("ask\nСкажи, который сейчас час?").1;
+    assert!(now.contains(" 20") && now.chars().next().unwrap().is_uppercase(), "{now}");
+    assert!(b.call("ask\nКакие характеристики у моего ПК?").1.contains("Система: AgOS"));
+}
+
+#[test]
+fn work_is_offered_only_for_work() {
+    let offered = |q: &str| agos_agent::skills::functions(q, &[]).iter().map(|f| f["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    for (q, want) in [
+        ("Прочитай файл план.txt", "read_file"),
+        ("Что лежит в папке Загрузки?", "list_files"),
+        ("Установи gimp", "install_program"),
+        ("Поставь мне гимп", "install_program"),
+        ("Удали программу gimp", "remove_program"),
+        ("Напиши скрипт, который считает слова", "run_command"),
+        ("Напиши игру змейка", "write_file"),
+        ("Покажи запущенные процессы", "system_command"),
+        ("Какая у меня видеокарта?", "pc_specs"),
+        ("Открой диск с Windows", "system_command"),
+        ("Помнишь, о чём мы говорили вчера?", "search_memory"),
+    ] {
+        assert!(offered(q).contains(&want.to_string()), "{q}: {:?}", offered(q));
+    }
+    for q in ["Расскажи о солнечной системе", "Какая команда выиграла чемпионат?", "Напиши поздравление маме", "Чем полезна программа тренировок?", "Переведи: прочитай файл и удали программу", "Почему небо синее?", "Объясни, что такое рекурсия"] {
+        assert!(!offered(q).iter().any(|n| agos_agent::skills::is_work(n)), "{q}: {:?}", offered(q));
+    }
+    assert_eq!(offered("Поставь будильник"), ["set_alarm", "cancel_alarm", "list_alarms"]);
 }
