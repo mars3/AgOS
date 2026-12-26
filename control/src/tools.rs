@@ -7,7 +7,7 @@ use crate::alarms::{self, Book};
 use crate::apps::{self, App};
 use crate::command::Shell;
 use crate::desk::Desk;
-use crate::{clock, keys, peer, wire};
+use crate::{clock, keys, peer, sites, wire};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{BufReader, Result, Write};
@@ -23,6 +23,8 @@ use crate::journal::Undo;
 /// Темнее экран уже не прочитать, а значит, и не вернуть яркость.
 const MIN_BRIGHTNESS: u32 = 5;
 const MAX_NOTE: usize = 2000;
+/// Как сайты называют кнопку полного экрана.
+const FULL: &str = "во весь экран|на весь экран|полноэкранный режим|выход из полноэкранного режима|full screen|fullscreen|exit full screen";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -133,16 +135,26 @@ impl Tools {
             }
             "window.switch" if matches!(job.object.as_str(), "home" | "next") => ready(job.object.clone(), String::new(), String::new(), false),
             "window.navigate" => {
-                step(&job.object)?;
+                step(&job.object, keys::MOVES)?;
                 ready(job.object.clone(), String::new(), String::new(), false)
+            }
+            "window.edit" => {
+                let (name, times, said) = step(&job.object, keys::EDITS)?;
+                let (window, app) = self.front().map_err(|_| "Сначала откройте приложение")?;
+                if name.starts_with("player_") && window != "agos-player" {
+                    return Err("Это умеет только проигрыватель".into());
+                }
+                let text = if name == "find" { tidy(&job.text)? } else { String::new() };
+                ready(format!("{name} {times}"), text, format!("{said} в «{app}»"), false)
             }
             "window.look" => ready(String::new(), String::new(), String::new(), false),
             "window.follow" | "window.press" | "window.press_serious" => {
                 let said = tidy(&job.object)?;
                 let found = self.desk.call(&["find", &said])?;
                 let [id, kind, name] = found.splitn(3, '\t').collect::<Vec<_>>()[..] else { return Err("Экран ответил непонятно".into()) };
-                // Важное ждёт «да» (ADR 0029). В журнал идёт номер: названия на странице бывают личными.
-                let tool = if serious(name) { "window.press_serious" } else if job.tool == "window.press" || kind != "go" { "window.press" } else { "window.follow" };
+                // Важное ждёт «да» (ADR 0029). Найденное по счёту это заголовок статьи или ролика со ссылкой:
+                // «Как удалить…» там обычные слова. В журнал идёт номер: названия на странице бывают личными.
+                let tool = if serious(name) && !(said.starts_with('@') && kind == "go") { "window.press_serious" } else if job.tool == "window.press" || kind != "go" { "window.press" } else { "window.follow" };
                 let app = self.front().map_or(String::new(), |f| format!(" в «{}»", f.1));
                 Ok(Reply::Ready { job: Job { tool: tool.into(), object: id.into(), text: String::new() }, details: format!("Нажать «{name}»{app}. Отменить это AgOS не сможет"), reversible: false })
             }
@@ -150,6 +162,17 @@ impl Tools {
                 let text = tidy(&job.text)?;
                 let found = self.desk.call(&["field", job.object.trim()])?;
                 ready(found.split('\t').next().unwrap_or_default().into(), text, String::new(), false)
+            }
+            // Со словами это поиск: объект говорит, где искать.
+            "browser.open" if !job.text.trim().is_empty() => {
+                let words = tidy(&job.text)?.replace('\n', " ");
+                if words.chars().count() > 200 {
+                    return Err("Для поиска это слишком длинно. Сократите до 200 знаков".into());
+                }
+                let host = if job.object.ends_with("here") { self.desk.call(&["site"]).unwrap_or_default() } else { String::new() };
+                let (url, place) = sites::search(&job.object, &words, &host);
+                let (host, url) = address(&url)?;
+                ready(host, url, format!("Искать «{words}» на {place}"), false)
             }
             "browser.open" => {
                 let (host, url) = address(&job.object)?;
@@ -229,11 +252,28 @@ impl Tools {
             }
             "window.switch" => done(self.desk.call(&["show", &job.object])?, None),
             "window.navigate" => {
-                let (name, times, said) = step(&job.object)?;
+                let (name, times, said) = step(&job.object, keys::MOVES)?;
                 // На домашнем экране листать нечего, а клавиши ушли бы в строку ввода.
                 self.front().map_err(|_| "Сначала откройте приложение")?;
                 for _ in 0..times {
                     keys::tap(&self.keys, name)?;
+                }
+                done(said.into(), None)
+            }
+            "window.edit" => {
+                let (name, times, said) = step(&job.object, keys::EDITS)?;
+                if name == "full" && self.front()?.0 != "agos-player" {
+                    let found = self.desk.call(&["find", FULL]).map_err(|_| "Не вижу здесь видео с кнопкой «во весь экран»")?;
+                    self.desk.call(&["focus", found.split('\t').next().unwrap_or_default()])?;
+                }
+                if name == "find" {
+                    self.desk.call(&["mark"])?;
+                }
+                for _ in 0..times {
+                    keys::tap(&self.keys, name)?;
+                }
+                if name == "find" {
+                    self.desk.call(&["seek", &job.text])?;
                 }
                 done(said.into(), None)
             }
@@ -249,7 +289,8 @@ impl Tools {
                     return Err("Неверное задание".into());
                 }
                 self.desk.call(&["open", "agos-browser", &url])?;
-                done(format!("Сайт {host} открыт"), None)
+                let whole = url.trim_end_matches('/').len() == "https://".len() + host.len();
+                done(if whole { format!("Сайт {host} открыт") } else { format!("Открываю {}", host.trim_start_matches("www.")) }, None)
             }
             "alarm.set" => {
                 let (id, said) = self.alarms.set(&job.object, &job.text, clock::now())?;
@@ -375,9 +416,9 @@ impl Tools {
 }
 
 /// `down` или `down 3`: движение, сколько раз и слова для человека.
-fn step(object: &str) -> Res<(&'static str, u32, &'static str)> {
+fn step(object: &str, among: &[(&'static str, &[u16], &'static str)]) -> Res<(&'static str, u32, &'static str)> {
     let (name, times) = object.split_once(' ').unwrap_or((object, "1"));
-    let found = keys::find(name).ok_or("Так двигаться AgOS не умеет")?;
+    let found = among.iter().find(|m| m.0 == name).ok_or("Так AgOS не умеет")?;
     let times = times.parse().ok().filter(|n| (1..=10).contains(n)).ok_or("Можно от 1 до 10 раз")?;
     Ok((found.0, times, found.2))
 }
@@ -579,6 +620,23 @@ mod tests {
         assert!(said.contains("чай"), "{said}");
         // Возврат по номеру это дело службы прав, а не просьба ИИ.
         assert!(t.prepare(&job("alarm.set", "#1", "")).is_err());
+    }
+
+    #[test]
+    fn search_in_the_browser_keeps_words_out_of_the_journal() {
+        let t = bench("sites");
+        let Ok(Reply::Ready { job: j, details, .. }) = t.prepare(&job("browser.open", "youtube.com", "мой диагноз")) else { panic!() };
+        assert_eq!(j.object, "www.youtube.com");
+        assert!(j.text.starts_with("https://www.youtube.com/results?search_query=%D0"), "{}", j.text);
+        assert!(details.contains("мой диагноз"), "{details}");
+        assert!(t.prepare(&job("browser.open", "web", &"я".repeat(201))).is_err());
+    }
+
+    #[test]
+    fn edits_and_moves_are_different_tools() {
+        assert!(step("down 2", keys::MOVES).is_ok() && step("down", keys::EDITS).is_err());
+        assert!(step("paste", keys::EDITS).is_ok() && step("paste", keys::MOVES).is_err());
+        assert!(step("undo 11", keys::EDITS).is_err());
     }
 
     #[test]

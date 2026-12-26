@@ -33,8 +33,30 @@ pub const MOVES: &[(&str, &[u16], &str)] = &[
     ("zoom_reset", &[CTRL, 11], "Обычный размер"),
 ];
 
+/// Правка и вкладки. Меняют больше, чем вид на экране, поэтому это другой инструмент (`window.edit`).
+pub const EDITS: &[(&str, &[u16], &str)] = &[
+    ("undo", &[CTRL, 44], "Правка отменена"),
+    ("redo", &[CTRL, SHIFT, 44], "Правка возвращена"),
+    ("copy", &[CTRL, 46], "Скопировано"),
+    ("cut", &[CTRL, 45], "Вырезано"),
+    ("paste", &[CTRL, 47], "Вставлено"),
+    ("select_all", &[CTRL, 30], "Выделено всё"),
+    ("save", &[CTRL, 31], "Сохраняю"),
+    ("close_tab", &[CTRL, 17], "Вкладка закрыта"),
+    ("reopen_tab", &[CTRL, SHIFT, 20], "Вкладка возвращена"),
+    ("find", &[CTRL, 33], "Ищу здесь"),
+    ("find_next", &[CTRL, 34], "Следующее совпадение"),
+    // «f» у проигрывателя и у видео на сайтах. В поле буква вписалась бы, поэтому сначала курсор
+    // встаёт на кнопку самого видео (`tools.rs`). Нажать её за человека нельзя: полный экран браузер даёт только клавише.
+    ("full", &[33], "Меняю размер видео"),
+    // Годятся только проигрывателю.
+    ("player_pause", &[37], "Пауза переключена"),
+    ("player_ahead", &[106], "Перемотано вперёд"),
+    ("player_behind", &[105], "Перемотано назад"),
+];
+
 pub fn find(name: &str) -> Option<&'static (&'static str, &'static [u16], &'static str)> {
-    MOVES.iter().find(|m| m.0 == name)
+    MOVES.iter().chain(EDITS).find(|m| m.0 == name)
 }
 
 const UI_SET_EVBIT: libc::c_ulong = 0x4004_5564;
@@ -62,7 +84,7 @@ impl Keyboard {
             if unsafe { libc::ioctl(f.as_raw_fd(), request as _, value) } < 0 { Err(Error::last_os_error()) } else { Ok(()) }
         };
         set(UI_SET_EVBIT, EV_KEY.into())?;
-        for key in MOVES.iter().flat_map(|m| m.1) {
+        for key in MOVES.iter().chain(EDITS).flat_map(|m| m.1) {
             set(UI_SET_KEYBIT, (*key).into())?;
         }
         let mut setup = Setup { id: libc::input_id { bustype: 6, vendor: 0, product: 0, version: 1 }, name: [0; 80], ff_effects_max: 0 };
@@ -130,7 +152,7 @@ mod tests {
     fn nothing_here_can_answer_the_trust_screen() {
         // Esc, Enter, пробел, Enter на цифрах, Super, кнопки мыши и клавиши F1–F12, которые переключают консоль.
         let forbidden = [1, 28, 57, 96, 125, 126, 87, 88].into_iter().chain(59..=68).chain(0x110..=0x117).collect::<Vec<u16>>();
-        for (name, keys, _) in MOVES {
+        for (name, keys, _) in MOVES.iter().chain(EDITS) {
             assert!(!keys.is_empty() && keys.iter().all(|k| !forbidden.contains(k)), "{name}");
         }
     }

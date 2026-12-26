@@ -14,6 +14,7 @@ pub mod command;
 pub mod journal;
 pub mod keys;
 pub mod service;
+pub mod sites;
 pub mod start;
 pub mod tools;
 pub mod wire;
