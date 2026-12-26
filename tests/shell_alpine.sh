@@ -6,9 +6,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$PWD/.build/shell-check
 mkdir -p "$out/shots" "$out/cargo" "$out/target" .packages
-apps/quickshell/fetch.sh "$out/quickshell"
 ready=quickshell-$(apps/quickshell/fetch.sh --id)
-docker run --rm -v "$PWD:/repo:ro" -v "$out:/out" -v "$PWD/.packages:/packages" -e "READY=$ready" alpine:3.25.1 sh /repo/tests/shell/build.sh
+# --build только собирает, --run только проверяет собранное.
+if [ "${1:-}" != --run ]; then
+	apps/quickshell/fetch.sh "$out/quickshell"
+	docker run --rm -v "$PWD:/repo:ro" -v "$out:/out" -v "$PWD/.packages:/packages" -e "READY=$ready" alpine:3.25.1 sh /repo/tests/shell/build.sh
+fi
 [ "${1:-}" != --build ] || exit 0
 sudo -n modprobe -a vkms uinput
 docker run --rm --privileged --network host -v /dev:/dev -v /run/udev:/udev:ro -v "$PWD:/repo:ro" -v "$out:/out" -v "$PWD/.packages/$ready:/quickshell:ro" alpine:3.25.1 sh /repo/tests/shell/inside.sh

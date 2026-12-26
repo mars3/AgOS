@@ -51,7 +51,7 @@ jobs:
             .build/shell-check/cargo/registry
             .build/shell-check/target
           key: shell-${{ hashFiles('apps/quickshell/*', 'shell/Cargo.lock') }}-${{ hashFiles('shell/src/**') }}
-      - run: tests/shell_alpine.sh
+      - run: tests/shell_alpine.sh --run
       # Снимки в журнале: base64 -d вернёт картинку.
       - if: always()
         run: |
