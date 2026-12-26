@@ -239,7 +239,7 @@ impl App {
         if self.searching {
             lists = lists.push(small("Ищу"));
         }
-        lists = lists.push(small("Программы скачиваются из Alpine Linux, там их больше двадцати тысяч. Значок появится на домашнем экране."));
+        lists = lists.push(small("Программы скачиваются из Alpine Linux. Если программа со своим окном, её значок появится среди остальных."));
         let inside = column![page, scrollable(lists.width(Length::Fill).padding(Padding::ZERO.right(14))).direction(ui::thin()).height(Length::Fill)].spacing(20).max_width(820);
         let under = Color { a: if self.redraw { 0.002 } else { 0.001 }, ..Color::BLACK };
         container(inside).padding(24).center_x(Length::Fill).height(Length::Fill).style(move |_| container::background(under)).into()

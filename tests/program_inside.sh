@@ -4,13 +4,15 @@ check() { what=$1; shift; if "$@" > /tmp/said 2>&1; then echo "хорошо: $wh
 no() { ! "$@"; }
 has() { grep -q -e "$2" "$1"; }
 
+# У AgOS здесь память, а не файлы контейнера.
+mount -t tmpfs tmpfs /run
 apk add -q bash btrfs-progs squashfs-tools util-linux || exit 1
 
 echo "== пробная копия системы"
 B=/work/base
 mkdir -p $B
 apk add -q --root $B --initdb --keys-dir /etc/apk/keys --repositories-file /repo/build/repositories \
-	alpine-base bash btrfs-progs python3 foot nano htop less doas doas-sudo-shim xwayland labwc font-liberation mesa-dri-gallium mesa-gles mesa-egl grim wtype wlrctl shared-mime-info dbus shadow || exit 1
+	alpine-base bash btrfs-progs python3 foot nano htop less doas doas-sudo-shim xwayland labwc font-liberation mesa-dri-gallium mesa-gles mesa-egl grim wtype wlrctl shared-mime-info dbus || exit 1
 cp /repo/build/repositories $B/etc/apk/repositories
 cp /etc/apk/keys/* $B/etc/apk/keys/
 echo linux-lts >> $B/etc/apk/world
@@ -113,7 +115,7 @@ check "чепуха не находится и не падает" sh -c "[ -z \"
 check "пока ничего не поставлено" sh -c "[ -z \"\$(chroot /sysroot /bin/su -s /bin/sh agos -c 'agos-program list')\" ]"
 user 'agos-program size galculator' | tee /tmp/size
 check "размер известен" grep -qE '^[1-9][0-9]+	[1-9][0-9]+$' /tmp/size
-check "свой список весь с размером" sh -c "[ \"\$(chroot /sysroot /bin/su -s /bin/sh agos -c 'agos-program popular' | awk -F '\t' '\$3 > 0' | wc -l)\" = \"\$(wc -l < /tmp/want)\" ]"
+check "свой список весь с версиями" sh -c "[ \"\$(chroot /sysroot /bin/su -s /bin/sh agos -c 'agos-program popular' | awk -F '\t' '\$2 != \"\"' | wc -l)\" = \"\$(wc -l < /tmp/want)\" ]"
 
 echo "== установка"
 check "без root не ставится" no user 'agos-program add galculator'
@@ -149,7 +151,7 @@ grim /tmp/1-terminal.png
 galculator &
 sleep 4; wlrctl toplevel list; grim /tmp/2-galculator.png
 xeyes &
-sleep 4; wlrctl toplevel list; grim /tmp/3-x11.png
+for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; wlrctl toplevel list | grep -i '^xeyes: ' && break; done; sleep 1; grim /tmp/3-x11.png
 labwc --exit
 S
 chmod +x /sysroot/tmp/drive

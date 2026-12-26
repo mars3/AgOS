@@ -208,8 +208,11 @@ def mounts(vm: Machine) -> dict[str, list[str]]:
 
 def check_layout(vm: Machine, system: str) -> None:
     at = mounts(vm)
-    assert at["/"][0] == system and at["/"][2] == "squashfs", f"корень: {at['/']}"
-    assert "ro" in at["/"][3].split(","), f"корень открыт на запись: {at['/']}"
+    assert at["/"][2] == "overlay" and "lowerdir=/run/agos-base," in at["/"][3], f"корень: {at['/']}"
+    base = at["/run/agos-base"]
+    assert base[0] == system and base[2] == "squashfs" and "ro" in base[3].split(","), f"копия системы: {base}"
+    disk = system.rsplit("/", 1)[1]
+    assert vm.ok("cat /run/agos-system") == vm.ok(f"cat /sys/class/block/{disk}/dev"), "номер раздела системы не тот"
     assert at["/etc"][2] == "overlay", f"/etc: {at['/etc']}"
     assert at["/tmp"][2] == "tmpfs", f"/tmp: {at['/tmp']}"
     for point, volume in (("/var", "@var"), ("/home", "@home"), ("/var/agos/models", "@models")):
@@ -786,6 +789,22 @@ def hands(vm: Machine) -> None:
     vm.refused("su -s /bin/sh agos -c agos-log | grep -i плиту")
 
 
+def programs(vm: Machine) -> None:
+    """Программа Linux ставится в систему, терминал открывается, root только с паролем (ADR 0036)."""
+    seat = "su -s /bin/sh agos -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 HOME=/home/agos {}'"
+    print(vm.ok("agos-program add galculator"))
+    vm.ok("test -x /usr/bin/galculator")
+    vm.refused("test -e /run/agos-base/usr/bin/galculator")
+    vm.refused("su -s /bin/sh agos -c 'doas -n id'")
+    vm.ok("grep '^agos:[$]6' /etc/shadow")
+    for command, window in (("agos-terminal", "foot"), ("agos-programs", "agos-programs"), ("galculator", "galculator")):
+        vm.ok(seat.format(f"{command} > /run/user/1000/{command}.log 2>&1 &"))
+        time.sleep(8)
+        vm.ok(f"pidof {window}")
+        vm.monitor(f"screendump /work/{command.removeprefix('agos-')}.ppm")
+        vm.ok(f"pkill -x {window}")
+
+
 def first_run() -> None:
     with Machine("первый запуск, копия A") as vm:
         vm.expect("Новый пароль:", 120)
@@ -801,9 +820,9 @@ def first_run() -> None:
         vm.expect("incorrect", 20)
         vm.login()
         check_layout(vm, "/dev/sda2")
-        for path in ("/usr/x", "/bin/x", "/root/x", "/x"):
-            vm.refused(f"touch {path}")
-        vm.refused("dd if=/dev/zero of=/usr/bin/agos-shell bs=1 count=1 conv=notrunc")
+        for path in ("/usr/x", "/bin/x", "/x"):
+            vm.refused(f"touch /run/agos-base{path}")
+            vm.refused(f"su -s /bin/sh agos -c 'touch {path}'")
 
         luks = vm.ok("cryptsetup luksDump /dev/sda5")
         assert "Version:       \t2" in luks and "argon2id" in luks and "aes-xts-plain64" in luks, luks
@@ -837,6 +856,7 @@ def first_run() -> None:
         openers(vm)
         speech(vm)
         hands(vm)
+        programs(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")
         vm.refused("test -e /run/user/1000/no-gpu")
@@ -885,6 +905,7 @@ def second_slot() -> None:
         check_layout(vm, "/dev/sda3")
         for path in ("/home/agos/note", "/var/agos/note", "/etc/agos/note"):
             assert vm.ok(f"cat {path}") == MARKER + "\n", f"{path} потерян"
+        vm.ok("agos-program list | grep '^galculator'; test -x /usr/bin/galculator")
         boot_ok(vm)
         kept = vm.ok("agos-log проверить; agos-log | wc -l")
         assert "журнал цел" in kept and int(kept.split()[-1]) > 5, f"журнал не пережил перезагрузку: {kept}"

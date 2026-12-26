@@ -223,8 +223,11 @@ add() {
 	# shellcheck disable=SC2046
 	set -- $(with_lang "$@")
 	size=$(needed "$@") || fail "$(why)"
+	# btrfs считает занятое с опозданием до полуминуты.
+	sync
 	left=$(free)
 	[ $((size + KEEP)) -le "$left" ] || fail "Не хватает места: нужно $(mib "$size") МБ и запас $(mib "$KEEP"), свободно $(mib "$left")"
+	began=$(($(wc -c < "$LOG" 2>/dev/null || echo 0) + 1))
 	echo "Ставлю $what, займёт до $(mib "$size") МБ"
 	{ apk --wait 120 --timeout 60 --no-interactive --progress-fd 3 add "$@" 3>&1 >> "$LOG" 2>&1 9>&-; echo $? > "$tmp/code"; } | watch add
 	sync
@@ -232,6 +235,7 @@ add() {
 		if ! apk info -e "$name" > /dev/null 2>&1; then
 			# Иначе apk ставил бы её снова при каждой следующей просьбе.
 			apk --wait 120 --quiet del "$@" >> "$LOG" 2>&1
+			[ "$(tail -c "+$began" "$LOG" | grep -c 'No space left')" = 0 ] || fail "Не хватило места для $name"
 			fail "Не получилось поставить $name. Проверьте интернет. Подробности: $LOG"
 		fi
 	done
