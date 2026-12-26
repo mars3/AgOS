@@ -4,11 +4,10 @@
 #[allow(dead_code)]
 mod wire;
 
-use iced::Task;
-use iced::futures::channel::mpsc;
-use iced::task::Handle;
+use crate::task::Task;
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 pub use wire::State;
 
 const SOCKET: &str = "/run/agos/agent.sock";
@@ -26,25 +25,38 @@ pub struct Talk {
     pub answer: String,
     pub error: Option<&'static str>,
     /// Есть, пока модель отвечает.
-    running: Option<Handle>,
+    running: Option<Wanted>,
+}
+
+/// Ответ ещё нужен. Исчез вместе с разговором: модель замолкает.
+struct Wanted(Arc<AtomicBool>);
+
+impl Drop for Wanted {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
 }
 
 impl Talk {
     /// `find`: ответ обязательно искать в интернете. `front`: `app_id` окна, которое видит человек.
-    pub fn start(question: String, find: bool, front: &str) -> (Talk, Task<Piece>) {
-        let (tx, rx) = mpsc::unbounded();
+    pub fn start<M: Send + 'static>(question: String, find: bool, front: &str, tell: impl Fn(Piece) -> M + Send + 'static) -> (Talk, Task<M>) {
         let request = if find { format!("find\n{question}") } else { format!("ask {front}\n{question}") };
-        std::thread::spawn(move || {
-            // Экран перестал слушать: выходим, сокет закрывается, модель замолкает.
-            let end = wire::call(Path::new(SOCKET), &request, |t| tx.unbounded_send(Piece::Text(t.into())).is_ok());
-            let _ = tx.unbounded_send(Piece::End(match end {
-                Ok(State::Ready) => Ok(()),
-                Ok(state) => Err(explain(state)),
-                Err(_) => Err("Ответ оборвался. Попробуйте ещё раз"),
-            }));
+        let wanted = Arc::new(AtomicBool::new(true));
+        let running = Some(Wanted(wanted.clone()));
+        let task = Task::new(move |out| {
+            let out = out.clone();
+            std::thread::spawn(move || {
+                let send = |piece| wanted.load(Ordering::Relaxed) && out.send(tell(piece)).is_ok();
+                // Экран перестал слушать: выходим, сокет закрывается, модель замолкает.
+                let end = wire::call(Path::new(SOCKET), &request, |t| send(Piece::Text(t.into())));
+                send(Piece::End(match end {
+                    Ok(State::Ready) => Ok(()),
+                    Ok(state) => Err(explain(state)),
+                    Err(_) => Err("Ответ оборвался. Попробуйте ещё раз"),
+                }));
+            });
         });
-        let (task, handle) = Task::stream(rx).abortable();
-        (Talk { question, answer: String::new(), error: None, running: Some(handle.abort_on_drop()) }, task)
+        (Talk { question, answer: String::new(), error: None, running }, task)
     }
 
     pub fn running(&self) -> bool {
@@ -82,6 +94,8 @@ pub struct Settings {
     pub short: bool,
     pub web: bool,
     pub voice: bool,
+    /// Помнит ли ИИ разговоры и факты о человеке. `None`: служба этого ещё не умеет.
+    pub memory: Option<bool>,
 }
 
 /// Без просьбы только читает, с просьбой вида `web=0` ещё и меняет.
@@ -98,7 +112,7 @@ pub fn settings(change: Option<&'static str>) -> Option<Settings> {
 
 fn read(line: &str) -> Option<Settings> {
     let on = |name: &str| line.split_whitespace().find_map(|w| w.strip_prefix(name)?.strip_prefix('=')).map(|v| v == "1");
-    Some(Settings { short: on("short")?, web: on("web")?, voice: on("voice")? })
+    Some(Settings { short: on("short")?, web: on("web")?, voice: on("voice")?, memory: on("memory") })
 }
 
 pub fn state() -> State {
@@ -128,7 +142,7 @@ mod tests {
 
     #[test]
     fn answer_is_collected() {
-        let (mut t, _task) = Talk::start("Привет".into(), false, "");
+        let (mut t, _task) = Talk::start("Привет".into(), false, "", |p| p);
         assert!(t.running());
         t.hear(Piece::Text("Доб".into()));
         t.hear(Piece::Text("рый день".into()));
@@ -144,13 +158,14 @@ mod tests {
         assert_eq!((text, list), ("Ищу в интернете: курс\n\n512,4 тенге", vec![("Банк", "https://www.bank.kz/usd?x=1")]));
         assert_eq!(site("https://www.bank.kz/usd?x=1"), "bank.kz");
         assert_eq!(sources("Просто ответ"), ("Просто ответ", vec![]));
-        assert_eq!(read("short=1 web=0 voice=1"), Some(Settings { short: true, web: false, voice: true }));
+        assert_eq!(read("short=1 web=0 voice=1"), Some(Settings { short: true, web: false, voice: true, memory: None }));
+        assert_eq!(read("short=1 web=0 voice=1 memory=0").unwrap().memory, Some(false));
         assert_eq!(read(""), None);
     }
 
     #[test]
     fn broken_answer_says_so() {
-        let (mut t, _task) = Talk::start("Привет".into(), false, "");
+        let (mut t, _task) = Talk::start("Привет".into(), false, "", |p| p);
         t.hear(Piece::Text("Доб".into()));
         t.hear(Piece::End(Err("Ответ оборвался")));
         assert_eq!((t.answer.as_str(), t.error), ("Доб", Some("Ответ оборвался")));

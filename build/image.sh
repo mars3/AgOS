@@ -129,8 +129,9 @@ install -D -m 0644 -t "$ROOTFS/etc/agos/labwc" build/files/labwc/*
 install -D -m 0644 -t "$ROOTFS/usr/share/agos/style" style/agos.css
 install -D -m 0644 -t "$ROOTFS/usr/share/agos/style/icons" style/icons/*.svg
 # Без единого шрифта в системе labwc не запускается.
-install -D -m 0644 -t "$ROOTFS/usr/share/fonts/inter" shell/fonts/*.ttf
-install -D -m 0644 shell/fonts/Inter-LICENSE.txt "$ROOTFS/usr/share/licenses/inter/LICENSE.txt"
+install -D -m 0644 -t "$ROOTFS/usr/share/fonts/exo2" shell/fonts/*.ttf
+install -D -m 0644 build/files/fonts.conf "$ROOTFS/etc/fonts/local.conf"
+install -D -m 0644 shell/fonts/Exo2-LICENSE.txt "$ROOTFS/usr/share/licenses/exo2/LICENSE.txt"
 sed -i 's|^tty1::respawn:.*|tty1::respawn:/usr/sbin/agos-session|' "$ROOTFS/etc/inittab"
 grep -q agos-session "$ROOTFS/etc/inittab" || die "в inittab нет tty1"
 chroot "$ROOTFS" /usr/sbin/adduser -D -u 1000 agos

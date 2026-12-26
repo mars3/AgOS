@@ -1,711 +1,113 @@
-//! Домашний экран AgOS: приложения, состояние компьютера, сеть, выключение, строка ввода с диктовкой.
-//! Отвечает ИИ в полоске поверх всех окон (`assist.rs`).
+//! Экран AgOS без рисования: что открыто, что с компьютером, что ответил ИИ. Рисует Quickshell (`shell/qml`).
+//!
+//! `agos-shell` без слов запускает экран, остальное передаёт просьбу уже запущенному.
 
 mod ai;
 mod assist;
+mod backdrop;
 mod bar;
+mod control;
 mod desk;
+mod guard;
 mod hands;
+mod home;
+mod link;
 mod net;
 mod panel;
 mod say;
 mod sound;
 mod system;
+mod task;
 mod voice;
 
-use agos_shell::{apps, ui, windows};
-use iced::widget::{Space, column, container, image, mouse_area, row, scrollable, stack, text, text_input};
-use iced::{Event, event};
-use iced::{Alignment, ContentFit, Element, Length, Size, Subscription, Task, time, window};
-use net::{Net, Wifi};
+use agos_shell::windows;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
-use system::{Machine, State, bytes, uptime};
-use ui::{ACCENT, BIG, BODY, LIGHT, Look, RED, bars, card, divider, fact, label, lock, press, ring, small, title};
+use task::Part;
 
-use voice::{Answer, Hand, Hold, Talk};
+const QML: &str = "/usr/share/agos/shell";
 
-const PASSWORD: &str = "password";
-const LINE: &str = "line";
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Power {
-    Off,
-    Reboot,
-}
-
-#[derive(Clone, Debug)]
-enum Message {
-    Tick,
-    NetTick,
-    System(Box<State>),
-    Net(Net),
-    Machine(Machine),
-    Pick(String),
-    Password(String),
-    Reveal,
-    Connect,
-    Connected(String, Result<(), String>),
-    Cancel,
-    Ask(Power),
-    Do(Power),
-    PowerFailed,
-    Resized(Size),
-    Line(String),
-    Clear,
-    Language,
-    Press(Hold),
-    Release(Hold),
-    /// Ctrl нажали ради сочетания клавиш.
-    Combo,
-    Voice(Answer),
-    AiState(ai::State),
-    Settings(Option<ai::Settings>),
-    Set(&'static str),
-    Send,
-    Windows(Vec<windows::Window>),
-    Open(usize),
-    /// Программа закончилась. `false`: с ошибкой.
-    Ended(String, bool),
-}
-
-struct App {
-    background: image::Handle,
-    machine: Machine,
-    state: State,
-    load: f32,
-    net: Net,
-    net_seen: bool,
-    picked: Option<String>,
-    password: String,
-    reveal: bool,
-    busy: bool,
-    error: Option<String>,
-    ask: Option<Power>,
-    power_failed: bool,
-    size: Size,
-    line: String,
-    english: bool,
-    talk: Option<Talk>,
-    listening: bool,
-    /// Когда нажали правый Ctrl.
-    ctrl: Option<Instant>,
-    /// Диктовка отменена: клавишу нажали коротко (`true`, нужен разговор) или ради сочетания.
-    dropped: Option<bool>,
-    /// Коротко нажали, пока разбиралась прошлая фраза: разговор начнётся сразу после неё.
-    next: bool,
-    voice_note: Option<&'static str>,
-    ai: ai::State,
-    settings: Option<ai::Settings>,
-    apps: Vec<apps::App>,
-    listed: Option<std::time::SystemTime>,
-    windows: Vec<windows::Window>,
-    /// Нажато, окна ещё нет.
-    opening: Option<usize>,
-    failed: Option<usize>,
-    /// Меняется, когда экран нужно перерисовать целиком.
-    redraw: bool,
-}
-
-/// Долгая работа идёт в отдельном потоке: экран не замирает.
-fn blocking<T: Send + 'static, M: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(T) -> M + Send + 'static) -> Task<M> {
-    let (tx, rx) = iced::futures::channel::oneshot::channel();
-    std::thread::spawn(move || tx.send(work()));
-    Task::perform(async move { rx.await.expect("фоновая работа не падает") }, done)
-}
-
-fn load_net() -> Task<Message> {
-    blocking(Net::load, Message::Net)
-}
-
-impl App {
-    fn new() -> (App, Task<Message>) {
-        let app = App {
-            background: ui::backdrop(1280, 800),
-            machine: Machine::default(),
-            state: State::default(),
-            load: 0.0,
-            net: Net::default(),
-            net_seen: false,
-            picked: None,
-            password: String::new(),
-            reveal: false,
-            busy: false,
-            error: None,
-            ask: None,
-            power_failed: false,
-            size: Size::new(1280.0, 800.0),
-            line: String::new(),
-            english: false,
-            talk: None,
-            listening: false,
-            ctrl: None,
-            dropped: None,
-            next: false,
-            voice_note: None,
-            ai: ai::State::Loading,
-            settings: None,
-            listed: apps::changed(),
-            apps: apps::load(),
-            windows: vec![],
-            opening: None,
-            failed: None,
-            redraw: false,
-        };
-        let start = Task::batch([
-            blocking(Machine::load, Message::Machine),
-            blocking(State::load, |s| Message::System(Box::new(s))),
-            load_net(),
-            blocking(ai::state, Message::AiState),
-            blocking(|| ai::settings(None), Message::Settings),
-            window::latest().and_then(|id| window::size(id)).map(Message::Resized),
-        ]);
-        (app, start)
-    }
-
-    fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
-            time::every(Duration::from_secs(2)).map(|_| Message::Tick),
-            time::every(Duration::from_secs(6)).map(|_| Message::NetTick),
-            window::resize_events().map(|(_, s)| Message::Resized(s)),
-            event::listen_with(on_event),
-            Subscription::run(windows::watch).map(Message::Windows),
-        ])
-    }
-
-    fn update(&mut self, message: Message) -> Task<Message> {
-        // iced перерисовывает только изменившиеся места и пропускает надписи,
-        // добавленные в середину. Раз в секунду меняются лишь числа, остальное рисуем целиком.
-        if !matches!(message, Message::Tick | Message::NetTick | Message::System(_) | Message::Password(_) | Message::Line(_) | Message::Release(_) | Message::AiState(_) | Message::Settings(_)) {
-            self.redraw = !self.redraw;
-        }
-        match message {
-            Message::Tick => {
-                self.relist();
-                return blocking(State::load, |s| Message::System(Box::new(s)));
-            }
-            Message::NetTick if self.busy => {}
-            // Настройки могла поменять и консоль.
-            Message::NetTick => return Task::batch([load_net(), blocking(ai::state, Message::AiState), blocking(|| ai::settings(None), Message::Settings)]),
-            Message::System(s) => {
-                self.load = s.ticks.load_since(self.state.ticks);
-                self.state = *s;
-            }
-            Message::Net(n) => {
-                self.net_seen |= n.ready;
-                self.net = n;
-            }
-            Message::Machine(m) => self.machine = m,
-            Message::Pick(ssid) => {
-                self.error = None;
-                self.password.clear();
-                self.reveal = false;
-                let direct = self.net.wifi.iter().any(|w| w.ssid == ssid && (w.known || !w.locked));
-                self.picked = Some(ssid);
-                return if direct { self.connect() } else { iced::widget::operation::focus(PASSWORD) };
-            }
-            Message::Password(p) => self.password = p,
-            Message::Reveal => self.reveal = !self.reveal,
-            Message::Connect => return self.connect(),
-            Message::Connected(ssid, result) => {
-                self.busy = false;
-                match result {
-                    Ok(()) => {
-                        self.password.clear();
-                        self.picked = None;
-                    }
-                    Err(e) if self.picked.as_ref() == Some(&ssid) => self.error = Some(e),
-                    Err(_) => {}
-                }
-                return load_net();
-            }
-            Message::Cancel => {
-                self.picked = None;
-                self.password.clear();
-                self.error = None;
-                self.ask = None;
-            }
-            Message::Ask(p) => {
-                self.power_failed = false;
-                self.ask = Some(p);
-            }
-            Message::Do(p) => {
-                let cmd = if p == Power::Off { "/sbin/poweroff" } else { "/sbin/reboot" };
-                return blocking(move || std::process::Command::new("doas").args(["-n", cmd]).status().is_ok_and(|s| s.success()), |ok| if ok { Message::Cancel } else { Message::PowerFailed });
-            }
-            Message::PowerFailed => {
-                self.ask = None;
-                self.power_failed = true;
-            }
-            Message::Resized(s) => self.size = s,
-            Message::Line(l) => self.line = l,
-            Message::Clear => {
-                self.line.clear();
-                self.voice_note = None;
-                return iced::widget::operation::focus(LINE);
-            }
-            Message::AiState(s) => self.ai = s,
-            Message::Settings(s) => self.settings = s,
-            Message::Set(change) => return blocking(move || ai::settings(Some(change)), Message::Settings),
-            Message::Send => {
-                let question = self.line.trim().to_string();
-                // Пока ИИ не готов, вопрос остаётся в строке.
-                if question.is_empty() || self.ai != ai::State::Ready {
-                    return Task::none();
-                }
-                self.line.clear();
-                self.voice_note = None;
-                std::thread::spawn(move || assist::ask(&question));
-            }
-            Message::Windows(list) => {
-                if self.opening.is_some_and(|i| list.iter().any(|w| self.apps[i].owns(&w.app))) {
-                    self.opening = None;
-                }
-                self.windows = list;
-            }
-            Message::Open(i) => {
-                self.failed = None;
-                let app = self.apps[i].clone();
-                if windows::show(|w| app.owns(&w.app)) {
-                    return Task::none();
-                }
-                self.opening = Some(i);
-                let id = app.id.clone();
-                return blocking(move || apps::run(&app, None), move |ok| Message::Ended(id, ok));
-            }
-            Message::Ended(id, ok) => {
-                // Вторая копия могла передать просьбу первой и сразу закончиться.
-                if let Some(i) = self.opening.filter(|i| self.apps[*i].id == id) {
-                    self.opening = None;
-                    self.failed = (!ok).then_some(i);
-                }
-            }
-            Message::Language => self.english = !self.english,
-            Message::Press(hold) => {
-                if hold == Hold::Key {
-                    voice::take(true);
-                    self.ctrl = Some(Instant::now());
-                }
-                // Пока разбирается прошлая фраза, новую не начинаем.
-                if self.talk.is_some() {
-                    return Task::none();
-                }
-                self.dropped = None;
-                match Talk::start(hold, self.english) {
-                Ok(talk) => {
-                    let lines = talk.lines();
-                    self.talk = Some(talk);
-                    self.voice_note = None;
-                    return blocking(move || voice::next(lines), Message::Voice);
-                }
-                    Err(e) => self.voice_note = Some(e),
-                }
-            }
-            Message::Combo => {
-                self.ctrl = None;
-                self.next = false;
-                // Уже сказанную фразу сочетание не отменяет.
-                self.dropped = self.talk.as_ref().is_some_and(|t| !t.released).then_some(false);
-                if let Some(talk) = self.talk.as_mut().filter(|t| !t.released) {
-                    talk.cancel();
-                    self.listening = false;
-                }
-                voice::take(false);
-            }
-            Message::Release(hold) => {
-                if hold == Hold::Key {
-                    voice::take(false);
-                    let tap = self.ctrl.take().is_some_and(|t| t.elapsed() < voice::TAP);
-                    match &self.talk {
-                        // Прошлая фраза ещё разбирается, микрофон освободится сам.
-                        Some(talk) if talk.released => self.next |= tap,
-                        Some(_) => self.dropped = tap.then_some(true),
-                        None if tap => return self.converse(),
-                        None => {}
-                    }
-                }
-                if let Some(talk) = &mut self.talk {
-                    talk.release(hold);
-                    self.listening &= !talk.released;
-                    self.redraw = !self.redraw;
-                }
-            }
-            Message::Voice(Answer::Listening) => {
-                let Some(talk) = &self.talk else { return Task::none() };
-                self.listening = !talk.released;
-                let lines = talk.lines();
-                return blocking(move || voice::next(lines), Message::Voice);
-            }
-            Message::Voice(end) => {
-                self.talk = None;
-                self.listening = false;
-                let next = std::mem::take(&mut self.next);
-                match (end, self.dropped.take()) {
-                    (_, Some(false)) => {}
-                    (Answer::Cancelled | Answer::Nothing(_), Some(true)) => return self.converse(),
-                    (end, _) if next => return Task::batch([self.dictated(end), self.converse()]),
-                    (end, _) => return self.dictated(end),
-                }
-            }
-        }
-        Task::none()
-    }
-
-    /// Программу поставили или удалили: плитки меняются сразу, номера открываемых ищутся заново.
-    fn relist(&mut self) {
-        let changed = apps::changed();
-        if changed == self.listed {
-            return;
-        }
-        let before = std::mem::replace(&mut self.apps, apps::load());
-        let now = |i: usize| self.apps.iter().position(|a| a.id == before[i].id);
-        (self.opening, self.failed) = (self.opening.and_then(now), self.failed.and_then(now));
-        self.listed = changed;
-        self.redraw = !self.redraw;
-    }
-
-    /// Короткое нажатие: разговор ведёт полоска (`assist.rs`), микрофон уже свободен.
-    fn converse(&mut self) -> Task<Message> {
-        self.voice_note = None;
-        std::thread::spawn(assist::call);
-        Task::none()
-    }
-
-    fn dictated(&mut self, end: Answer) -> Task<Message> {
-        match end {
-            Answer::Text(t) => {
-                voice::append(&mut self.line, &t);
-                return Task::batch([iced::widget::operation::focus(LINE), iced::widget::operation::move_cursor_to_end(LINE)]);
-            }
-            Answer::Nothing(e) => self.voice_note = Some(e),
-            _ => self.voice_note = Some("Удерживайте, пока говорите"),
-        }
-        Task::none()
-    }
-
-    fn connect(&mut self) -> Task<Message> {
-        let Some(ssid) = self.picked.clone() else { return Task::none() };
-        if self.busy {
-            return Task::none();
-        }
-        self.busy = true;
-        self.error = None;
-        let password = (!self.password.is_empty()).then(|| self.password.clone());
-        let name = ssid.clone();
-        blocking(move || net::connect(&ssid, password.as_deref()), move |r| Message::Connected(name, r))
-    }
-
-    fn view(&self) -> Element<'_, Message> {
-        let wide = self.size.width >= 1080.0;
-        let left = column![self.clock(), self.apps(), self.protection(), self.rings(), self.computer()].spacing(16).width(Length::FillPortion(3));
-        let right = column![self.network(), self.power()].spacing(16).width(Length::FillPortion(2));
-        let content: Element<_> = if wide { row![left, right].spacing(16).into() } else { column![left, right].spacing(16).into() };
-        // На большом экране карточки стоят по центру, на маленьком прокручиваются.
-        let top = if wide { ((self.size.height - 880.0) / 2.0).clamp(28.0, 160.0) } else { 28.0 };
-        let page = container(container(content).max_width(1360)).padding([top, 36.0]).center_x(Length::Fill);
-        let layers = stack![
-            image(self.background.clone()).width(Length::Fill).height(Length::Fill).content_fit(ContentFit::Fill),
-            column![scrollable(page).width(Length::Fill).height(Length::Fill), self.input()],
-        ];
-        // Незаметная смена фона под всем экраном и есть просьба перерисовать его.
-        let under = iced::Color { a: if self.redraw { 0.002 } else { 0.001 }, ..iced::Color::BLACK };
-        container(layers).style(move |_| container::background(under)).into()
-    }
-
-    /// Строка ввода внизу видна всегда, вместе с ней и знак открытого микрофона.
-    fn input(&self) -> Element<'_, Message> {
-        let field = text_input("Спросите или продиктуйте", &self.line)
-            .id(LINE)
-            .on_input(Message::Line)
-            .on_submit(Message::Send)
-            .padding([14, 16])
-            .size(BODY)
-            .font(ui::REGULAR)
-            .style(ui::input_style);
-        let thinking = self.talk.as_ref().is_some_and(|t| t.released);
-        let talk = if self.listening { "Слушаю" } else if thinking { "Разбираю" } else { "Говорить" };
-        let mut line = row![field].spacing(8).align_y(Alignment::Center);
-        if !self.line.is_empty() {
-            line = line.push(press(label("Очистить"), Look::Glass, Some(Message::Clear)));
-            let free = self.ai == ai::State::Ready;
-            line = line.push(press(label("Спросить"), Look::Accent, free.then_some(Message::Send)));
-        }
-        line = line
-            .push(press(label(if self.english { "English" } else { "Русский" }), Look::Glass, self.talk.is_none().then_some(Message::Language)))
-            .push(mouse_area(ui::hold(talk, self.listening)).interaction(iced::mouse::Interaction::Pointer).on_press(Message::Press(Hold::Button)));
-        let (note, color) = if self.listening {
-            ("Микрофон включён. Отпустите, когда закончите", ACCENT)
-        } else if thinking {
-            ("Микрофон выключен, превращаю речь в текст", ui::MUTED)
-        } else if let Some(e) = self.voice_note {
-            (e, RED)
-        } else if self.ai != ai::State::Ready {
-            (ai::explain(self.ai), ui::MUTED)
-        } else if self.line.is_empty() {
-            ("Правый Ctrl: нажмите, чтобы попросить ИИ, удерживайте, чтобы продиктовать. Речь не покидает компьютер", ui::MUTED)
-        } else {
-            let web = self.settings.is_some_and(|s| s.web);
-            (if web { "Enter отправит вопрос. ИИ на этом компьютере, в интернет уйдёт только то, что нужно искать" } else { "Enter отправит вопрос. ИИ работает на этом компьютере" }, ui::MUTED)
-        };
-                let mut under = row![container(text(note).size(ui::SMALL).font(ui::REGULAR).color(color)).padding([0, 4]).width(Length::Fill)].spacing(4).align_y(Alignment::Center);
-        if let Some(s) = self.settings {
-            under = under
-                .push(choice("Ответы:", if s.short { "коротко" } else { "подробно" }, if s.short { "short=0" } else { "short=1" }))
-                .push(choice("Поиск в интернете:", if s.web { "включён" } else { "выключен" }, if s.web { "web=0" } else { "web=1" }))
-                .push(choice("Озвучка:", if s.voice { "включена" } else { "выключена" }, if s.voice { "voice=0" } else { "voice=1" }));
-        }
-        let inner = column![line, under].spacing(8);
-        container(container(inner).max_width(1360)).padding([14, 36]).center_x(Length::Fill).style(|_| container::background(iced::Color { a: 0.35, ..iced::Color::BLACK })).into()
-    }
-
-    fn clock(&self) -> Element<'_, Message> {
-        let (time, date) = self.state.clock.map_or(("--:--".into(), String::new()), |c| (c.time(), c.date()));
-        let mut status = column![small(format!("AgOS, {}", self.machine.version))].spacing(6).align_x(Alignment::End);
-        if let Some(b) = self.state.battery {
-            status = status.push(small(format!("Батарея {}%{}", b.percent, if b.charging { ", от сети" } else { "" })));
-        }
-        status = status.push(small(format!("Включён {}", uptime(self.state.uptime_min))));
-        row![column![text(time).size(92).font(LIGHT).line_height(1.0), text(date).size(BODY).font(ui::REGULAR).color(ui::MUTED)].spacing(10), Space::new().width(Length::Fill), status]
-            .align_y(Alignment::Center)
-            .padding([6, 8])
-            .into()
-    }
-
-    fn apps(&self) -> Element<'_, Message> {
-        let tile = |(i, app): (usize, &'_ apps::App)| {
-            let open = self.windows.iter().any(|w| app.owns(&w.app));
-            let (note, color) = if self.failed == Some(i) {
-                ("Не открылось", RED)
-            } else if self.opening == Some(i) {
-                ("Открываю", ACCENT)
-            } else if open {
-                ("Открыто", ACCENT)
-            } else {
-                (app.note.as_str(), ui::MUTED)
-            };
-            let words = column![text(app.name.clone()).size(BODY).font(ui::BOLD), text(note.to_string()).size(ui::SMALL).font(ui::REGULAR).color(color)].spacing(4);
-            let ready = self.opening != Some(i);
-            press(row![ui::app_icon(app, 32.0, ACCENT), words].spacing(16).align_y(Alignment::Center), Look::Tile, ready.then_some(Message::Open(i))).width(Length::Fill).into()
-        };
-        let tiles: Vec<Element<_>> = self.apps.iter().enumerate().filter(|(_, a)| !a.hidden).map(tile).collect();
-        let mut rows = column![].spacing(16);
-        let mut tiles = tiles.into_iter().peekable();
-        while tiles.peek().is_some() {
-            rows = rows.push(row(tiles.by_ref().take(3)).spacing(16));
-        }
-        rows.into()
-    }
-
-    /// Главное обещание пробной версии: Windows не тронута.
-    fn protection(&self) -> Element<'_, Message> {
-        let disks = &self.state.others;
-        let open: Vec<_> = disks.iter().filter(|d| !d.read_only).collect();
-        let (head, note, color) = if self.state.clock.is_none() {
-            ("Проверяю диски", String::new(), ui::MUTED)
-        } else if disks.is_empty() {
-            ("Других дисков не видно", "AgOS работает с флешки.".into(), ACCENT)
-        } else if open.is_empty() {
-            let list: Vec<_> = disks.iter().map(|d| format!("{}, {}", d.name, bytes(d.bytes))).collect();
-            ("Ваши диски под защитой", format!("AgOS работает с флешки и не может на них писать: {}.", list.join("; ")), ACCENT)
-        } else {
-            let list: Vec<_> = open.iter().map(|d| d.name.as_str()).collect();
-            ("Диск открыт для записи", format!("AgOS его не использует, но защита не включилась: {}.", list.join("; ")), RED)
-        };
-        card(column![text(head).size(BODY).font(ui::BOLD).color(color), small(note)].spacing(6)).into()
-    }
-
-    fn rings(&self) -> Element<'_, Message> {
-        let of = |u: system::Usage| format!("{} из {}", bytes(u.used), bytes(u.total));
-        row![
-            ring("Процессор", self.load, "нагрузка сейчас".into()),
-            ring("Память", self.state.memory.share(), of(self.state.memory)),
-            ring("Флешка", self.state.disk.share(), of(self.state.disk)),
-        ]
-        .spacing(16)
-        .into()
-    }
-
-    fn computer(&self) -> Element<'_, Message> {
-        let m = &self.machine;
-        card(
-            column![
-                title("Компьютер"),
-                fact("Модель", &m.model),
-                fact("Процессор", &m.cpu),
-                fact("Видео", &m.graphics),
-                fact("Экран рисует", &m.painter),
-                fact("Диск системы", &m.system),
-                fact("Wi‑Fi", &m.wifi),
-                fact("Звук", &m.sound),
-                fact("Ядро", format!("Linux {}", m.kernel)),
-            ]
-            .spacing(9),
-        )
-        .into()
-    }
-
-    fn network(&self) -> Element<'_, Message> {
-        let n = &self.net;
-        let state = if !n.ready {
-            if self.net_seen { "Служба сети не отвечает".into() } else { "Запускаю сеть".into() }
-        } else if let Some(w) = n.active() {
-            format!("Подключено к «{}»", w.ssid)
-        } else if n.cable {
-            "Подключено по кабелю".into()
-        } else {
-            "Нет подключения".to_string()
-        };
-        let mut c = column![title("Сеть"), text(state).size(BIG).font(LIGHT)].spacing(8);
-        if !n.address.is_empty() {
-            c = c.push(small(format!("Адрес {}", n.address)));
-        }
-        if n.ready && !n.has_wifi {
-            c = c.push(small("Адаптер Wi‑Fi не найден. Подключите кабель или раздайте интернет с телефона по USB."));
-        } else if n.has_wifi {
-            c = c.push(Space::new().height(4)).push(divider());
-            if n.wifi.is_empty() {
-                c = c.push(small("Ищу сети Wi‑Fi"));
-            }
-            let list = column(n.wifi.iter().map(|w| self.wifi(w))).spacing(2);
-            c = c.push(container(scrollable(list).direction(ui::thin()).spacing(6)).max_height(460));
-        }
-        card(c).into()
-    }
-
-    fn wifi<'a>(&'a self, w: &'a Wifi) -> Element<'a, Message> {
-        let selected = self.picked.as_ref() == Some(&w.ssid);
-        let note = if w.active {
-            "подключено"
-        } else if selected && self.busy {
-            "подключаюсь"
-        } else if w.enterprise {
-            "нужен логин, пока не поддержано"
-        } else if w.known {
-            "знакомая"
-        } else {
-            ""
-        };
-        let mut line = row![bars(w.signal), text(&w.ssid).size(BODY).font(ui::REGULAR).width(Length::Fill)].spacing(14).align_y(Alignment::Center);
-        if !note.is_empty() {
-            line = line.push(small(note));
-        }
-        if w.locked {
-            line = line.push(lock());
-        }
-        let can = !(w.active || w.enterprise || self.busy);
-        let head = press(line, Look::Row { selected }, can.then(|| Message::Pick(w.ssid.clone()))).width(Length::Fill);
-        let mut c = column![head];
-        // Поле пароля видно, пока он нужен: новая сеть или прежний не подошёл.
-        if selected && w.locked && !w.active && (!w.known || self.error.is_some()) {
-            let ready = self.password.chars().count() >= 8 && !self.busy;
-            let field = text_input("Пароль сети", &self.password)
-                .id(PASSWORD)
-                .secure(!self.reveal)
-                .on_input_maybe((!self.busy).then_some(Message::Password))
-                .on_submit_maybe(ready.then_some(Message::Connect))
-                .padding([12, 14])
-                .size(BODY)
-                .font(ui::REGULAR)
-                .style(ui::input_style);
-            c = c.push(
-                column![
-                    field,
-                    row![
-                        press(label("Подключить"), Look::Accent, ready.then_some(Message::Connect)),
-                        press(label(if self.reveal { "Скрыть" } else { "Показать" }), Look::Glass, Some(Message::Reveal)),
-                        press(label("Отмена"), Look::Glass, (!self.busy).then_some(Message::Cancel)),
-                    ]
-                    .spacing(8),
-                    small(if self.busy { "Подключаюсь, это до 40 секунд" } else { "Не меньше 8 знаков. Раскладка: Alt+Shift" }),
-                ]
-                .spacing(10)
-                .padding([8, 14]),
-            );
-        }
-        if let (true, Some(e)) = (selected, &self.error) {
-            c = c.push(container(text(e).size(ui::SMALL).font(ui::REGULAR).color(RED)).padding([4, 14]));
-        }
-        c.into()
-    }
-
-    fn power(&self) -> Element<'_, Message> {
-        let inner: Element<_> = match self.ask {
-            Some(p) => {
-                let (q, yes) = if p == Power::Off { ("Выключить компьютер?", "Выключить") } else { ("Перезагрузить компьютер?", "Перезагрузить") };
-                column![title(q), small("Чтобы вернуться в Windows, выньте флешку, когда экран погаснет."), row![press(label(yes), Look::Danger, Some(Message::Do(p))), press(label("Отмена"), Look::Glass, Some(Message::Cancel))].spacing(8)].spacing(14).into()
-            }
-            None => {
-                let mut c = column![row![press(label("Выключить"), Look::Glass, Some(Message::Ask(Power::Off))), press(label("Перезагрузить"), Look::Glass, Some(Message::Ask(Power::Reboot)))].spacing(8)].spacing(12);
-                if self.power_failed {
-                    c = c.push(small("Не получилось. Удерживайте кнопку питания 5 секунд."));
-                }
-                c.into()
-            }
-        };
-        card(inner).into()
-    }
-}
-
-fn on_event(event: Event, _: event::Status, _: window::Id) -> Option<Message> {
-    Some(match voice::hand(&event)? {
-        Hand::Down(hold) => Message::Press(hold),
-        Hand::Up(hold) => Message::Release(hold),
-        Hand::Combo => Message::Combo,
-    })
-}
-
-/// Настройка одной строкой: нажатие переключает.
-fn choice<'a>(name: &'a str, now: &'a str, change: &'static str) -> Element<'a, Message> {
-    press(row![small(name), text(now).size(ui::SMALL).font(ui::BOLD).color(ACCENT)].spacing(6), Look::Row { selected: false }, Some(Message::Set(change))).padding([5, 10]).into()
-}
-
-fn main() -> iced::Result {
-    match std::env::args().nth(1).as_deref() {
-        None => {}
-        Some(part @ ("bar" | "assist" | "agents")) => {
-            let end = match part {
-                "bar" => bar::run(),
-                "agents" => panel::run(),
-                _ => assist::run(),
-            };
-            if let Err(e) = end {
-                eprintln!("{part}: {e}");
-                std::process::exit(1);
-            }
-            return Ok(());
-        }
-        // Клавишу уже обслужил домашний экран.
-        Some("talk") if std::env::args().nth(2).as_deref() == Some("key") && voice::ours() => return Ok(()),
-        Some("talk") => std::process::exit(if assist::call() { 0 } else { 1 }),
-        Some("say") => std::process::exit(if say::aloud(&std::env::args().skip(2).collect::<Vec<_>>().join(" ")) { 0 } else { 1 }),
-        Some(name @ ("home" | "close")) => std::process::exit(if windows::command(name) { 0 } else { 1 }),
+fn main() {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let ok = match words.first().map(String::as_str) {
+        None => return screen(),
+        Some("say") => say::aloud(&words[1..].join(" ")),
+        Some("talk" | "home" | "close" | "next" | "agents" | "raise" | "open") => control::tell(&words.join(" ")),
         Some(name) => {
             eprintln!("agos-shell: не знаю «{name}»");
             std::process::exit(2);
         }
-    }
-    voice::forget();
-    keep("bar");
-    keep("assist");
-    let app = iced::application(App::new, App::update, App::view)
-        .subscription(App::subscription)
-        .title("AgOS")
-        .theme(|_: &App| ui::theme())
-        .default_font(ui::REGULAR)
-        .window(window::Settings { size: Size::new(1280.0, 800.0), maximized: true, decorations: false, platform_specific: platform(), ..window::Settings::default() });
-    ui::FONTS.into_iter().fold(app, |app, font| app.font(font)).run()
+    };
+    std::process::exit(if ok { 0 } else { 1 });
 }
 
-fn platform() -> window::settings::PlatformSpecific {
-    window::settings::PlatformSpecific { application_id: windows::HOME.into(), ..Default::default() }
-}
+fn screen() {
+    let private = guard::private().unwrap_or_else(|| "/tmp".into());
+    // Без root каталог готовить некому: так бывает только у разработчика.
+    let _ = std::fs::create_dir_all(&private);
+    // Лучше экран без новых программ, чем программа, которая нажимает кнопки за человека.
+    let _door = match guard::close() {
+        Ok(door) => Some(door),
+        Err(e) => {
+            eprintln!("agos-shell: {e}. Программы не откроются");
+            None
+        }
+    };
 
-/// Полоса и голосовая полоска живут отдельными процессами. Упали: через секунду появятся снова.
-fn keep(part: &'static str) {
-    let Ok(me) = std::env::current_exe() else { return };
-    std::thread::spawn(move || {
-        loop {
-            let _ = std::process::Command::new(&me).arg(part).status();
-            std::thread::sleep(Duration::from_secs(1));
+    let (strip, panel, home, bar) = (task::post(), task::post(), task::post(), task::post());
+    let (to_strip, to_panel, to_home, to_bar) = (strip.0.clone(), panel.0.clone(), home.0.clone(), bar.0.clone());
+    windows::watch({
+        let to_strip = to_strip.clone();
+        move |list| {
+            let _ = to_home.send(home::Message::Windows(list.clone()));
+            let _ = to_bar.send(bar::Message::Windows(list));
+            let _ = to_strip.send(assist::Message::Windows);
         }
     });
+    control::serve({
+        let (to_strip, to_panel) = (to_strip.clone(), to_panel.clone());
+        move |word, arg| match word {
+            "talk" => to_strip.send(assist::Message::Call).is_ok(),
+            "agents" => to_panel.send(panel::Message::Toggle).is_ok(),
+            "open" => desk::launch(arg, None).is_ok(),
+            _ => false,
+        }
+    });
+
+    let mut doors = HashMap::new();
+    let (part, start) = assist::Assist::new(to_strip.clone());
+    doors.insert(assist::Assist::NAME, task::run(part, start, strip));
+    doors.insert(panel::Panel::NAME, task::run(panel::Panel::default(), task::Task::none(), panel));
+    let (part, start) = home::Home::new(to_strip.clone());
+    doors.insert(home::Home::NAME, task::run(part, start, home));
+    let (part, start) = bar::Bar::new(to_strip, to_panel);
+    doors.insert(bar::Bar::NAME, task::run(part, start, bar));
+
+    let socket = private.join("agos-ui.sock");
+    if let Err(e) = link::serve(&socket, doors) {
+        eprintln!("{}: {e}", socket.display());
+        std::process::exit(1);
+    }
+    let picture = private.join("backdrop.ppm");
+    if let Err(e) = backdrop::write(&picture) {
+        eprintln!("{}: {e}", picture.display());
+    }
+    draw(&socket, &picture);
+}
+
+/// Держит Quickshell. Упал: через секунду появится снова и получит весь вид заново.
+/// Падает раз за разом: экрана нет, пусть решает `agos-desktop`.
+fn draw(socket: &Path, picture: &Path) {
+    let qml = std::env::var_os("AGOS_QML").map_or_else(|| QML.into(), PathBuf::from);
+    let mut falls = 0;
+    while falls < 5 {
+        let began = Instant::now();
+        let end = Command::new("quickshell").arg("-p").arg(&qml).env("AGOS_UI", socket).env("AGOS_BACKDROP", picture).status();
+        eprintln!("quickshell: {end:?}");
+        falls = if began.elapsed() > Duration::from_secs(30) { 0 } else { falls + 1 };
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    std::process::exit(1);
 }

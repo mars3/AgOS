@@ -1,13 +1,14 @@
 //! Открытые окна и переключение между ними: протокол wlr-foreign-toplevel-management.
 
-use iced::futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
 use std::sync::{Mutex, OnceLock};
 use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, backend::ObjectId, event_created_child};
 use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_handle_v1::{self as handle, ZwlrForeignToplevelHandleV1 as Handle};
 use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_manager_v1::{self as manager, ZwlrForeignToplevelManagerV1 as Manager};
 
-/// Окно самого экрана: «домой» показывает его.
+/// Так ИИ называет домашний экран. Окна у него нет: он виден там, где нет других окон.
 pub const HOME: &str = "agos-shell";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -36,7 +37,7 @@ struct Desk {
 
 static DESK: OnceLock<Mutex<Desk>> = OnceLock::new();
 
-struct Watch(UnboundedSender<Vec<Window>>);
+struct Watch(Box<dyn Fn(Vec<Window>) + Send>);
 
 fn desk() -> std::sync::MutexGuard<'static, Desk> {
     DESK.get().expect("стол создан до событий").lock().expect("стол не ломается")
@@ -51,9 +52,13 @@ fn visible(desk: &Desk) -> Vec<Window> {
     desk.entries.iter().filter(|e| !e.child && !e.window.app.is_empty()).map(|e| e.window.clone()).collect()
 }
 
+/// Окно перед человеком. `None`: он на домашнем экране.
+pub fn front() -> Option<Window> {
+    list().into_iter().find(|w| w.active)
+}
+
 /// Новый список после каждой перемены. Композитор не умеет: список не придёт никогда.
-pub fn watch() -> UnboundedReceiver<Vec<Window>> {
-    let (tx, rx) = unbounded();
+pub fn watch(tell: impl Fn(Vec<Window>) + Send + 'static) {
     std::thread::spawn(move || {
         let Ok(connection) = Connection::connect_to_env() else { return };
         if DESK.set(Mutex::new(Desk { entries: vec![], seat: None, connection: connection.clone() })).is_err() {
@@ -61,10 +66,11 @@ pub fn watch() -> UnboundedReceiver<Vec<Window>> {
         }
         let mut queue = connection.new_event_queue();
         connection.display().get_registry(&queue.handle(), ());
-        let mut state = Watch(tx);
+        let mut state = Watch(Box::new(tell));
         while queue.blocking_dispatch(&mut state).is_ok() {}
+        // Композитора больше нет, и экрану жить незачем.
+        std::process::exit(1);
     });
-    rx
 }
 
 /// Показывает окно поверх остальных. `false`: такого окна нет.
@@ -73,7 +79,7 @@ pub fn show(wanted: impl Fn(&Window) -> bool) -> bool {
 }
 
 pub fn close(wanted: impl Fn(&Window) -> bool) -> bool {
-    act(|w| w.app != HOME && wanted(w), |e, _| e.handle.close())
+    act(wanted, |e, _| e.handle.close())
 }
 
 fn act(wanted: impl Fn(&Window) -> bool, act: impl Fn(&Entry, &WlSeat)) -> bool {
@@ -86,29 +92,44 @@ fn act(wanted: impl Fn(&Window) -> bool, act: impl Fn(&Entry, &WlSeat)) -> bool 
     desk.connection.flush().is_ok()
 }
 
-/// Показать окно программы из процесса, у которого своего списка окон нет.
+/// Показать окно из программы: список окон есть только у экрана. `false`: такого окна нет.
 pub fn raise(app: &str) -> bool {
-    command(app)
+    std::process::Command::new("agos-shell").args(["raise", app]).status().is_ok_and(|s| s.success())
 }
 
-/// Для клавиш labwc: `agos-shell home` и `agos-shell close`.
-pub fn command(name: &str) -> bool {
-    let mut lists = watch();
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    let mut done = false;
-    while !done && std::time::Instant::now() < until {
-        done = match lists.try_recv() {
-            Ok(_) if name == "home" => show(|w| w.app == HOME),
-            Ok(_) if name != "close" => show(|w| w.app == name),
-            // Клавиша закрывает то окно, которое видно. Домашний экран закрыть нельзя.
-            Ok(list) => list.iter().any(|w| w.active && (w.app == HOME || close(|o| o.id == w.id))),
-            Err(_) => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                false
-            }
-        };
+/// Следующее или прошлое окно по кругу.
+pub fn next(back: bool) -> Option<Window> {
+    let all = list();
+    let step = if back { all.len().checked_sub(1)? } else { 1 };
+    let at = all.iter().position(|w| w.active).map_or(0, |i| (i + step) % all.len());
+    let next = all.get(at)?.clone();
+    show(|w| w.id == next.id).then_some(next)
+}
+
+/// Домашний экран виден там, где нет окон. В Hyprland это пустой рабочий стол, а в запасном labwc
+/// рабочий стол один, и окна сворачиваются.
+pub fn home() -> bool {
+    if let Some(told) = hyprland("dispatch workspace emptym") {
+        return told;
     }
-    done && desk().connection.roundtrip().is_ok()
+    if DESK.get().is_none() {
+        return false;
+    }
+    let desk = desk();
+    desk.entries.iter().for_each(|e| e.handle.set_minimized());
+    desk.connection.flush().is_ok()
+}
+
+/// Просьба к Hyprland. `None`: композитор другой.
+fn hyprland(ask: &str) -> Option<bool> {
+    let place = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr").join(std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?);
+    let mut answer = String::new();
+    let asked = UnixStream::connect(place.join(".socket.sock")).and_then(|mut s| {
+        s.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+        s.write_all(ask.as_bytes())?;
+        s.read_to_string(&mut answer)
+    });
+    Some(asked.is_ok() && answer.trim() == "ok")
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Watch {
@@ -153,10 +174,10 @@ impl Dispatch<Handle, ()> for Watch {
             }
             handle::Event::Closed => {
                 desk.entries.remove(at).handle.destroy();
-                let _ = watch.0.unbounded_send(visible(&desk));
+                (watch.0)(visible(&desk));
             }
             handle::Event::Done => {
-                let _ = watch.0.unbounded_send(visible(&desk));
+                (watch.0)(visible(&desk));
             }
             _ => {}
         }

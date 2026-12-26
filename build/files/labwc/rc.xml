@@ -4,7 +4,7 @@
   <theme>
     <titlebar><layout>:close</layout></titlebar>
     <cornerRadius>14</cornerRadius>
-    <font><name>Inter</name><size>11</size></font>
+    <font><name>Exo 2</name><size>11</size></font>
   </theme>
   <!-- Приложения во весь экран под полосой и без рамок, диалоги с заголовком. -->
   <windowRules>
@@ -33,5 +33,6 @@
   <privilegedInterfaces>
     <allow>zwlr_layer_shell_v1</allow>
     <allow>zwlr_foreign_toplevel_manager_v1</allow>
+    <allow>wp_security_context_manager_v1</allow>
   </privilegedInterfaces>
 </labwc_config>

@@ -83,7 +83,7 @@ fn silent(name: &str) -> String {
 impl App {
     /// Приложение, окно которого сейчас перед человеком.
     fn front() -> Res<App> {
-        let id = windows::list().into_iter().find(|w| w.active && w.app != windows::HOME).ok_or("Сначала откройте приложение")?.app;
+        let id = windows::front().ok_or("Сначала откройте приложение")?.app;
         App::open(&id)
     }
 

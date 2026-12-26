@@ -70,7 +70,7 @@ def brand_ftl() -> bytes:
 def wordmark() -> bytes:
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 359 80">'
-        '<text x="0" y="60" font-family="Inter" font-size="60" font-weight="600" fill="context-fill #f1f1f6">'
+        '<text x="0" y="60" font-family="Exo 2" font-size="60" font-weight="600" fill="context-fill #f1f1f6">'
         f"{NAME}</text></svg>"
     ).encode()
 

@@ -17,7 +17,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 const MANAGE: &str = "/run/agos/cloud.sock";
@@ -109,7 +109,7 @@ impl Show {
 
     /// Открывает окно или передаёт просьбу уже открытому.
     pub fn open(&self) {
-        let child = Command::new("agos-agents").args(self.words()).stdin(Stdio::null()).spawn();
+        let child = crate::apps::command("agos-agents").args(self.words()).stdin(Stdio::null()).spawn();
         match child {
             Ok(mut c) => drop(std::thread::spawn(move || c.wait())),
             Err(e) => eprintln!("agos-agents: {e}"),

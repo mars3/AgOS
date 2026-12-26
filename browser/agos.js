@@ -13,8 +13,8 @@ pref("browser.uidensity", 0);
 pref("ui.systemUsesDarkTheme", 1);
 pref("browser.theme.content-theme", 0);
 pref("browser.theme.toolbar-theme", 0);
-pref("font.name-list.sans-serif.x-western", "Inter, Liberation Sans, sans-serif");
-pref("font.name-list.sans-serif.x-cyrillic", "Inter, Liberation Sans, sans-serif");
+pref("font.name-list.sans-serif.x-western", "Exo 2, Liberation Sans, sans-serif");
+pref("font.name-list.sans-serif.x-cyrillic", "Exo 2, Liberation Sans, sans-serif");
 pref("browser.toolbars.bookmarks.visibility", "never");
 
 // Флешка маленькая: кэш на диске не больше 256 МиБ.

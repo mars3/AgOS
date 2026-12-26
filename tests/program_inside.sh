@@ -21,7 +21,7 @@ ROOTFS=$B NO_WINDOW=1 bash /repo/build/programs.sh || exit 1
 check "ядро закреплено на своей версии" grep -qE '^linux-lts=[0-9]' $B/etc/apk/world
 sed -i '/^linux-lts/d' $B/etc/apk/world
 install -D -m 0644 /repo/cloud/code/foot.ini $B/usr/share/agos/foot.ini
-install -D -m 0644 -t $B/usr/share/fonts/inter /repo/shell/fonts/*.ttf
+install -D -m 0644 -t $B/usr/share/fonts/exo2 /repo/shell/fonts/*.ttf
 chroot $B /usr/sbin/adduser -D -u 1000 agos
 sed -i 's/^root:[^:]*:/root:!:/' $B/etc/shadow
 mkdir -p $B/var/agos $B/boot

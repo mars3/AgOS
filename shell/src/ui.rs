@@ -29,7 +29,7 @@ pub const MEDIUM: Font = weight(font::Weight::Medium);
 pub const BOLD: Font = weight(font::Weight::Semibold);
 
 const fn weight(w: font::Weight) -> Font {
-    Font { family: font::Family::Name("Inter"), weight: w, stretch: font::Stretch::Normal, style: font::Style::Normal }
+    Font { family: font::Family::Name("Exo 2"), weight: w, stretch: font::Stretch::Normal, style: font::Style::Normal }
 }
 
 // Три размера текста, часы отдельно.
@@ -247,48 +247,15 @@ pub fn lock<'a, M: 'a>() -> Element<'a, M> {
     Canvas::new(Lock).width(14).height(17).into()
 }
 
-/// Фон: тёплое и холодное пятна света на тёмном. Шум убирает полосы.
-pub fn backdrop(w: u32, h: u32) -> iced::widget::image::Handle {
-    let spots = [
-        (0.10, 0.30, 0.55, [154.0, 132.0, 80.0], 0.42),
-        (0.95, 0.42, 0.62, [46.0, 104.0, 168.0], 0.52),
-        (0.05, 0.95, 0.42, [154.0, 132.0, 80.0], 0.18),
-        (0.85, 1.00, 0.45, [46.0, 104.0, 168.0], 0.26),
-    ];
-    let mut px = Vec::with_capacity((w * h * 4) as usize);
-    let mut seed = 0x9E37_79B9u32;
-    for y in 0..h {
-        for x in 0..w {
-            let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
-            let mut c = [7.0, 8.0, 13.0];
-            for (sx, sy, r, color, power) in spots {
-                let d = ((u - sx).powi(2) + ((v - sy) * 0.7).powi(2)).sqrt() / r;
-                let t = (1.0 - d).max(0.0);
-                let a = t * t * (3.0 - 2.0 * t) * power;
-                for i in 0..3 {
-                    c[i] += (color[i] - c[i]) * a;
-                }
-            }
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            let noise = (seed & 0xFF) as f32 / 255.0;
-            px.extend(c.map(|v: f32| (v + noise) as u8));
-            px.push(255);
-        }
-    }
-    iced::widget::image::Handle::from_rgba(w, h, px)
-}
-
 pub fn theme() -> Theme {
     Theme::custom("AgOS", iced::theme::Palette { background: BG, text: TEXT, primary: ACCENT, success: ACCENT, warning: ACCENT, danger: RED })
 }
 
 pub const FONTS: [&[u8]; 4] = [
-    include_bytes!("../fonts/Inter-Light.ttf"),
-    include_bytes!("../fonts/Inter-Regular.ttf"),
-    include_bytes!("../fonts/Inter-Medium.ttf"),
-    include_bytes!("../fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../fonts/Exo2-Light.ttf"),
+    include_bytes!("../fonts/Exo2-Regular.ttf"),
+    include_bytes!("../fonts/Exo2-Medium.ttf"),
+    include_bytes!("../fonts/Exo2-SemiBold.ttf"),
 ];
 
 #[cfg(test)]

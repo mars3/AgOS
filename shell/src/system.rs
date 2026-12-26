@@ -159,8 +159,8 @@ fn system_disk(sys: &Path, root_dev: &str) -> String {
 
 /// Чью видеокарту открыл композитор. Не открыл никакую: рисует процессор.
 fn painter(proc: &Path, sys: &Path) -> String {
-    let labwc = fs::read_dir(proc).into_iter().flatten().flatten().find(|e| read(e.path().join("comm")) == "labwc");
-    let files = labwc.and_then(|e| fs::read_dir(e.path().join("fd")).ok()).into_iter().flatten().flatten();
+    let composer = fs::read_dir(proc).into_iter().flatten().flatten().find(|e| ["Hyprland", "labwc"].contains(&read(e.path().join("comm")).as_str()));
+    let files = composer.and_then(|e| fs::read_dir(e.path().join("fd")).ok()).into_iter().flatten().flatten();
     let card = files.filter_map(|f| fs::read_link(f.path()).ok()).find_map(|p| Some(p.to_str()?.strip_prefix("/dev/dri/")?.to_string()).filter(|n| n.starts_with("renderD")));
     card.map_or("Процессор".into(), |c| format!("Видеокарта {}", vendor(&read(sys.join("class/drm").join(c).join("device/vendor")))))
 }

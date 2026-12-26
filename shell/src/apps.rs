@@ -193,9 +193,18 @@ fn find_picture(name: &str, share: &Path) -> Option<PathBuf> {
     hicolor.chain(plain).map(|(dir, kind)| dir.join(format!("{name}.{kind}"))).find(|p| p.is_file())
 }
 
+/// Программа человека, без прав экрана: закрытый каталог сеанса ей не виден (`guard.rs`).
+/// Из уже запущенной программы или у разработчика `AGOS_RUN` пуст, и обёртка не нужна.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let Some(run) = std::env::var_os("AGOS_RUN") else { return Command::new(program) };
+    let mut c = Command::new(run);
+    c.arg(program);
+    c
+}
+
 /// Запускает и ждёт конца. `false`: программа не запустилась или завершилась с ошибкой.
 pub fn run(app: &App, what: Option<&str>) -> bool {
-    let mut command = Command::new(&app.exec[0]);
+    let mut command = command(&app.exec[0]);
     command.args(&app.exec[1..]).args(what).stdin(Stdio::null());
     if app.order >= FOREIGN {
         // Чужие программы спрашивают язык и тёмный вид здесь, свои знают их и так.

@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Окно программы `foot` с агентом внутри.
@@ -112,7 +112,7 @@ impl Account {
 
     /// Открывает агента в его окне. `task` человек увидит до отправки.
     pub fn open(&self, task: Task) {
-        let mut c = Command::new("foot");
+        let mut c = crate::apps::command("foot");
         c.args(["--config=/usr/share/agos/foot.ini", &format!("--app-id={WINDOW}"), &format!("--title={}", self.title()), "agos-code", "run", &self.id()]);
         match task {
             Task::Talk => {}
@@ -129,7 +129,7 @@ impl Account {
     pub fn refresh(&self) {
         let fresh = self.limits().is_some_and(|l| now().saturating_sub(l.at) < 300);
         if self.kind.id == "codex" && !fresh && self.dir().join(".codex/auth.json").exists() {
-            let _ = Command::new("agos-code").args(["limits", &self.id()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            let _ = crate::apps::command("agos-code").args(["limits", &self.id()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
     }
 }
