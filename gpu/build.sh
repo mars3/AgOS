@@ -8,13 +8,16 @@ set -eu
 src=$1 work=$2 out=$3 kernel=$4
 . "$src/versions"
 
-fetch() { # адрес, sha256 или sha512, имя
+fetch() { # sha256 или sha512, имя, адреса по очереди
 	sum=sha256sum
-	[ ${#2} -eq 64 ] || sum=sha512sum
-	if ! echo "$2  $work/$3" | $sum -c -s 2>/dev/null; then
-		curl -fL --retry 3 --max-time 900 -sS -o "$work/$3" "$1"
-		echo "$2  $work/$3" | $sum -c -
-	fi
+	[ ${#1} -eq 64 ] || sum=sha512sum
+	want=$1 file=$work/$2
+	shift 2
+	for url in "$@"; do
+		if echo "$want  $file" | $sum -c -s 2>/dev/null; then return; fi
+		curl -fL --retry 2 --connect-timeout 20 --max-time 900 -sS -o "$file" "$url" || true
+	done
+	echo "$want  $file" | $sum -c -
 }
 
 mkdir -p "$work"
@@ -26,7 +29,7 @@ apk add --no-cache -q bash curl build-base linux-headers patch xz zstd kmod elfu
 	libucontext-dev musl-obstack-dev "linux-lts-dev=$kernel"
 
 echo "gpu: libc с поддержкой библиотек NVIDIA"
-fetch "https://musl.libc.org/releases/musl-$MUSL.tar.gz" "$MUSL_SHA" musl.tar.gz
+fetch "$MUSL_SHA" musl.tar.gz "$ALPINE_SOURCES/musl-$MUSL.tar.gz" "https://musl.libc.org/releases/musl-$MUSL.tar.gz"
 rm -rf "$work/musl"
 mkdir "$work/musl"
 tar -xzf "$work/musl.tar.gz" -C "$work/musl" --strip-components=1
@@ -44,15 +47,19 @@ install -m 0755 "$work/musl/lib/libc.so" "$dir/ld-musl-x86_64.so.1"
 strip -g "$dir/ld-musl-x86_64.so.1"
 
 echo "gpu: gcompat"
-fetch "https://git.adelielinux.org/adelie/gcompat/-/archive/$GCOMPAT.tar.gz" "$GCOMPAT_SHA" gcompat.tar.gz
+fetch "$GCOMPAT_SHA" gcompat.tar.gz "$ALPINE_SOURCES/gcompat-$GCOMPAT.tar.gz" "https://git.adelielinux.org/adelie/gcompat/-/archive/$GCOMPAT/gcompat-$GCOMPAT.tar.gz"
 rm -rf "$work/gcompat"
 mkdir "$work/gcompat"
 tar -xzf "$work/gcompat.tar.gz" -C "$work/gcompat" --strip-components=1
 make -s -C "$work/gcompat" WITH_LIBUCONTEXT=1 WITH_OBSTACK=musl-obstack LINKER_PATH=/lib/ld-musl-x86_64.so.1 LOADER_NAME=ld-linux-x86-64.so.2 libgcompat.so.0
 install -m 0755 "$work/gcompat/libgcompat.so.0" "$dir/"
+# Её соседи по пакетам Alpine. В образе их может не быть.
+for name in $(readelf -d "$dir/libgcompat.so.0" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
+	case "$name" in libc.*) ;; *) install -m 0755 "$(find /lib /usr/lib -name "$name" | head -n 1)" "$dir/$name" ;; esac
+done
 
 echo "gpu: драйвер NVIDIA $NVIDIA"
-fetch "https://download.nvidia.com/XFree86/Linux-x86_64/$NVIDIA/NVIDIA-Linux-x86_64-$NVIDIA.run" "$NVIDIA_SHA" nvidia.run
+fetch "$NVIDIA_SHA" nvidia.run "https://download.nvidia.com/XFree86/Linux-x86_64/$NVIDIA/NVIDIA-Linux-x86_64-$NVIDIA.run" "https://us.download.nvidia.com/XFree86/Linux-x86_64/$NVIDIA/NVIDIA-Linux-x86_64-$NVIDIA.run"
 rm -rf "$work/nvidia"
 (cd "$work" && sh nvidia.run --extract-only --target nvidia > /dev/null)
 
