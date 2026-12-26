@@ -1,6 +1,7 @@
 //! Страница локальной модели: какая работает, какая подходит этому компьютеру, скачать и включить.
 
 use crate::{blocking, thin};
+use agos_shell::learn;
 use agos_shell::local::{self, Ask, BUILT_IN, Model, View, gb};
 use agos_shell::ui::{self, ACCENT, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, icon, label, press, small, title};
 use iced::widget::{column, container, progress_bar, row, scrollable, text};
@@ -12,6 +13,9 @@ pub struct Local {
     trouble: Option<String>,
     /// Нажато «Удалить», ждём второго нажатия.
     removing: Option<String>,
+    school: Option<learn::View>,
+    /// Нажато «Стереть выученное», ждём второго нажатия.
+    erasing: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -20,6 +24,9 @@ pub enum Message {
     Tick,
     Do(Ask),
     Sure(Option<String>),
+    Learn(learn::Ask),
+    Erase(bool),
+    Learned { asked: bool, view: Result<learn::View, String> },
     Came { asked: bool, view: Result<View, String> },
 }
 
@@ -28,21 +35,44 @@ fn ask(what: Ask) -> Task<Message> {
     blocking(move || local::ask(&what)).map(move |view| Message::Came { asked, view })
 }
 
+fn study(what: learn::Ask) -> Task<Message> {
+    let asked = what != learn::Ask::State;
+    blocking(move || learn::ask(what)).map(move |view| Message::Learned { asked, view })
+}
+
+fn look() -> Task<Message> {
+    Task::batch([ask(Ask::State), study(learn::Ask::State)])
+}
+
 impl Local {
     pub fn new() -> (Local, Task<Message>) {
-        (Local::default(), ask(Ask::State))
+        (Local::default(), look())
     }
 
     /// `None`: человек уходит со страницы.
     pub fn update(&mut self, message: Message) -> Option<Task<Message>> {
         match message {
             Message::Back => return None,
-            Message::Tick => return Some(ask(Ask::State)),
+            Message::Tick => return Some(look()),
             Message::Do(what) => {
                 self.removing = None;
                 return Some(ask(what));
             }
             Message::Sure(id) => self.removing = id,
+            Message::Learn(what) => {
+                self.erasing = false;
+                return Some(study(what));
+            }
+            Message::Erase(yes) => self.erasing = yes,
+            Message::Learned { asked, view: Ok(mut view) } => {
+                // Отказ держится, пока человек не попросит о другом.
+                if !asked && let Some(old) = self.school.as_ref().filter(|_| view.trouble.is_empty()) {
+                    view.trouble = old.trouble.clone();
+                }
+                self.school = Some(view);
+            }
+            // Службы нет в старом образе и в безопасном режиме: страница работает без этой карточки.
+            Message::Learned { view: Err(_), .. } => self.school = None,
             Message::Came { asked, view: Ok(view) } => {
                 // Ответ на просьбу держится, пока человек не попросит о другом.
                 if asked || !view.trouble.is_empty() {
@@ -63,7 +93,11 @@ impl Local {
             page = page.push(text(why).size(BODY).color(RED));
         }
         let Some(now) = &self.now else { return page.padding(24).into() };
-        page = page.push(self.summary(now)).push(title("Все модели"));
+        page = page.push(self.summary(now));
+        if let Some(s) = &self.school {
+            page = page.push(title("Самообучение")).push(self.school(s));
+        }
+        page = page.push(title("Все модели"));
         page = page.push(self.built_in(now));
         for m in &now.models {
             page = page.push(self.model(now, m));
@@ -90,6 +124,34 @@ impl Local {
             card = card.push(container(press(text(button).size(BODY).font(ui::MEDIUM), Look::Accent, Some(Message::Do(Ask::Get { id: m.id.clone() })))).padding(Padding::ZERO.top(8)));
         }
         framed(card.into(), true)
+    }
+
+    /// Чему модель выучилась у человека и как это вернуть назад.
+    fn school<'a>(&self, s: &'a learn::View) -> Element<'a, Message> {
+        let words = column![text(learn::headline(s)).size(BODY).font(ui::MEDIUM).color(TEXT), small(learn::details(s))].spacing(4);
+        let on = button(if s.on { "Выключить" } else { "Включить" }, Some(Message::Learn(learn::Ask::On(!s.on))));
+        let mut card = column![row![container(words).width(Length::Fill), on].spacing(12).align_y(Alignment::Center)].spacing(10);
+        if s.phase == learn::Phase::Train {
+            card = card.push(bar(f32::from(s.percent)));
+        }
+        if !s.last.is_empty() {
+            card = card.push(small(&s.last));
+        }
+        if !s.trouble.is_empty() {
+            card = card.push(text(&s.trouble).size(SMALL).color(RED));
+        }
+        let mut buttons = row![].spacing(8);
+        if s.phase != learn::Phase::Rest {
+            buttons = buttons.push(button("Остановить", Some(Message::Learn(learn::Ask::Stop))));
+        } else if s.on && s.ready >= s.need {
+            buttons = buttons.push(button("Учиться сейчас", Some(Message::Learn(learn::Ask::Now))));
+        }
+        if self.erasing {
+            buttons = buttons.push(press(label("Стереть всё выученное"), Look::Danger, Some(Message::Learn(learn::Ask::Reset))).padding([10, 16])).push(button("Нет", Some(Message::Erase(false))));
+        } else if s.back {
+            buttons = buttons.push(button("Вернуть прежнюю", Some(Message::Learn(learn::Ask::Back)))).push(button("Стереть выученное", Some(Message::Erase(true))));
+        }
+        framed(card.push(buttons).into(), s.learned_at > 0)
     }
 
     fn built_in<'a>(&self, now: &'a View) -> Element<'a, Message> {
@@ -125,16 +187,19 @@ impl Local {
         }
         let mut card = column![row![container(words).width(Length::Fill), right].spacing(12).align_y(Alignment::Center)].spacing(10);
         if let Some(l) = loading {
-            let bar = progress_bar(0.0..=100.0, l.got as f32 / m.size_bytes as f32 * 100.0).girth(6).length(Length::Fill).style(|_| progress_bar::Style {
-                background: Color { a: 0.12, ..Color::WHITE }.into(),
-                bar: ACCENT.into(),
-                border: border::rounded(3),
-            });
             let words = if l.got >= m.size_bytes { "Скачано, проверяю файл".into() } else { format!("Скачано {} из {}. Окно можно закрыть", gb(l.got), gb(m.size_bytes)) };
-            card = card.push(bar).push(small(words));
+            card = card.push(bar(l.got as f32 / m.size_bytes as f32 * 100.0)).push(small(words));
         }
         framed(card.into(), on)
     }
+}
+
+fn bar<'a>(percent: f32) -> Element<'a, Message> {
+    progress_bar(0.0..=100.0, percent)
+        .girth(6)
+        .length(Length::Fill)
+        .style(|_| progress_bar::Style { background: Color { a: 0.12, ..Color::WHITE }.into(), bar: ACCENT.into(), border: border::rounded(3) })
+        .into()
 }
 
 fn button<'a>(words: &'a str, m: Option<Message>) -> Element<'a, Message> {

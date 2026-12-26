@@ -13,6 +13,8 @@
 
 pub mod aside;
 pub mod instant;
+pub mod learn;
+pub mod lessons;
 pub mod llm;
 pub mod local;
 pub mod mcp;

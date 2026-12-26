@@ -141,6 +141,13 @@ pub fn get(socket: &Path, path: &str) -> Option<String> {
     (code == 200).then_some(text)
 }
 
+/// Просьба с ответом JSON целиком. `None`: не ответили или отказали.
+pub fn post(socket: &Path, path: &str, body: &Value) -> Option<Value> {
+    let (code, r) = http(socket, &format!("POST {path}"), &body.to_string(), Duration::from_secs(30)).ok()?;
+    let said = serde_json::from_reader(r.take(1 << 20)).ok()?;
+    (code == 200).then_some(said)
+}
+
 /// Модель загружена и готова отвечать.
 pub fn ready(socket: &Path) -> bool {
     matches!(http(socket, "GET /health", "", Duration::from_secs(5)), Ok((200, _)))

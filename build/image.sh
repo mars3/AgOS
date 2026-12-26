@@ -195,6 +195,7 @@ add_svc default agos-voice
 add_svc default agos-tts
 add_svc default agos-llm
 add_svc default agos-models
+add_svc default agos-learn
 add_svc default agos-journal
 add_svc default agos-broker
 add_svc default agos-keys

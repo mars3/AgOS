@@ -98,6 +98,8 @@ pub struct Running {
     pub speed: f32,
     /// Выбранная не запустилась, работает встроенная.
     pub fell: bool,
+    /// Выученная надстройка, с которой модель не запустилась (ADR 0036).
+    pub broken_lora: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

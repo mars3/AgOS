@@ -2,6 +2,7 @@
 //! Следит за выбором человека. Если выбранная модель не пошла, запускает встроенную (ADR 0032).
 
 use agos_agent::local::{self, Computer, Running};
+use agos_agent::learn::{self, LORA};
 use agos_agent::{LLM_DIR, LLM_SOCKET, MODELS, aside, llm, model, peer};
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::os::unix::process::CommandExt;
@@ -49,20 +50,30 @@ fn run() -> io::Result<()> {
     peer::become_user(user)?;
 
     let mut failed = None;
+    let mut broken = String::new();
     loop {
         let choice = local::choice();
         let chosen = if failed.as_ref() == Some(&choice) { None } else { chosen(&choice) };
         let fell = chosen.is_none() && !choice.is_empty();
         let (name, weights) = chosen.clone().unwrap_or_else(|| (local::BUILT_IN.into(), model.weights.clone()));
         println!("agos-llm: {name}");
-        let mut now = Running { choice: choice.clone(), name, speed: 0.0, fell };
+        let mut now = Running { choice: choice.clone(), name, speed: 0.0, fell, broken_lora: broken.clone() };
         tell(&mut note, &now);
         let _ = fs::remove_file(LLM_SOCKET);
-        let mut server = serve(&weights)?;
+        // Выученное (ADR 0036) прикладывается к модели при запуске, её файл не меняется.
+        let learned = learn::active(Path::new(LORA)).unwrap_or_default().file;
+        let lora = learn::adapter(Path::new(LORA), &weights).filter(|_| learned != broken);
+        let mut server = serve(&weights, lora.as_deref())?;
         let mut asleep = true;
         loop {
             thread::sleep(Duration::from_secs(1));
             if let Some(how) = server.try_wait()? {
+                // Не поднялась с выученным: пробуем ту же модель без него.
+                if asleep && lora.is_some() {
+                    println!("agos-llm: с надстройкой {learned} модель не запустилась ({how})");
+                    broken = learned;
+                    break;
+                }
                 // Встроенную поднимет заново OpenRC, он же считает попытки.
                 if chosen.is_none() {
                     return Err(io::Error::other(format!("llama-server остановился: {how}")));
@@ -71,7 +82,7 @@ fn run() -> io::Result<()> {
                 failed = Some(choice);
                 break;
             }
-            if local::choice() != choice {
+            if local::choice() != choice || learn::active(Path::new(LORA)).unwrap_or_default().file != learned {
                 failed = None;
                 stop(&mut server)?;
                 break;
@@ -106,7 +117,7 @@ fn stop(server: &mut Child) -> io::Result<()> {
     server.wait().map(drop)
 }
 
-fn serve(weights: &Path) -> io::Result<Child> {
+fn serve(weights: &Path, lora: Option<&Path>) -> io::Result<Child> {
     let mut c = Command::new("/usr/bin/llama-server");
     c.env_clear()
         .env("HOME", "/var/empty")
@@ -119,6 +130,9 @@ fn serve(weights: &Path) -> io::Result<Child> {
         .args(["--load-mode", "none", "--device", "none"])
         .args(["--reasoning", "off", "--offline", "--no-ui", "--no-slots"])
         .current_dir("/");
+    if let Some(lora) = lora {
+        c.arg("--lora").arg(lora);
+    }
     // SAFETY: между fork и exec один простой вызов. Служба остановилась: модель уходит вместе с ней.
     unsafe {
         c.pre_exec(|| {
