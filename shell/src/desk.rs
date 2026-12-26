@@ -84,6 +84,13 @@ fn act(parts: &[&str], ring: &impl Fn(Ring) -> bool) -> Result<String, String> {
     }
 }
 
+/// Ещё одно окно, даже если такое уже открыто: терминалов нужно несколько.
+pub fn another(id: &str) -> bool {
+    let Some(app) = apps::load().into_iter().find(|a| a.id == id) else { return false };
+    std::thread::spawn(move || apps::run(&app, None));
+    true
+}
+
 pub fn launch(id: &str, what: Option<&str>) -> Result<String, String> {
     let app = apps::load().into_iter().find(|a| a.id == id).ok_or("Такого приложения нет")?;
     let show = || windows::show(|w| app.owns(&w.app));

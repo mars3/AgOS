@@ -34,7 +34,7 @@ fn main() {
     let ok = match words.first().map(String::as_str) {
         None => return screen(),
         Some("say") => say::aloud(&words[1..].join(" ")),
-        Some("talk" | "home" | "close" | "next" | "agents" | "main" | "raise" | "open") => control::tell(&words.join(" ")),
+        Some("talk" | "home" | "close" | "next" | "agents" | "main" | "raise" | "open" | "new") => control::tell(&words.join(" ")),
         Some(name) => {
             eprintln!("agos-shell: не знаю «{name}»");
             std::process::exit(2);
@@ -73,6 +73,7 @@ fn screen() {
             "agents" => to_panel.send(panel::Message::Toggle).is_ok(),
             "main" => to_bar.send(bar::Message::AskMain).is_ok(),
             "open" => desk::launch(arg, None).is_ok(),
+            "new" => desk::another(arg),
             _ => false,
         }
     });

@@ -1,0 +1,133 @@
+#!/bin/sh
+# Выбирает драйвер видеокарты NVIDIA (ADR 0040).
+#   agos-gpu start   при включении: закрытый драйвер, а не вышло, открытый nouveau
+#   agos-gpu ok      экран проработал: попытка удачная (вызывает agos-health)
+# Пишет /run/agos/gpu (что выбрано, словами) и /run/agos/gpu.env (переменные для экрана).
+# AGOS_GPU_ROOT нужен проверке.
+root=${AGOS_GPU_ROOT:-}
+dir=$root/usr/lib/nvidia
+state=$root/var/agos/gpu
+run=$root/run/agos
+libc=/lib/ld-musl-x86_64.so.1
+
+say() {
+	mkdir -p "$run"
+	echo "$*" > "$run/gpu"
+	logger -t agos-gpu "$*" 2>/dev/null
+	echo "agos-gpu: $*"
+}
+
+# Видеокарты: адрес на шине PCI.
+cards() { # производитель
+	for dev in "$root"/sys/bus/pci/devices/*; do
+		case "$(cat "$dev/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+		[ "$(cat "$dev/vendor")" != "$1" ] || echo "$dev"
+	done
+}
+
+# Узел экрана этой карты, например card1.
+screen_of() {
+	for node in "$1"/drm/card*; do
+		case "${node##*/}" in card*-* | 'card*') ;; *) echo "${node##*/}"; return ;; esac
+	done
+	return 1
+}
+
+open() {
+	modprobe nouveau
+	say "Открытый драйвер nouveau: $1"
+	exit 0
+}
+
+# Узлы /dev/nvidia*: udev о них не знает.
+nodes() {
+	node() { [ -e "$root/dev/$1" ] || mknod "$root/dev/$1" c "$2" "$3"; chgrp video "$root/dev/$1"; chmod 0660 "$root/dev/$1"; }
+	node nvidiactl 195 255 && node nvidia-modeset 195 254 || return 1
+	n=0
+	for _ in $(cards 0x10de); do node "nvidia$n" 195 $n || return 1; n=$((n + 1)); done
+	major=$(awk '$2 == "nvidia-uvm" { print $1 }' "$root/proc/devices")
+	if [ -n "$major" ]; then node nvidia-uvm "$major" 0; node nvidia-uvm-tools "$major" 1; fi
+	return 0
+}
+
+closed() {
+	modprobe nvidia NVreg_ModifyDeviceFiles=0 && modprobe nvidia-modeset && modprobe nvidia-drm modeset=1 fbdev=1 || return 1
+	modprobe nvidia-uvm
+	nodes || return 1
+	n=0
+	until card=$(screen_of "$nvidia"); do
+		[ $n -lt 10 ] || return 1
+		n=$((n + 1))
+		sleep 0.5
+	done
+}
+
+start() {
+	nvidia=$(cards 0x10de | head -n 1)
+	[ -n "$nvidia" ] || exit 0
+	for word in $(cat "$root/proc/cmdline"); do
+		case "$word" in
+		agos.safe=1) open "безопасный режим" ;;
+		agos.gpu=open) open "так выбрано при загрузке" ;;
+		esac
+	done
+	[ -f "$dir/version" ] || open "закрытого драйвера нет в системе"
+	version=$(cat "$dir/version")
+	# Ветка 580 без файлов GSP: карты от Maxwell до Volta.
+	id=$(($(cat "$nvidia/device")))
+	[ $id -ge $((0x1340)) ] && [ $id -lt $((0x1e00)) ] || open "для этой карты закрытый не подходит"
+	mkdir -p "$state"
+	[ "$(cat "$state/failed" 2>/dev/null)" != "$version" ] || open "закрытый $version на этом компьютере не заработал"
+	# Попытка записана до загрузки драйвера. Компьютер завис: следующее включение
+	# идёт с nouveau, иначе кончились бы попытки у обеих копий системы (ADR 0023).
+	# После второго такого раза закрытый этой версии больше не пробуем.
+	if [ -e "$state/pending" ]; then
+		rm -f "$state/pending"
+		if [ -e "$state/strike" ]; then echo "$version" > "$state/failed"; rm -f "$state/strike"; else touch "$state/strike"; fi
+		sync
+		open "закрытый $version в прошлый раз не дошёл до экрана"
+	fi
+	touch "$state/pending"
+	sync
+
+	if ! closed; then
+		rmmod nvidia-uvm nvidia-drm nvidia-modeset nvidia 2>/dev/null
+		rm -f "$state/pending"
+		open "закрытый $version не загрузился"
+	fi
+
+	# Своя libc понимает библиотеки NVIDIA. Она стоит только там, где есть эта карта.
+	if ! mount --bind "$dir/ld-musl-x86_64.so.1" "$root$libc"; then
+		say "Закрытый драйвер NVIDIA $version загружен, но его библиотеки не подключились"
+		exit 1
+	fi
+	paths=/lib:/usr/local/lib:/usr/lib
+	# Экран рисует другая карта, если она есть: на ноутбуках к ней подключена матрица.
+	other=
+	for dev in $(cards 0x8086) $(cards 0x1002); do other=$(screen_of "$dev") && break; done
+	if [ -n "$other" ]; then
+		echo "/usr/lib/nvidia:$paths" > "$run/ld.path"
+		printf '%s\n' "AQ_DRM_DEVICES=/dev/dri/$other" "WLR_DRM_DEVICES=/dev/dri/$other" > "$run/gpu.env"
+		say "Закрытый драйвер NVIDIA $version, экран рисует встроенная карта"
+	else
+		echo "/usr/lib/nvidia/gl:/usr/lib/nvidia:$paths" > "$run/ld.path"
+		printf '%s\n' __GLX_VENDOR_LIBRARY_NAME=nvidia > "$run/gpu.env"
+		say "Закрытый драйвер NVIDIA $version, он же рисует экран"
+	fi
+}
+
+ok() {
+	[ -e "$state/pending" ] || exit 0
+	# Экран запустился только без видеокарты: в следующий раз nouveau.
+	if [ -e "$root/run/user/1000/no-gpu" ] && grep -qs GLX_VENDOR "$run/gpu.env"; then
+		cp "$dir/version" "$state/failed"
+	fi
+	rm -f "$state/pending" "$state/strike"
+}
+
+mkdir -p "$run"
+case "$1" in
+start) start ;;
+ok) ok ;;
+*) echo "agos-gpu start | ok" >&2; exit 2 ;;
+esac

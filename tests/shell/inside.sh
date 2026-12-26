@@ -12,6 +12,7 @@ quickshell --version || exit 1
 bash /repo/build/screen.sh || exit 1
 grep -q '^linux-lts' /etc/apk/world || echo linux-lts >> /etc/apk/world
 NO_WINDOW=1 bash /repo/build/programs.sh || exit 1
+sed -i '/^linux-lts/d' /etc/apk/world
 install -m 0755 -t /usr/bin $BUILT/agos-programs $BUILT/agos-agents
 install -D -m 0644 /repo/cloud/code/foot.ini /usr/share/agos/foot.ini
 install -D -m 0644 -t /usr/share/applications /repo/cloud/desktop/agos-agents.desktop /repo/files/agos-files.desktop /repo/browser/agos-browser.desktop

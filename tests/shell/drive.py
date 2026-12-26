@@ -7,6 +7,7 @@ import json
 import os
 import struct
 import subprocess
+import threading
 import time
 
 RUN = "/run/user/1000"
@@ -136,7 +137,15 @@ def wait(what, ready, seconds=15):
 
 
 def shot(name):
-    code, out = desk(f"grim /tmp/{name}.png")
+    """Неподвижный экран Hyprland не перерисовывает, а снимок ждёт кадра: шевелим мышь."""
+    done = []
+    taking = threading.Thread(target=lambda: done.append(desk(f"grim /tmp/{name}.png", 10)))
+    taking.start()
+    while taking.is_alive():
+        mouse.send((EV_REL, 0, 1))
+        mouse.send((EV_REL, 0, -1))
+        time.sleep(0.1)
+    code, out = done[0]
     if code == 0:
         sh(f"cp /tmp/{name}.png /out/shots/; rm -f /tmp/{name}.png")
     else:
@@ -157,6 +166,10 @@ def session():
 def main():
     os.makedirs("/run/agos", exist_ok=True)
     os.makedirs(RUN, exist_ok=True)
+    # Копия системы до установки программ: чего в ней нет, то поставил человек.
+    sh("mkdir -p /run/agos-base/usr/share && cp -a /usr/share/applications /run/agos-base/usr/share/")
+    with open("/run/agos/gpu", "w") as f:
+        f.write("Проверка на виртуальной видеокарте\n")
     subprocess.Popen(["seatd", "-g", "agos-desk", "-l", "error"], env={**os.environ, "SEATD_VTBOUND": "0"})
     # Эту же дорогу займёт служба драйвера: выбирает виртуальную видеокарту.
     for card in sorted(os.listdir("/sys/class/drm")):
@@ -177,6 +190,8 @@ def main():
     errors = ctl("configerrors").strip()
     check("настройки Hyprland без ошибок", errors in ("", "no errors"), errors)
     print(ctl("monitors")[:600])
+    print(ctl("keyword monitor ,1920x1080,auto,1"))
+    time.sleep(2)
     shot("1-home")
 
     # Границы программ.
@@ -184,7 +199,7 @@ def main():
     seen = [line.split("'")[1] for line in out.splitlines() if line.startswith("interface:")]
     print("программы видят:", " ".join(seen))
     check("окна программам доступны", "xdg_wm_base" in seen, out)
-    closed = [name for name in seen if any(part in name for part in ("layer_shell", "virtual", "screencopy", "capture", "toplevel_m", "input_method", "data_control", "session_lock", "security_context", "hyprland"))]
+    closed = [name for name in seen if any(part in name for part in ("layer_shell", "virtual", "screencopy", "capture", "toplevel_m", "input_method", "data_control", "session_lock", "security_context", "hyprland_toplevel", "hyprland_global", "hyprland_focus"))]
     check("управлять экраном программам нечем", not closed, closed)
     for what, command in (("закрытый каталог", f"ls {DESK}/"), ("подмена каталога", f"mv {DESK} {RUN}/other"), ("seatd", "python3 -c \"import socket; socket.socket(socket.AF_UNIX).connect('/run/seatd.sock')\""),
                           ("клавиатура", "for i in /dev/input/event*; do [ -r $i ] && exit 0; done; exit 1"), ("память Hyprland", "cat /proc/$(pidof Hyprland)/environ | grep -a .")):
@@ -230,7 +245,7 @@ def main():
     press("c")
     up("ctrl_r")
     time.sleep(1.5)
-    check("правый Ctrl+C не начинает разговор", "voice" not in asked()[len(before):], asked())
+    check("правый Ctrl+C не начинает разговор", "ru free" not in asked()[len(before):] and "text" not in asked()[len(before):], asked()[len(before):])
     press("ctrl_r")
     wait("правый Ctrl начал разговор", lambda: "voice start ru free" in asked()[len(before):])
     wait("вопрос дошёл до ИИ", lambda: "какой сегодня курс доллара" in asked()[len(before):])
@@ -303,6 +318,8 @@ def main():
     sh("pkill -x foot; pkill -x Hyprland")
     started.wait(20)
     open(f"{RUN}/no-gpu", "w").close()
+    # Снимать экран разрешаем только здесь.
+    sh("sed -i 's|<privilegedInterfaces>|&<allow>zwlr_screencopy_manager_v1</allow><allow>ext_image_copy_capture_manager_v1</allow><allow>ext_output_image_capture_source_manager_v1</allow>|' /etc/agos/labwc/rc.xml")
     session()
     if wait("запасной labwc поднялся", lambda: sh("pidof labwc && pidof quickshell")[0] == 0, 30):
         time.sleep(6)

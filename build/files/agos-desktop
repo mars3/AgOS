@@ -14,7 +14,7 @@ export XDG_RUNTIME_DIR=$run/hypr
 n=0
 while [ ! -S /run/seatd.sock ] && [ $n -lt 20 ]; do n=$((n + 1)); sleep 0.5; done
 
-# Настройки видеокарты: строки ИМЯ=значение, которые записала служба драйвера.
+# Какой картой рисовать, решает agos-gpu (ADR 0040): строки ИМЯ=значение.
 if [ -r /run/agos/gpu.env ]; then
 	while IFS='=' read -r name value; do
 		case $name in '' | *[!A-Z0-9_]*) ;; *) export "$name=$value" ;; esac

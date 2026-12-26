@@ -45,6 +45,8 @@ Rectangle {
             Small {
                 Layout.fillWidth: true
                 Layout.leftMargin: 4
+                // На узком экране от подсказки остались бы два слова.
+                opacity: line.width > 1300 ? 1 : 0
                 text: (field.text ? line.home.hintTyped : line.home.hint) || ""
                 color: Style.tone(line.home.hintTone)
                 font.italic: true

@@ -120,6 +120,8 @@ pub struct Machine {
     pub graphics: String,
     /// Кто рисует экран: видеокарта или процессор.
     pub painter: String,
+    /// Какой драйвер выбрала служба видеокарты и почему (ADR 0040). Пусто: выбирать было нечего.
+    pub driver: String,
     /// Откуда работает система: от этого зависит, как быстро открываются программы.
     pub system: String,
     pub wifi: String,
@@ -198,6 +200,7 @@ impl Machine {
             cpu: or(cpu, "Не определён"),
             graphics: or(pci(sys, "0x03"), "Не найдена"),
             painter: painter(Path::new("/proc"), sys),
+            driver: std::fs::read_to_string("/run/agos/gpu").unwrap_or_default().trim().into(),
             system: or(system_disk(sys, &system_dev()), "Не определён"),
             wifi: or(pci(sys, "0x0280"), "Не найден (USB-адаптеры здесь не видны)"),
             sound: or(pci(sys, "0x0403"), "Не найден"),

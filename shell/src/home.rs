@@ -90,6 +90,11 @@ fn load_net() -> Task<Message> {
     blocking(Net::load, Message::Net)
 }
 
+/// Строки карточки «Компьютер». Пустых не показываем.
+fn facts(all: [(&str, &String); 9]) -> Vec<[String; 2]> {
+    all.into_iter().filter(|(_, v)| !v.is_empty()).map(|(name, v)| [name.into(), v.clone()]).collect()
+}
+
 impl Home {
     pub fn new(strip: Sender<assist::Message>) -> (Home, Task<Message>) {
         let home = Home {
@@ -501,16 +506,17 @@ impl Part for Home {
                 ring("Память", self.state.memory.share(), of(self.state.memory)),
                 ring("Флешка", self.state.disk.share(), of(self.state.disk)),
             ],
-            "facts": [
-                ["Модель", m.model],
-                ["Процессор", m.cpu],
-                ["Видео", m.graphics],
-                ["Экран рисует", m.painter],
-                ["Диск системы", m.system],
-                ["Wi‑Fi", m.wifi],
-                ["Звук", m.sound],
-                ["Ядро", format!("Linux {}", m.kernel)],
-            ],
+            "facts": facts([
+                ("Модель", &m.model),
+                ("Процессор", &m.cpu),
+                ("Видео", &m.graphics),
+                ("Экран рисует", &m.painter),
+                ("Драйвер", &m.driver),
+                ("Диск системы", &m.system),
+                ("Wi‑Fi", &m.wifi),
+                ("Звук", &m.sound),
+                ("Ядро", &format!("Linux {}", m.kernel)),
+            ]),
             "net": self.network(),
             "wifi": self.net.wifi.iter().map(|w| self.wifi(w)).collect::<Vec<_>>(),
             "busy": self.busy,

@@ -64,3 +64,5 @@ less
 doas-sudo-shim
 pciutils
 usbutils
+mesa-va-gallium
+intel-media-driver
