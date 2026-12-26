@@ -135,29 +135,6 @@ echo "проверка дошла до конца"
 grep -v '^\[' /tmp/browser.log | grep -v 'channel error' | cut -c1-400 | head -60
 labwc --exit
 S
-if [ -n "${VARIANT:-}" ]; then
-	dark=/work/agos-dark/page.js
-	case $VARIANT in late|all) sed -i 's/LATE = false/LATE = true/' $dark ;; esac
-	case $VARIANT in images|all) sed -i 's/IMAGES = true/IMAGES = false/' $dark ;; esac
-	case $VARIANT in frames|all) sed -i 's/FRAMES = true/FRAMES = false/' $dark ;; esac
-	grep 'const LATE' $dark
-	python3 - $omni /tmp/try.ja <<'PP'
-import sys
-from pathlib import Path
-sys.path.insert(0, "/repo/build")
-from browser import read_jar, with_addon, write_jar
-old = [(n, b) for n, b in read_jar(Path(sys.argv[1])) if "builtin-addons/agos-dark" not in n]
-write_jar(Path(sys.argv[2]), with_addon(old, Path("/work/agos-dark")))
-PP
-	chmod 644 /tmp/try.ja
-	cp $omni /tmp/old.ja; cp $omni /tmp/omni.now; cp /usr/libexec/agos-a11y /tmp/a11y.real; cp /tmp/a11y.real /tmp/a11y.sh
-	chmod 666 /tmp/omni.now /tmp/a11y.sh; chmod 644 /tmp/old.ja /tmp/new.ja
-	printf '#!/bin/sh\nexec sh /tmp/a11y.sh "$@"\n' > /usr/libexec/agos-a11y
-	mount --bind /tmp/omni.now $omni
-	cp /repo/tests/browser_stress.sh /tmp/drive; chmod +x /tmp/drive; chmod 777 /out /out/shots
-	su agos -s /bin/sh -c "VARIANT=$VARIANT timeout 900 sh /tmp/session new" || true
-	cat /out/drive.log; exit 0
-fi
 chmod +x /tmp/drive /tmp/drive-old; chmod 777 /out /out/shots
 su agos -s /bin/sh -c 'timeout 40 sh /tmp/session old' || true
 cp /tmp/new.ja $omni; cp /tmp/new.build /usr/share/agos/browser/build

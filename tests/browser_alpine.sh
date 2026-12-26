@@ -6,4 +6,4 @@ cd "$(dirname "$0")/.."
 OUT=$PWD/.build/browser
 mkdir -p "$OUT/shots"
 browser/fetch.sh "$OUT"
-docker run --rm -i --privileged -e VARIANT -v "$PWD:/repo:ro" -v "$OUT:/out" alpine:3.25.1 sh -eu < tests/browser_inside.sh
+docker run --rm -i --privileged -v "$PWD:/repo:ro" -v "$OUT:/out" alpine:3.25.1 sh -eu < tests/browser_inside.sh

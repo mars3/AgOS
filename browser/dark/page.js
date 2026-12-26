@@ -1,13 +1,12 @@
 /* globals DarkReader */
 // Тёмный вид одной страницы. Сайт со своей тёмной темой не перекрашивается.
 var agosDark = (() => {
-  // Опыт: что из этого облегчает страницу.
-  const LATE = false, IMAGES = true, FRAMES = true;
   // --agos-bg и --agos-text из style/agos.css
   const THEME = { darkSchemeBackgroundColor: "#07080d", darkSchemeTextColor: "#f1f1f6" };
   // Чёрные надписи и значки Википедии: движок оставляет их чёрными.
-  const FIXES = { invert: [".mw-logo-wordmark", ".mw-logo-tagline", ".vector-icon"], css: "", ignoreInlineStyle: [], ignoreImageAnalysis: IMAGES ? [] : ["*"], ignoreCSSUrl: [], disableStyleSheetsProxy: false, disableCustomElementRegistryProxy: false };
-  const canPaint = /html/.test(document.contentType) && (FRAMES || window === top);
+  // Картинки не разбирать: это заметно нагружает процессор.
+  const FIXES = { invert: [".mw-logo-wordmark", ".mw-logo-tagline", ".vector-icon"], css: "", ignoreInlineStyle: [], ignoreImageAnalysis: ["*"], ignoreCSSUrl: [], disableStyleSheetsProxy: false, disableCustomElementRegistryProxy: false };
+  const canPaint = /html/.test(document.contentType);
   let wanted = false;
 
   DarkReader.setFetchMethod(async url => new Response(await browser.runtime.sendMessage({ load: url })));
@@ -95,7 +94,7 @@ var agosDark = (() => {
     wanted = on;
     if (canPaint) {
       uncover();
-      if (LATE && on && document.readyState === "loading") {
+      if (on && document.readyState === "loading") {
         cover = document.createElement("style");
         cover.textContent = "html, body { background: #07080d !important; color: #f1f1f6 !important; }";
         document.documentElement.append(cover);
