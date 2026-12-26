@@ -12,6 +12,7 @@ elif [ $# -eq 0 ]; then
 	set -- /bin/bash -l
 	export AGOS_TERMINAL=1
 fi
-export LANG=ru_RU.UTF-8
+# Для программ, которые откроют отсюда: язык и тёмный вид.
+export LANG=ru_RU.UTF-8 GTK_THEME=Adwaita:dark
 cd "${HOME:-/home/agos}" || exit 1
 exec foot --config=/usr/share/agos/foot.ini --app-id=agos-terminal --title="$title" -- "$@"

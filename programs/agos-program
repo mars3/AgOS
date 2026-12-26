@@ -209,7 +209,7 @@ watch() {
 }
 
 lock() {
-	exec 9> /var/lock/agos-program || die "Не получилось начать"
+	exec 9> /run/agos-program.lock || die "Не получилось начать"
 	flock -n 9 || die "Сейчас ставится или удаляется другая программа" 3
 }
 

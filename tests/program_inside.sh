@@ -143,9 +143,10 @@ install -d -m 700 -o 1000 /sysroot/run/user/1000
 cat > /sysroot/tmp/drive <<'S'
 #!/bin/sh
 exec > /tmp/drive.log 2>&1
+export LANG=ru_RU.UTF-8 GTK_THEME=Adwaita:dark
 agos-terminal &
 sleep 4
-wtype 'id; ls /; sudo id'; wtype -k Return; sleep 2; wtype 'пробный-пароль-1'; wtype -k Return; sleep 2
+wtype ' id; ls /; sudo id'; wtype -k Return; sleep 2; wtype 'пробный-пароль-1'; wtype -k Return; sleep 2
 wlrctl toplevel list
 grim /tmp/1-terminal.png
 galculator &

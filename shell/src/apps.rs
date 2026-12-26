@@ -198,8 +198,8 @@ pub fn run(app: &App, what: Option<&str>) -> bool {
     let mut command = Command::new(&app.exec[0]);
     command.args(&app.exec[1..]).args(what).stdin(Stdio::null());
     if app.order >= FOREIGN {
-        // Свои программы и так говорят по-русски, чужие спрашивают язык здесь.
-        command.env("LANG", "ru_RU.UTF-8");
+        // Чужие программы спрашивают язык и тёмный вид здесь, свои знают их и так.
+        command.env("LANG", "ru_RU.UTF-8").env("GTK_THEME", "Adwaita:dark");
     }
     command.status().is_ok_and(|s| s.success())
 }
