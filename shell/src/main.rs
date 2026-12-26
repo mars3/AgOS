@@ -22,6 +22,7 @@ mod voice;
 
 use agos_shell::windows;
 use std::collections::HashMap;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -106,7 +107,17 @@ fn draw(socket: &Path, picture: &Path) {
     let mut falls = 0;
     while falls < 5 {
         let began = Instant::now();
-        let end = Command::new("quickshell").arg("-p").arg(&qml).env("AGOS_UI", socket).env("AGOS_BACKDROP", picture).status();
+        let mut quickshell = Command::new("quickshell");
+        quickshell.arg("-p").arg(&qml).env("AGOS_UI", socket).env("AGOS_BACKDROP", picture);
+        // Без agos-shell рисовать нечего, а новый agos-shell запустит свой Quickshell: полос стало бы две.
+        // SAFETY: между fork и exec только один системный вызов.
+        unsafe {
+            quickshell.pre_exec(|| match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            });
+        }
+        let end = quickshell.status();
         eprintln!("quickshell: {end:?}");
         falls = if began.elapsed() > Duration::from_secs(30) { 0 } else { falls + 1 };
         std::thread::sleep(Duration::from_secs(1));

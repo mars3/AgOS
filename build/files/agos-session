@@ -7,10 +7,20 @@ chmod 700 "$dir"
 # Сокеты композитора лежат отдельно от программ человека (ADR 0039). Каталог сеанса принадлежит
 # человеку, и обычный подкаталог любая программа подменила бы. Точку монтирования не переименовать.
 desk=$dir/hypr
+group=$(getent group agos-desk | cut -d: -f3)
+[ -n "$group" ] || exit 1
+# После падения композитора прежний agos-screen ещё жив и пришёл бы в новый экран второй полосой.
+# В этой группе только экран: программам человека agos-run её не даёт.
+n=0
+while old=$(grep -l "^Gid:[[:space:]]*$group[[:space:]]" /proc/[0-9]*/status 2>/dev/null) && [ $n -lt 20 ]; do
+	for one in $old; do one=${one#/proc/}; kill -9 "${one%/status}" 2>/dev/null; done
+	n=$((n + 1))
+	sleep 0.1
+done
 umount -l "$desk" 2>/dev/null
 rm -rf "$desk"
 mkdir "$desk"
-mount -t tmpfs -o "nosuid,nodev,noexec,size=32m,mode=0770,uid=0,gid=$(getent group agos-desk | cut -d: -f3)" agos-desk "$desk" || exit 1
+mount -t tmpfs -o "nosuid,nodev,noexec,size=32m,mode=0770,uid=0,gid=$group" agos-desk "$desk" || exit 1
 # Композитор считает закрытый каталог своим XDG_RUNTIME_DIR, а его помощники ищут hypr внутри обычного.
 ln -s . "$desk/hypr"
 exec /usr/libexec/agos-run --session /usr/libexec/agos-desktop

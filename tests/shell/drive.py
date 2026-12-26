@@ -159,6 +159,10 @@ def asked():
         return ""
 
 
+def bars():
+    return len(sh("pidof quickshell")[1].split())
+
+
 def session():
     return subprocess.Popen(["setsid", "/usr/sbin/agos-session"], stdin=subprocess.DEVNULL)
 
@@ -275,14 +279,19 @@ def main():
 
     # Терминал с sudo, программа из Alpine и старая программа X11: просьба ветки терминала.
     sh("echo agos:secret1 | chpasswd")
+    before = asked()
+    count = len(state()[0])
     press("super+ret")
-    time.sleep(2)
+    wait("терминал открылся с домашнего экрана", lambda: len(state()[0]) == count + 1)
+    wait("клавиатура перешла в новое окно", lambda: "foot" in str(state()[2].get("class")) or "terminal" in str(state()[2].get("class")), 3)
+    time.sleep(1)
     write("sudo id > /tmp/rights")
     time.sleep(1.5)
     write("secret1")
     time.sleep(1.5)
     check("sudo в терминале", "uid=0(root)" in sh("cat /tmp/rights")[1], sh("cat /tmp/rights; ls -l /etc/doas.d")[1])
     shot("12-sudo")
+    check("набранное в терминале не ушло ИИ", "secret1" not in asked()[len(before):] and "sudo" not in asked()[len(before):], asked()[len(before):])
     print(sh("apk add -q galculator xeyes xwininfo", 90)[1])
     time.sleep(4)
     press("super")
@@ -307,6 +316,7 @@ def main():
     time.sleep(1)
     wait("agos-shell поднялся", lambda: sh("pgrep -x -f /usr/bin/agos-shell && pidof quickshell")[0] == 0)
     time.sleep(3)
+    check("после падений полоса одна", bars() == 1, sh("ps -o pid,ppid,args | grep -E 'quickshell|agos-'")[1])
     count = len(state()[0])
     press("super+ret")
     wait("после падения программы открываются", lambda: len(state()[0]) == count + 1)
@@ -324,6 +334,7 @@ def main():
     if wait("запасной labwc поднялся", lambda: sh("pidof labwc && pidof quickshell")[0] == 0, 30):
         time.sleep(6)
         shot("9-fallback")
+        check("в запасном режиме полоса одна", bars() == 1, sh("ps -o pid,ppid,args | grep -E 'quickshell|agos-'")[1])
         program("agos-shell open agos-terminal")
         time.sleep(2.5)
         shot("10-fallback-terminal")

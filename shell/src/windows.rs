@@ -26,6 +26,8 @@ struct Entry {
     window: Window,
     /// Диалог принадлежит другому окну, отдельно его не показываем.
     child: bool,
+    /// Композитор ещё не досказал, что это за окно.
+    fresh: bool,
     handle: Handle,
 }
 
@@ -37,7 +39,11 @@ struct Desk {
 
 static DESK: OnceLock<Mutex<Desk>> = OnceLock::new();
 
-struct Watch(Box<dyn Fn(Vec<Window>) + Send>);
+struct Watch {
+    tell: Box<dyn Fn(Vec<Window>) + Send>,
+    /// Окна, открытые раньше экрана, уже пересчитаны.
+    counted: bool,
+}
 
 fn desk() -> std::sync::MutexGuard<'static, Desk> {
     DESK.get().expect("стол создан до событий").lock().expect("стол не ломается")
@@ -66,7 +72,9 @@ pub fn watch(tell: impl Fn(Vec<Window>) + Send + 'static) {
         }
         let mut queue = connection.new_event_queue();
         connection.display().get_registry(&queue.handle(), ());
-        let mut state = Watch(Box::new(tell));
+        let mut state = Watch { tell: Box::new(tell), counted: false };
+        // Первый круг приносит список возможностей, второй окна, которые уже есть.
+        state.counted = (0..2).all(|_| queue.roundtrip(&mut state).is_ok());
         while queue.blocking_dispatch(&mut state).is_ok() {}
         // Композитора больше нет, и экрану жить незачем.
         std::process::exit(1);
@@ -151,7 +159,7 @@ impl Dispatch<Manager, ()> for Watch {
     fn event(_: &mut Self, _: &Manager, event: manager::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if let manager::Event::Toplevel { toplevel } = event {
             let window = Window { id: toplevel.id(), app: String::new(), title: String::new(), active: false, full: false };
-            desk().entries.push(Entry { window, child: false, handle: toplevel });
+            desk().entries.push(Entry { window, child: false, fresh: true, handle: toplevel });
         }
     }
 
@@ -174,10 +182,20 @@ impl Dispatch<Handle, ()> for Watch {
             }
             handle::Event::Closed => {
                 desk.entries.remove(at).handle.destroy();
-                (watch.0)(visible(&desk));
+                (watch.tell)(visible(&desk));
             }
             handle::Event::Done => {
-                (watch.0)(visible(&desk));
+                // Пока человек печатает на домашнем экране, Hyprland оставляет клавиатуру там, и пароль
+                // для нового терминала ушёл бы ИИ. Новое окно получает клавиатуру всегда.
+                let entry = &mut desk.entries[at];
+                if std::mem::take(&mut entry.fresh) && watch.counted && !entry.window.active {
+                    let handle = entry.handle.clone();
+                    if let Some(seat) = &desk.seat {
+                        handle.activate(seat);
+                        let _ = desk.connection.flush();
+                    }
+                }
+                (watch.tell)(visible(&desk));
             }
             _ => {}
         }
