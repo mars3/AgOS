@@ -38,10 +38,21 @@ pub struct Server {
     pub tools: Vec<String>,
 }
 
+/// Сколько слов прошло через модель. Считается в токенах, как в счёте сервиса.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spent {
+    /// Как в [`Agent::model`].
+    pub model: String,
+    pub today: u64,
+    /// Сегодня и шесть дней до него.
+    pub week: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
     Agents,
+    Spent,
     /// Новый ключ. Ответ: какие модели он открывает.
     Connect { vendor: String, key: String },
     /// Сервис, которого нет в списке, с адресом вида OpenAI.
@@ -62,6 +73,7 @@ pub enum Reply {
     Agents(Vec<Agent>),
     Models { link: String, models: Vec<String> },
     Servers(Vec<Server>),
+    Spent(Vec<Spent>),
     /// Объяснение для человека.
     Error(String),
 }

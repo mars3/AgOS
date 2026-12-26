@@ -29,6 +29,7 @@ const EDITABLE: u32 = 7;
 const ENABLED: u32 = 8;
 const FOCUSABLE: u32 = 11;
 const FOCUSED: u32 = 12;
+const MULTI_LINE: u32 = 17;
 const SENSITIVE: u32 = 24;
 const SHOWING: u32 = 25;
 const LINK: u32 = 88;
@@ -38,6 +39,7 @@ const MENU: u32 = 33;
 const ADDRESS: u32 = 11;
 const PASSWORD: u32 = 40;
 const PAGE: u32 = 95;
+const HEADING: u32 = 83;
 /// Флажок, меню и его пункты, вкладка, кнопка, переключатель, список, ссылка, кнопка с меню.
 const PRESSED: &[u32] = &[7, 8, 11, MENU, 35, TAB, 43, 44, 45, 62, LINK, 129, 130];
 
@@ -63,6 +65,9 @@ struct Last {
     listed: (String, Vec<Found>),
     /// Поле, куда писали последним.
     field: Option<Place>,
+    /// Где стоял курсор до Ctrl+F и строка поиска, которую уже находили.
+    marked: Option<Place>,
+    sought: Option<Place>,
 }
 
 static LAST: Mutex<Option<Last>> = Mutex::new(None);
@@ -194,6 +199,35 @@ impl App {
         Ok(self.see(PRESSED, SHOWING, page)?.into_iter().map(|f| f.0).filter(|f| !f.name.is_empty() && actions(f) > 0).collect())
     }
 
+    fn pages(&self) -> Vec<Place> {
+        self.frames().unwrap_or_default().iter().flat_map(|f| self.matches(f, &[PAGE], SHOWING).unwrap_or_default()).collect()
+    }
+
+    /// «Открой первый результат»: на страницах с найденным, в новостях и у роликов это заголовки-ссылки.
+    fn result(&self, n: usize) -> Res<Found> {
+        let link = |place: Place| (self.role(&place).ok()? == LINK).then_some(place);
+        let of = |heading: &Place| {
+            // Ссылка бывает и внутри заголовка, и вокруг него.
+            let parent: Option<Place> = self.at(heading, "org.a11y.atspi.Accessible").ok()?.get_property("Parent").ok();
+            parent.and_then(link).or_else(|| self.walk(heading, |r, _| r == LINK).into_iter().next())
+        };
+        let titles = || {
+            let mut found: Vec<Found> = vec![];
+            for heading in self.pages().iter().flat_map(|p| self.matches(p, &[HEADING], SHOWING).unwrap_or_default()) {
+                let Some(place) = of(&heading) else { continue };
+                let name = self.name(&place).unwrap_or_default();
+                if !name.is_empty() && !found.iter().any(|f| f.place == place) {
+                    found.push(Found { place, role: LINK, name });
+                }
+                if found.len() >= n {
+                    break;
+                }
+            }
+            Ok(found)
+        };
+        steady(titles, |all| all.len() >= n)?.into_iter().nth(n.wrapping_sub(1)).ok_or_else(|| "Не вижу здесь столько результатов. Спросите: «Что можно нажать?»".into())
+    }
+
     /// Показать службе инструментов номер вместо пути.
     fn keep(self, f: Found) -> String {
         last(|l| {
@@ -260,6 +294,14 @@ fn lines(all: &[Found]) -> String {
     lines.join("; ")
 }
 
+/// Как это могут назвать: у кнопки ролика на разных языках разные имена. Берём первое, которое нашлось.
+fn variant<'a>(all: &[Found], said: &'a str) -> &'a str {
+    if !said.contains('|') {
+        return said;
+    }
+    said.split('|').find(|name| all.iter().any(|f| fit(&f.name, name).is_some())).unwrap_or("")
+}
+
 fn choose(app: &App, all: Vec<Found>, said: &str) -> Res<Found> {
     if let Some(n) = said.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()) {
         return last(|l| if l.listed.0 == app.id { l.listed.1.get(n.wrapping_sub(1)).filter(|_| n <= SHOWN).cloned() } else { None }).ok_or_else(|| "Под этим номером ничего нет. Спросите: «Что можно нажать?»".into());
@@ -277,8 +319,17 @@ fn choose(app: &App, all: Vec<Found>, said: &str) -> Res<Found> {
 /// Номер, вид (`go` или `press`) и название того, что будет нажато.
 pub fn find(said: &str) -> Res<String> {
     let app = App::front()?;
-    let all = if said.starts_with('#') { vec![] } else { app.pressed(false, |all| all.iter().any(|f| fit(&f.name, said).is_some()))? };
-    let f = choose(&app, all, said)?;
+    let f = if let Some(n) = said.strip_prefix('@').and_then(|n| n.parse().ok()) {
+        app.result(n)?
+    } else {
+        let all = if said.starts_with('#') { vec![] } else { app.pressed(false, |all| said.split('|').any(|s| all.iter().any(|f| fit(&f.name, s).is_some())))? };
+        let one = variant(&all, said);
+        if one.is_empty() {
+            return Err("Не вижу здесь такой кнопки. Спросите: «Что можно нажать?»".into());
+        }
+        let said = one;
+        choose(&app, all, said)?
+    };
     let kind = if [LINK, TAB, MENU].contains(&f.role) { "go" } else { "press" };
     let name = f.name.clone();
     Ok(format!("{}\t{kind}\t{name}", app.keep(f)))
@@ -392,6 +443,13 @@ pub fn press(id: &str) -> Res<String> {
     if done { Ok(f.name) } else { Err("Приложение не дало это нажать".into()) }
 }
 
+/// Ставит курсор на найденное, ничего не нажимая.
+pub fn focus(id: &str) -> Res<String> {
+    let (app, f) = kept(id)?;
+    let _ = app.at(&f.place, "org.a11y.atspi.Component").and_then(|p| p.call::<_, _, bool>("GrabFocus", &()));
+    if soon(|| app.state(&f.place).is_ok_and(|s| has(s, FOCUSED))) { Ok(f.name) } else { Err("Приложение не дало это выбрать".into()) }
+}
+
 /// Что здесь можно нажать.
 pub fn look() -> Res<String> {
     let app = App::front()?;
@@ -446,6 +504,57 @@ fn soon(done: impl Fn() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(100));
         done()
     })
+}
+
+/// Имя сайта, который открыт в браузере перед человеком.
+pub fn site() -> Option<String> {
+    let app = App::front().ok().filter(|a| a.id == "agos-browser")?;
+    let page = app.pages().into_iter().next()?;
+    let url: String = app.at(&page, "org.a11y.atspi.Document").ok()?.call("GetAttributeValue", &("DocURL",)).ok()?;
+    let host = url.strip_prefix("https://")?.split(['/', '?', '#', ':']).next()?;
+    (host.len() < 254 && host.chars().all(|c| c.is_alphanumeric() || ".-".contains(c))).then(|| host.to_lowercase())
+}
+
+impl App {
+    fn cursor(&self) -> Option<(Found, u64)> {
+        self.see(&[], EDITABLE, false).ok()?.into_iter().find(|(_, s)| has(*s, FOCUSED))
+    }
+}
+
+/// Перед Ctrl+F: запоминает, где курсор стоит сейчас.
+pub fn mark() -> Res<String> {
+    let place = App::front()?.cursor().map(|c| c.0.place);
+    last(|l| l.marked = place);
+    Ok(String::new())
+}
+
+/// Слова для строки поиска, которую программа только что открыла по Ctrl+F. Прошлые слова заменяются,
+/// поэтому это должна быть именно она: одна строка, и до Ctrl+F курсор стоял не в ней.
+/// Иначе программа поиск не открыла, а курсор остался в тексте человека.
+pub fn seek(text: &str) -> Res<String> {
+    let app = App::front()?;
+    let (marked, sought) = last(|l| (l.marked.take(), l.sought.clone()));
+    let line = || app.cursor().filter(|(f, s)| f.role != PASSWORD && !has(*s, MULTI_LINE) && (Some(&f.place) != marked.as_ref() || Some(&f.place) == sought.as_ref())).map(|c| c.0);
+    let until = Instant::now() + PATIENCE;
+    let f = loop {
+        match line() {
+            Some(f) => break f,
+            None if Instant::now() > until => return Err("Эта программа не дала искать внутри".into()),
+            None => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    last(|l| l.sought = Some(f.place.clone()));
+    let now = || -> zbus::Result<String> { app.at(&f.place, "org.a11y.atspi.Text")?.call("GetText", &(0i32, -1i32)) };
+    let work = || -> zbus::Result<bool> {
+        let part = app.at(&f.place, "org.a11y.atspi.EditableText")?;
+        // Браузер сам выделяет прошлые слова и пишет вместо них, остальным помогаем.
+        if app.id != "agos-browser" {
+            let _ = part.call::<_, _, bool>("DeleteText", &(0i32, now()?.chars().count() as i32));
+        }
+        let _: bool = part.call("InsertText", &(0i32, text, text.len() as i32))?;
+        Ok(soon(|| now().is_ok_and(|t| t.trim() == text)))
+    };
+    if work().unwrap_or(false) { Ok(String::new()) } else { Err("Эта программа не дала искать внутри".into()) }
 }
 
 /// Только добавляет в конец: написанное человеком не стирается.

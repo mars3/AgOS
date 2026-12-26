@@ -17,5 +17,6 @@ start_pre() {
 	# Нет модели или мало памяти: система работает дальше без ИИ.
 	/usr/libexec/agos-llm --check || return 1
 	# Журнал движка только с этого запуска. Вопросов и ответов в нём нет.
+	checkpath -d -m 0755 /run/agos
 	: > /var/log/agos-llm.log
 }

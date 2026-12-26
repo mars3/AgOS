@@ -4,17 +4,23 @@
 //! - `agos-llm` запускает `llama-server` с весами модели, говорит с ним только `agos-agent`;
 //! - `agos-agent` принимает вопрос человека и отдаёт ответ текстом.
 //!
+//! Третий, `agos-models`, скачивает модель сильнее встроенной, если человек её выбрал (ADR 0032).
+//! Только у него есть сеть, а вопросов и ответов он не видит.
+//!
 //! Сама модель ничего не делает. Просьбу о действии `agos-agent` передаёт брокеру прав,
 //! тот решает по правилам и спрашивает человека (ADR 0021). Ищет в интернете отдельная
 //! служба `agos-search`, просьба к ней идёт той же дорогой (ADR 0025).
 
+pub mod aside;
 pub mod instant;
 pub mod llm;
+pub mod local;
 pub mod mcp;
 pub mod model;
 pub mod openai;
 pub mod search;
 pub mod outside;
+pub mod rules;
 pub mod service;
 pub mod settings;
 pub mod skills;

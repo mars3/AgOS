@@ -1,11 +1,12 @@
 //! Разговор экрана с `agos-agent`. Одно соединение, один запрос.
 //!
 //! Запрос: первая строка `status`, `ask`, `find`, `settings` или `set`, дальше текст, затем конец записи.
-//! `ask` несёт вопрос, `find` вопрос, ответ на который надо искать в интернете,
+//! `ask` несёт вопрос, после него через пробел может стоять `app_id` окна, которое видит человек:
+//! «найди» в открытом браузере и на домашнем экране значит разное. `find` вопрос, ответ на который надо искать в интернете,
 //! `set` одну настройку вида `short=0` или `web=1`.
 //! Ответ: строка состояния. На всё, кроме `status`, после `ready` идёт текст по мере готовности
 //! и нулевой байт. Нет нулевого байта, значит ответ оборвался. На `settings` и `set` это текст
-//! вида `short=1 web=1`, и отвечают они, даже когда модели нет.
+//! вида `short=1 web=1 voice=1`, и отвечают они, даже когда модели нет.
 
 use std::io::{self, BufRead, BufReader, Error, ErrorKind, Read, Write};
 use std::net::Shutdown;
@@ -50,7 +51,8 @@ impl State {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
     Status,
-    Ask(String),
+    /// Вопрос и окно перед человеком, если оно известно.
+    Ask(String, String),
     Find(String),
     Settings,
     Set(String),
@@ -71,13 +73,17 @@ pub fn read_request(r: &mut impl Read) -> io::Result<Request> {
     }
     let text = String::from_utf8(raw).map_err(|_| bad("не UTF-8"))?;
     let (verb, rest) = text.split_once('\n').unwrap_or((&text, ""));
+    let (verb, front) = verb.split_once(' ').unwrap_or((verb, ""));
+    if front.len() > 64 || !front.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+        return Err(bad("неизвестный запрос"));
+    }
     match verb {
         "status" => Ok(Request::Status),
         "settings" => Ok(Request::Settings),
         "set" => Ok(Request::Set(rest.trim().to_string())),
         "ask" | "find" if rest.trim().is_empty() => Err(bad("пустой вопрос")),
         "ask" | "find" if rest.chars().count() > MAX_QUESTION => Ok(Request::TooLong),
-        "ask" => Ok(Request::Ask(rest.trim().to_string())),
+        "ask" => Ok(Request::Ask(rest.trim().to_string(), front.to_string())),
         "find" => Ok(Request::Find(rest.trim().to_string())),
         _ => Err(bad("неизвестный запрос")),
     }
@@ -140,14 +146,16 @@ mod tests {
     fn requests() {
         assert_eq!(read("status"), Some(Request::Status));
         assert_eq!(read("status\n"), Some(Request::Status));
-        assert_eq!(read("ask\nПривет,\nкто ты?\n"), Some(Request::Ask("Привет,\nкто ты?".into())));
+        assert_eq!(read("ask\nПривет,\nкто ты?\n"), Some(Request::Ask("Привет,\nкто ты?".into(), String::new())));
+        assert_eq!(read("ask agos-browser\nНайди плов"), Some(Request::Ask("Найди плов".into(), "agos-browser".into())));
+        assert_eq!(read("ask a/b\nНайди плов"), None);
         assert_eq!(read("find\nКурс"), Some(Request::Find("Курс".into())));
         assert_eq!(read("settings\n"), Some(Request::Settings));
         assert_eq!(read("set\nweb=0\n"), Some(Request::Set("web=0".into())));
         assert_eq!(read("ask\n  \n"), None);
         assert_eq!(read("find\n"), None);
         assert_eq!(read("rm\n/"), None);
-        assert!(matches!(read(&format!("ask\n{}", "я".repeat(MAX_QUESTION))), Some(Request::Ask(_))));
+        assert!(matches!(read(&format!("ask\n{}", "я".repeat(MAX_QUESTION))), Some(Request::Ask(..))));
         assert_eq!(read(&format!("ask\n{}", "я".repeat(MAX_QUESTION + 1))), Some(Request::TooLong));
         assert_eq!(read(&format!("ask\n{}", "я".repeat(MAX_QUESTION * 9))), Some(Request::TooLong));
     }

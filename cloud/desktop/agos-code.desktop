@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ИИ в своём окне
+Exec=/usr/bin/agos-agents
+Terminal=false
+NoDisplay=true
+StartupWMClass=agos-code
+X-AgOS-Icon=agents

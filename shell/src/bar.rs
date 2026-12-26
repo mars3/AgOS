@@ -3,6 +3,7 @@
 use crate::blocking;
 use crate::net;
 use crate::system::{self, Battery, Clock};
+use agos_shell::agents::{self, Show};
 use agos_shell::apps::{self, App};
 use agos_shell::ui::{self, ACCENT, ICON, MUTED, SMALL, TEXT, TOUCH};
 use agos_shell::windows::{self, Window};
@@ -23,6 +24,10 @@ enum Message {
     Windows(Vec<Window>),
     Home,
     Talk,
+    Agents,
+    AskMain,
+    /// Упавшая программа и надо ли ещё звать в панель агентов.
+    Trouble(Option<String>, bool),
     Show(Window),
     Close(Window),
 }
@@ -33,6 +38,10 @@ struct Bar {
     windows: Vec<Window>,
     now: (Option<Clock>, Option<Battery>),
     link: Option<&'static str>,
+    /// Программа, о сбое которой человек ещё не знает.
+    crashed: Option<String>,
+    /// Панель агентов ещё ни разу не открывали.
+    invite: bool,
 }
 
 fn now() -> Task<Message> {
@@ -54,7 +63,7 @@ impl Bar {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Tick => return now(),
+            Message::Tick => return Task::batch([now(), blocking(|| (agents::crashes().into_iter().next().map(|c| c.program), !agents::invited()), |(c, i)| Message::Trouble(c, i))]),
             Message::NetTick => return blocking(net::link, Message::Link),
             Message::Now(n) => self.now = n,
             Message::Link(l) => self.link = l,
@@ -65,6 +74,9 @@ impl Bar {
             Message::Talk => {
                 crate::assist::call();
             }
+            Message::Agents => panel(),
+            Message::AskMain => Show::Ask("main".into()).open(),
+            Message::Trouble(crashed, invite) => (self.crashed, self.invite) = (crashed, invite),
             Message::Show(w) => {
                 windows::show(|o| o.id == w.id);
             }
@@ -92,7 +104,15 @@ impl Bar {
         }
         state = state.push(text(self.now.0.map_or("--:--".into(), Clock::time)).size(ui::BODY).font(ui::MEDIUM).color(TEXT));
         let talk = tab(false, row![ui::icon("mic", ICON, ACCENT)], 14.0, Message::Talk);
-        let line = row![home, container(tabs).width(Length::Fill).clip(true), talk, state].spacing(4).align_y(Alignment::Center).height(Length::Fill).padding(Padding::ZERO.right(18));
+        let mut agents = row![ui::icon("agents", ICON, if self.crashed.is_some() { ui::RED } else { ACCENT })].spacing(8);
+        if let Some(name) = &self.crashed {
+            agents = agents.push(text(format!("Сбой: {}", shorten(name))).size(SMALL).font(ui::MEDIUM).color(ui::RED));
+        } else if self.invite {
+            agents = agents.push(text("Настройте ИИ").size(SMALL).font(ui::MEDIUM).color(ACCENT));
+        }
+        // Щелчок открывает панель, правая кнопка сразу зовёт главного агента.
+        let agents = mouse_area(tab(false, agents, 14.0, Message::Agents)).on_right_press(Message::AskMain);
+        let line = row![home, container(tabs).width(Length::Fill).clip(true), agents, talk, state].spacing(4).align_y(Alignment::Center).height(Length::Fill).padding(Padding::ZERO.right(18));
         column![line, container(Space::new()).width(Length::Fill).height(1).style(|_| container::background(ui::EDGE))].into()
     }
 
@@ -112,6 +132,13 @@ impl Bar {
         let label = container(text(shorten(name)).size(SMALL).font(ui::MEDIUM).color(if w.active { TEXT } else { MUTED }).wrapping(text::Wrapping::None)).padding(Padding::ZERO.left(10));
         let inner = row![ui::icon(app.map_or("grid", |a| a.icon.as_str()), ICON, color), label, close].align_y(Alignment::Center);
         tab(w.active, inner, 4.0, Message::Show(w.clone())).into()
+    }
+}
+
+fn panel() {
+    let Ok(me) = std::env::current_exe() else { return };
+    if let Ok(mut c) = std::process::Command::new(me).arg("agents").spawn() {
+        std::thread::spawn(move || c.wait());
     }
 }
 
