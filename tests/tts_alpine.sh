@@ -15,7 +15,8 @@ if ! echo "$MODEL_SHA  $CACHE/$MODEL" | sha256sum -c --quiet 2>/dev/null; then
 fi
 voice=$(tts/voice.sh "$CACHE")
 python3 -m venv "$CACHE/v" && "$CACHE/v/bin/pip" install -q piper-tts==1.9.2 && mkdir -p "$CACHE/ref"
-"$CACHE/v/bin/python" tests/tmp_ref.py "$voice/ru.onnx" "$CACHE/ref"
+for n in dmitri natasha; do sed "s/^VOICE=.*/VOICE=$n/" tts/voice.sh > /tmp/voice.sh; bash /tmp/voice.sh "$CACHE"; done
+"$CACHE/v/bin/python" tests/tmp_ref.py "$CACHE/ref" "$CACHE"/voice-{denis,dmitri,natasha}
 
 # SYS_ADMIN нужен службам, чтобы уйти из сети, как на настоящей системе.
 docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
@@ -66,11 +67,6 @@ one() {
 	echo "$3" > $dir/$1.txt
 	echo "$1: готово за $took мс, звука $(($(stat -c %s $dir/$1.raw) / 32)) мс"
 }
-for n in 0 1 2; do
-	one ru1lib$n 'Открываю журнал за сегодня.' 'Открываю журнал за сегодня.'
-	one ru2lib$n 'Готово, громкость стала тише.' 'Готово, громкость стала тише.'
-	one ru3lib$n 'Сегодня в Алматы солнечно и без ветра.' 'Сегодня в Алматы солнечно и без ветра.'
-done
 cp /cache/ref/* $dir/
 grep VmHWM /proc/$pid/status
 

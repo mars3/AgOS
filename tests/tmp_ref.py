@@ -1,21 +1,17 @@
-# ВРЕМЕННО: те же фразы тем же голосом через Python.
+# ВРЕМЕННО: какой голос разборчивее.
 import subprocess, sys, wave
 from pathlib import Path
-import onnxruntime as ort
-from piper_tts import PiperVoice
-model, out = sys.argv[1], Path(sys.argv[2]); out.mkdir(parents=True, exist_ok=True)
-T = ["Открываю журнал за сегодня.", "Готово, громкость стала тише.", "Сегодня в Алматы солнечно и без ветра."]
-v = PiperVoice.load(model)
-o = ort.SessionOptions(); o.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
-basic = ort.InferenceSession(model, o, providers=["CPUExecutionProvider"])
-full = v.session
-print("ВЕРСИЯ onnxruntime", ort.__version__, "конфиг", v.config)
-for i, t in enumerate(T, 1):
-    for p in v.phonemize(t): print("ID python", i, *v.phonemes_to_ids(p))
-    for name, s in (("full", full), ("basic", basic)):
-        v.session = s
-        for n in range(3):
-            f = out / f"ru{i}{name}{n}"
-            with wave.open("/tmp/r.wav", "wb") as w: v.synthesize_wav(t, w)
-            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", "/tmp/r.wav", "-ar", "16000", "-ac", "1", "-f", "s16le", f"{f}.raw"], check=True)
-            Path(f"{f}.txt").write_text(t)
+from piper_tts import PiperVoice, SynthesisConfig
+out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+T = ["Открываю журнал за сегодня.", "Готово, громкость стала тише.", "Сегодня в Алматы солнечно и без ветра.",
+     "Не получилось открыть страницу, проверьте подключение к интернету.", "Будильник зазвонит завтра утром.", "Я нашел три сайта на эту тему."]
+for d in sys.argv[2:]:
+    name = d.rsplit("-", 1)[1]
+    v = PiperVoice.load(d + "/ru.onnx")
+    for mode, n, c in (("a", 2, None), ("b", 1, SynthesisConfig(noise_scale=0.0, noise_w_scale=0.0)), ("c", 1, SynthesisConfig(length_scale=1.15))):
+        for i, t in enumerate(T):
+            for k in range(n):
+                f = out / f"{name}-{mode}-{i}-{k}"
+                with wave.open("/tmp/r.wav", "wb") as w: v.synthesize_wav(t, w, syn_config=c)
+                subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", "/tmp/r.wav", "-ar", "16000", "-ac", "1", "-f", "s16le", f"{f}.raw"], check=True)
+                Path(f"{f}.txt").write_text(t)
