@@ -91,6 +91,8 @@ struct App {
     ctrl: Option<Instant>,
     /// Диктовка отменена: клавишу нажали коротко (`true`, нужен разговор) или ради сочетания.
     dropped: Option<bool>,
+    /// Коротко нажали, пока разбиралась прошлая фраза: разговор начнётся сразу после неё.
+    next: bool,
     voice_note: Option<&'static str>,
     ai: ai::State,
     settings: Option<ai::Settings>,
@@ -137,6 +139,7 @@ impl App {
             listening: false,
             ctrl: None,
             dropped: None,
+            next: false,
             voice_note: None,
             ai: ai::State::Loading,
             settings: None,
@@ -293,7 +296,9 @@ impl App {
             }
             Message::Combo => {
                 self.ctrl = None;
-                self.dropped = Some(false);
+                self.next = false;
+                // Уже сказанную фразу сочетание не отменяет.
+                self.dropped = self.talk.as_ref().is_some_and(|t| !t.released).then_some(false);
                 if let Some(talk) = self.talk.as_mut().filter(|t| !t.released) {
                     talk.cancel();
                     self.listening = false;
@@ -306,7 +311,7 @@ impl App {
                     let tap = self.ctrl.take().is_some_and(|t| t.elapsed() < voice::TAP);
                     match &self.talk {
                         // Прошлая фраза ещё разбирается, микрофон освободится сам.
-                        Some(talk) if talk.released => {}
+                        Some(talk) if talk.released => self.next |= tap,
                         Some(_) => self.dropped = tap.then_some(true),
                         None if tap => return self.converse(),
                         None => {}
@@ -327,9 +332,11 @@ impl App {
             Message::Voice(end) => {
                 self.talk = None;
                 self.listening = false;
+                let next = std::mem::take(&mut self.next);
                 match (end, self.dropped.take()) {
                     (_, Some(false)) => {}
                     (Answer::Cancelled | Answer::Nothing(_), Some(true)) => return self.converse(),
+                    (end, _) if next => return Task::batch([self.dictated(end), self.converse()]),
                     (end, _) => return self.dictated(end),
                 }
             }

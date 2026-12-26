@@ -15,6 +15,8 @@ const STEP: Duration = Duration::from_millis(50);
 const NOTICE: u64 = 64;
 /// Столько тишины значит, что программа открылась.
 const QUIET: Duration = Duration::from_millis(700);
+/// Модель, которая столько не читала диск, никому не мешает: она думает или разбирает речь, и стоять ей незачем.
+const EAGER: Duration = Duration::from_millis(500);
 /// Модель, которая столько не читает диск, уже загружена.
 const LOADED: Duration = Duration::from_secs(15);
 /// Дольше модель подряд не стоит: ИИ тоже нужен.
@@ -34,12 +36,13 @@ impl Turn {
     }
 
     /// `sectors`: сколько прочитано из копии системы за шаг. `Some(true)`: остановить, `Some(false)`: продолжить.
-    fn step(&mut self, sectors: u64, now: Instant) -> Option<bool> {
+    /// `eager`: модель сама сейчас читает диск. Остановить ту, что уже прочитана, значило бы оборвать ответ человеку.
+    fn step(&mut self, sectors: u64, eager: bool, now: Instant) -> Option<bool> {
         if sectors >= NOTICE {
             self.busy = now;
         }
         match self.paused {
-            None if sectors >= NOTICE && now >= self.until => {
+            None if eager && sectors >= NOTICE && now >= self.until => {
                 self.paused = Some(now);
                 Some(true)
             }
@@ -93,7 +96,7 @@ pub fn watch(pid: u32) {
         let now = Instant::now();
         before = system();
         let sectors = before.unwrap_or(last).saturating_sub(last);
-        if let Some(pause) = turn.step(sectors, now) {
+        if let Some(pause) = turn.step(sectors, now - reading < EAGER, now) {
             send(if pause { libc::SIGSTOP } else { libc::SIGCONT });
         }
         let total = model();
@@ -116,13 +119,13 @@ mod tests {
         let t = Instant::now();
         let at = |ms| t + Duration::from_millis(ms);
         let mut turn = Turn::new(t);
-        assert_eq!(turn.step(10, at(50)), None);
-        assert_eq!(turn.step(5000, at(100)), Some(true));
-        assert_eq!(turn.step(0, at(500)), None);
-        assert_eq!(turn.step(300, at(600)), None);
-        assert_eq!(turn.step(0, at(1200)), None);
-        assert_eq!(turn.step(0, at(1300)), Some(false));
-        assert_eq!(turn.step(900, at(1400)), Some(true));
+        assert_eq!(turn.step(10, true, at(50)), None);
+        assert_eq!(turn.step(5000, true, at(100)), Some(true));
+        assert_eq!(turn.step(0, true, at(500)), None);
+        assert_eq!(turn.step(300, true, at(600)), None);
+        assert_eq!(turn.step(0, true, at(1200)), None);
+        assert_eq!(turn.step(0, true, at(1300)), Some(false));
+        assert_eq!(turn.step(900, true, at(1400)), Some(true));
     }
 
     #[test]
@@ -130,10 +133,18 @@ mod tests {
         let t = Instant::now();
         let at = |s| t + Duration::from_secs(s);
         let mut turn = Turn::new(t);
-        assert_eq!(turn.step(900, at(1)), Some(true));
-        assert_eq!(turn.step(900, at(40)), None);
-        assert_eq!(turn.step(900, at(46)), Some(false));
-        assert_eq!(turn.step(900, at(60)), None);
-        assert_eq!(turn.step(900, at(92)), Some(true));
+        assert_eq!(turn.step(900, true, at(1)), Some(true));
+        assert_eq!(turn.step(900, true, at(40)), None);
+        assert_eq!(turn.step(900, true, at(46)), Some(false));
+        assert_eq!(turn.step(900, true, at(60)), None);
+        assert_eq!(turn.step(900, true, at(92)), Some(true));
+    }
+
+    #[test]
+    fn loaded_model_is_left_alone() {
+        let t = Instant::now();
+        let mut turn = Turn::new(t);
+        assert_eq!(turn.step(5000, false, t + Duration::from_millis(50)), None);
+        assert_eq!(turn.step(5000, true, t + Duration::from_millis(100)), Some(true));
     }
 }

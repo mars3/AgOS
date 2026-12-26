@@ -297,7 +297,10 @@ def dictation(vm: Machine) -> None:
     # Короткое нажатие начинает разговор, второе его заканчивает.
     vm.monitor("sendkey ctrl_r")
     time.sleep(2)
-    assert vm.run("pidof arecord")[0] == 0, "короткое нажатие не начало разговор"
+    if vm.run("pidof arecord")[0]:
+        vm.monitor("screendump /work/answer.ppm")
+        print(vm.run("cut -d' ' -f1 /proc/uptime; ps -o pid,stat,args | grep -E 'agos-|llama'; cat /var/log/agos-warm.log")[1])
+        raise AssertionError("короткое нажатие не начало разговор")
     vm.monitor("sendkey ctrl_r")
     time.sleep(2)
     vm.refused("pidof arecord")
