@@ -8,7 +8,7 @@
 - OQ-2. В пакете только `systemd-bootx64.efi`, stub для UKI нет. Образ M1 грузит vmlinuz и initramfs. Нужен ли UKI другим путём — вопрос M3, не дыра в фактах.
 - OQ-4. Прототип 0.3 не используется. Так решил человек. Оболочка M5 пишется заново (ADR 0010).
 - OQ-5. В `linux-lts` 7.3.11-r0 и squashfs, и erofs собраны модулями. Формат слота по-прежнему squashfs, замера нет (ADR 0003).
-- OQ-6. Имена пакетов Mesa 26.3.2-r0: `mesa`, `mesa-dri-gallium` (в нём `iris_dri.so`, `radeonsi_dri.so`, `nouveau_dri.so`, `virtio_gpu_dri.so`), `mesa-vulkan-intel`, `mesa-vulkan-ati`, `mesa-vulkan-nouveau`, `mesa-vulkan-swrast`, `mesa-vulkan-virtio`. NVIDIA проприетарно не цель этапа 1. В образе M1 этих пакетов нет: консоли они не нужны.
+- OQ-6. Имена пакетов Mesa 26.3.2-r0: `mesa`, `mesa-dri-gallium` (в нём `iris_dri.so`, `radeonsi_dri.so`, `nouveau_dri.so`, `virtio_gpu_dri.so`), `mesa-vulkan-intel`, `mesa-vulkan-ati`, `mesa-vulkan-nouveau`, `mesa-vulkan-swrast`, `mesa-vulkan-virtio`. NVIDIA: закрытый драйвер с возвратом на nouveau, ADR 0040. В образе M1 этих пакетов нет: консоли они не нужны.
 
 ## Закрыто на M3
 
