@@ -99,10 +99,10 @@ def make_other_disk() -> None:
 
 
 class Machine:
-    def __init__(self, title: str) -> None:
+    def __init__(self, title: str, **settings: str) -> None:
         print(f"m2-boot: {title}", flush=True)
         MONITOR.unlink(missing_ok=True)
-        env = os.environ | {"AGOS_USB": "1", "AGOS_MONITOR": "1", "AGOS_OTHER_DISK": str(OTHER)}
+        env = os.environ | {"AGOS_USB": "1", "AGOS_MONITOR": "1", "AGOS_OTHER_DISK": str(OTHER)} | settings
         self.proc = subprocess.Popen(
             ["build/run.sh"], cwd=ROOT, env=env, start_new_session=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -338,8 +338,9 @@ def assistant(vm: Machine) -> None:
     vm.monitor("sendkey ret")
     time.sleep(4)
     print("во время ответа на экран:", vm.run(ask.format("Ты тут?"))[1])
-    time.sleep(25)
+    # Полоска с ответом сама уходит через несколько секунд, поэтому снимок сразу.
     vm.monitor("screendump /work/answer.ppm")
+    time.sleep(25)
 
 
 NOTES = "find /home/agos/Заметки -maxdepth 1 -name '*.txt'"
@@ -640,15 +641,40 @@ def openers(vm: Machine) -> None:
     vm.ok("pkill -f 'agos-genoffice/agos-office --ozone'")
 
 
+def speech(vm: Machine) -> None:
+    """ADR 0034: ответ слышно на звуковой карте, и диктовка разбирает в нём слова."""
+    status = vm.ok("grep -E '^(Uid|CapEff|VmRSS)' /proc/$(pidof agos-tts)/status")
+    print(status)
+    assert "CapEff:\t0000000000000000" in status and "Uid:\t0" not in status, "у озвучки остались права"
+    vm.ok("[ $(grep -c : /proc/$(pidof agos-tts)/net/dev) = 1 ]")
+    phrase = "Покажи журнал за сегодня. " * 3
+    vm.run(f"(su -s /bin/sh agos -c 'agos-shell say \"{phrase}\"' &)")
+    vm.ok("for i in $(seq 50); do pidof aplay && break; sleep 0.1; done; pidof aplay")
+    vm.ok("arecord -q -D plughw:Loopback,1 -d 4 -f S16_LE -r 48000 -c 1 /tmp/speech.wav")
+    vm.ok("for i in $(seq 100); do pidof aplay || break; sleep 0.1; done")
+    vm.refused("pidof aplay")
+    # Записанное с карты слушает настоящая диктовка, тем же путём, что и в dictation().
+    heard = vm.run("(sh /tmp/say &); su -s /bin/sh agos /tmp/try")[1]
+    print(heard)
+    assert "журнал" in heard.lower(), f"озвучка неразборчива:\n{heard}"
+    vm.ok("su -s /bin/sh agos -c 'agos-ask --set voice=0'")
+    vm.refused("su -s /bin/sh agos -c 'agos-shell say Проверка'")
+    vm.ok("su -s /bin/sh agos -c 'agos-ask --set voice=1'")
+
+
 def hands(vm: Machine) -> None:
     """ADR 0026: ИИ открывает приложения, листает страницу и ставит будильник."""
     # Enter, Esc, пробела, Super и мыши у ИИ нет: ответить на вопрос о правах нечем.
     bits = vm.ok("grep -A 9 'agos-keys' /proc/bus/input/devices | grep '^B: KEY='").strip().splitlines()[-1].split("=")[1].split()
     keys = {64 * i + b for i, word in enumerate(reversed(bits)) for b in range(64) if int(word, 16) >> b & 1}
-    assert keys == {11, 12, 13, 15, 19, 20, 29, 42, 56, 102, 104, 105, 106, 107, 109}, f"лишние клавиши у ИИ: {keys}"
+    assert keys == {11, 12, 13, 15, 17, 19, 20, 29, 30, 31, 33, 34, 37, 42, 44, 45, 46, 47, 56, 102, 104, 105, 106, 107, 109}, f"лишние клавиши у ИИ: {keys}"
 
     def ask(words: str) -> str:
         return vm.run(f"su -s /bin/sh agos -c \"agos-ask '{words}'\"", 60)[1]
+
+    def inside(words: str) -> str:
+        """Как голосом, когда перед человеком браузер."""
+        return vm.run(f"su -s /bin/sh agos -c \"agos-ask --in agos-browser '{words}'\"", 60)[1]
 
     seen: list[str] = []
 
@@ -658,7 +684,8 @@ def hands(vm: Machine) -> None:
             page = "<!doctype html><meta charset=utf-8><title>Длинная страница</title><body style='height:9000px'><h1>Начало страницы</h1>" \
                 "<button onclick=\"fetch('/pressed')\">Найти</button> <button onclick=\"fetch('/deleted')\">Удалить письмо</button> <a href='#x' onclick=\"fetch('/followed')\">Новости</a> " \
                 "<input aria-label='Тема' oninput=\"fetch('/typed?'+encodeURIComponent(this.value))\">" \
-                "<p style='margin-top:900px'>Середина страницы<script>onscroll=()=>{onscroll=null;fetch('/scrolled')}</script>"
+                "<h3><a href='#r' onclick=\"fetch('/first')\">Как удалить пятно</a></h3>" \
+                "<p style='margin-top:900px'>Середина страницы<script>let n=0,t;onscroll=()=>{clearTimeout(t);t=setTimeout(()=>fetch('/scrolled'+ ++n),300)}</script>"
             self.send_response(200)
             self.end_headers()
             self.wfile.write(page.encode())
@@ -715,9 +742,24 @@ def hands(vm: Machine) -> None:
         said = request(vm, delete, "ctrl-ret")
         assert "Готово. Нажато" in said, said
         wait_for("/deleted", 10)
+        # «Удалить» в заголовке найденной статьи это не кнопка: вопроса нет.
+        said = inside("Открой первый результат")
+        assert "Готово. Нажато" in said, said
+        wait_for("/first", 10)
+        # Поиск в открытом браузере встаёт новой вкладкой, а не ответом ИИ.
+        said = inside("Найди рецепт плова")
+        assert "Готово. Открываю google.com" in said, said
+        time.sleep(8)
+        vm.monitor("screendump /work/search.ppm")
+        said = inside("Закрой вкладку")
+        assert "Готово. Вкладка закрыта" in said, said
+        time.sleep(3)
+        said = inside("Найди на странице середина")
+        assert "Готово. Ищу здесь" in said, said
+        wait_for("/scrolled1", 15)
         said = ask("Прокрути вниз")
         assert "Готово" in said, said
-        wait_for("/scrolled", 15)
+        wait_for("/scrolled2", 15)
         vm.monitor("screendump /work/scrolled.ppm")
     finally:
         server.shutdown()
@@ -790,6 +832,7 @@ def first_run() -> None:
         agents(vm)
         browser(vm)
         openers(vm)
+        speech(vm)
         hands(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
         vm.ok("pidof agos-shell labwc")

@@ -6,22 +6,42 @@
 
 use crate::llm::Call;
 use agos_control::apps::{self, App};
+use agos_control::sites;
 use serde_json::{Value, json};
 
 fn call(name: &str, arguments: Value) -> Call {
     Call { name: name.into(), arguments: arguments.to_string(), ..Call::default() }
 }
 
-/// Сайты, которые называют без адреса.
-const SITES: &[(&[&str], &str)] = &[
-    (&["ютуб", "ютюб", "youtube", "you tube"], "youtube.com"),
-    (&["гугл", "google"], "google.com"),
-    (&["яндекс", "yandex"], "ya.ru"),
-    (&["википедию", "википедия", "wikipedia"], "ru.wikipedia.org"),
-    (&["гитхаб", "github"], "github.com"),
-    (&["ватсап", "вацап", "whatsapp"], "web.whatsapp.com"),
-    (&["телеграм", "телеграмм", "telegram"], "web.telegram.org"),
-    (&["почту gmail", "gmail", "джимейл"], "mail.google.com"),
+const BROWSER: &str = "agos-browser";
+const PLAYER: &str = "agos-player";
+
+/// Правка в открытой программе. Имена из `control/src/keys.rs`.
+const EDITS: &[(&str, &[&str])] = &[
+    ("undo", &["отмени ввод", "отмени правку", "сотри", "сотри это", "убери текст", "undo typing"]),
+    ("redo", &["верни правку", "верни ввод", "верни текст", "redo"]),
+    ("copy", &["скопируй", "копируй", "скопируй это", "скопировать", "copy"]),
+    ("cut", &["вырежи", "вырежи это", "вырезать", "cut"]),
+    ("paste", &["вставь", "вставь текст", "вставь сюда", "вставить", "paste"]),
+    ("select_all", &["выдели все", "выдели весь текст", "выделить все", "select all"]),
+    ("save", &["сохрани", "сохрани файл", "сохрани документ", "сохранить", "save"]),
+    ("close_tab", &["закрой вкладку", "закрой эту вкладку", "закрыть вкладку", "close tab", "close the tab"]),
+    ("reopen_tab", &["верни вкладку", "верни закрытую вкладку", "открой закрытую вкладку", "reopen tab"]),
+    ("full", &["на весь экран", "во весь экран", "полный экран", "видео на весь экран", "разверни видео", "разверни на весь экран", "выйди из полного экрана", "выйди из полноэкранного режима", "сверни видео", "full screen", "fullscreen", "exit full screen"]),
+    ("find_next", &["следующее совпадение", "ищи дальше", "найди дальше", "find next"]),
+];
+
+/// Видео и музыка: что сказали, клавиша проигрывателя, название кнопки на сайтах.
+const MEDIA: &[(&[&str], &str, &str)] = &[
+    (&["пауза", "поставь на паузу", "на паузу", "останови", "останови видео", "останови музыку", "останови песню", "pause", "pause the video"], "player_pause", "пауза k|пауза|приостановить|pause k|pause"),
+    (
+        &["играй", "продолжай", "продолжи", "продолжи видео", "сними с паузы", "воспроизведи", "включи видео", "запусти видео", "play", "resume"],
+        "player_pause",
+        "смотреть k|воспроизвести|смотреть|слушать|play k|play",
+    ),
+    (&["пропусти рекламу", "пропусти", "skip ad", "skip the ad"], "", "пропустить|skip"),
+    (&["перемотай вперед", "перемотай дальше", "вперед на полминуты"], "player_ahead", ""),
+    (&["перемотай назад"], "player_behind", ""),
 ];
 
 /// Фразы целиком. Первое слово движения уходит в службу клавиш.
@@ -102,8 +122,129 @@ fn press(s: &str) -> Option<Call> {
     if what.is_empty() || keys || what.split(' ').count() > 6 { None } else { Some(call("press", json!({"name": name}))) }
 }
 
+const FIND: &[&str] = &["найди", "найдите", "найти", "поищи", "поищите", "ищи", "искать", "загугли", "погугли", "гугли", "search for", "search", "find"];
+/// «Включи на ютубе джаз»: без названия сайта это не поиск.
+const PLAY: &[&str] = &["включи", "покажи", "открой", "поставь", "запусти", "play", "show"];
+
+/// Без «мне, пожалуйста» в начале и знаков по краям.
+fn polite(s: &str) -> &str {
+    let mut s = s;
+    loop {
+        s = s.trim_matches([' ', ',', ':', '.', '«', '»', '"']);
+        let Some(rest) = ["мне", "нам", "пожалуйста", "please", "for"].iter().find_map(|w| s.strip_prefix(w).filter(|r| r.starts_with([' ', ',']))) else { return s };
+        s = rest;
+    }
+}
+
+/// Искать в браузере: где и что. Без браузера перед глазами и без названного сайта отвечает сам ИИ (ADR 0025).
+fn search(s: &str, front: &str) -> Option<Call> {
+    let at = |place: &str, text: &str| {
+        let text = polite(text);
+        (!text.is_empty()).then(|| call("search_site", json!({"where": place, "text": text})))
+    };
+    let asked = after(s, FIND);
+    let rest = asked.or_else(|| after(s, PLAY))?;
+    let rest = polite(rest);
+    let browsing = front == BROWSER;
+    if asked.is_some() && !["", "agos-shell"].contains(&front) {
+        for place in ["на этой странице", "на странице", "в этом тексте", "в тексте", "в документе", "on the page", "on this page"] {
+            if let Some(text) = after(rest, &[place]).or_else(|| rest.strip_suffix(place)?.strip_suffix(' ')) {
+                return Some(call("edit", json!({"what": "find", "text": text.trim_matches(['«', '»', '"', ' '])})));
+            }
+        }
+    }
+    let words: Vec<&str> = rest.split(' ').collect();
+    let into = |w: &str| ["на", "в", "во", "по", "on", "in"].contains(&w);
+    // Где искать, говорят в начале или в конце: «на ютубе котиков», «котиков на ютубе».
+    let start = into(words[0]).then(|| (2..words.len().min(4)).rev().map(|n| (words[1..n].join(" "), words[n..].join(" ")))).into_iter().flatten();
+    let end = (1..words.len()).rev().filter(|i| into(words[*i]) && words.len() - i <= 3).map(|i| (words[i + 1..].join(" "), words[..i].join(" ")));
+    for (place, text) in start.chain(end) {
+        let place = place.trim_matches([',', '.', ':']);
+        let place = after(place, &["сайте"]).unwrap_or(place);
+        if let Some(site) = sites::named(place) {
+            return at(site.host, &text);
+        }
+        if asked.is_some() && place == "браузере" || browsing && ["интернете", "интернету", "сети", "the internet"].contains(&place) {
+            return at("web", &text);
+        }
+        if browsing && ["этом сайте", "сайте", "сайту", "этому сайту"].contains(&place) {
+            return at("only here", &text);
+        }
+        // «Найди на рабочем столе»: место названо, но это не сайт.
+        if ["компьютере", "диске", "флешке", "файлах", "папке", "заметках"].contains(&place) {
+            return None;
+        }
+    }
+    let files = ["файл", "папк", "документ", "заметк"].iter().any(|f| words[0].starts_with(f));
+    let tell = ["кнопк", "вкладк", "ссылк"].iter().any(|f| words[0].starts_with(f));
+    if !browsing || asked.is_none() || files || tell {
+        return None;
+    }
+    let google = ["загугли", "погугли", "гугли"].iter().any(|g| s.starts_with(g));
+    at(if google { "web" } else { "here" }, after(rest, &["здесь", "тут"]).unwrap_or(rest))
+}
+
+/// То, что понятно, только когда известно, какая программа перед человеком.
+fn inside(s: &str, front: &str) -> Option<Call> {
+    if ["", "agos-shell"].contains(&front) {
+        return None;
+    }
+    if let Some(e) = EDITS.iter().find(|e| e.1.contains(&s)) {
+        return Some(call("edit", json!({"what": e.0})));
+    }
+    if let Some((_, key, name)) = MEDIA.iter().find(|m| m.0.contains(&s)) {
+        return match front {
+            PLAYER if !key.is_empty() => Some(call("edit", json!({"what": key, "times": if key.ends_with("ahead") || key.ends_with("behind") { 6 } else { 1 }}))),
+            PLAYER => None,
+            _ if name.is_empty() => None,
+            _ => Some(call("press", json!({"name": name}))),
+        };
+    }
+    // «Открой первый результат», «включи второе видео».
+    let rest = after(s, &["открой", "включи", "покажи", "запусти", "нажми на", "нажми", "перейди по", "перейди на", "зайди на", "open", "play"])?;
+    let (nth, what) = rest.split_once(' ')?;
+    let n = ORDER.iter().position(|o| o.contains(&nth))? + 1;
+    const THINGS: &[&str] = &["результат", "ссылк", "видео", "ролик", "стать", "новост", "сайт", "страниц", "result", "link", "video", "article"];
+    let one = !what.contains(' ') && THINGS.iter().any(|t| what.starts_with(t));
+    (front == BROWSER && one).then(|| call("press", json!({"name": format!("@{n}")})))
+}
+
+const ORDER: &[&[&str]] = &[
+    &["первый", "первую", "первое", "первой", "1", "first", "the first"],
+    &["второй", "вторую", "второе", "2", "second"],
+    &["третий", "третью", "третье", "третьей", "3", "third"],
+    &["четвертый", "четвертую", "четвертое", "четвертой", "4", "fourth"],
+    &["пятый", "пятую", "пятое", "пятой", "5", "fifth"],
+];
+
+/// Последнее средство: «открой корзину» в открытой программе это её кнопка или ссылка.
+fn own(s: &str, front: &str) -> Option<Call> {
+    if ["", "agos-shell", "agos-files", PLAYER].contains(&front) {
+        return None;
+    }
+    let site = after(s, &["открой сайт", "зайди на сайт", "перейди на сайт"]).filter(|_| front == BROWSER);
+    if let Some(name) = site.filter(|n| n.split(' ').count() <= 4) {
+        return Some(call("search_site", json!({"where": "web", "text": name})));
+    }
+    let what = after(s, &["открой", "зайди в", "зайди на", "перейди в", "перейди на", "перейди к", "выбери", "open", "go to"])?;
+    let vague = ["его", "ее", "их", "это", "мне", "все", "глаза"].contains(&what.split(' ').next().unwrap_or(""));
+    (!vague && what.split(' ').count() <= 3).then(|| call("press", json!({"name": what})))
+}
+
+/// Какое окно будет перед человеком после этой команды.
+fn next<'a>(call: &Call, apps: &'a [App], front: &'a str) -> &'a str {
+    let args: Value = serde_json::from_str(&call.arguments).unwrap_or_default();
+    match call.name.as_str() {
+        "open_site" | "search_site" => BROWSER,
+        "open_app" => apps.iter().find(|a| args["name"] == a.name.as_str()).map_or("", |a| if a.window.is_empty() { &a.id } else { &a.window }),
+        "switch_window" | "close_app" => "",
+        _ => front,
+    }
+}
+
 /// Просьба целиком или пусто, если хотя бы часть неясна: половину просьбы не выполняем.
-pub fn parse(said: &str, apps: &[App]) -> Vec<Call> {
+/// `front`: `app_id` окна, которое видит человек.
+pub fn parse(said: &str, apps: &[App], front: &str) -> Vec<Call> {
     if said.chars().count() > 160 {
         return vec![];
     }
@@ -111,15 +252,47 @@ pub fn parse(said: &str, apps: &[App]) -> Vec<Call> {
         return vec![text];
     }
     let s = tidy(said);
-    if let Some(one) = one(&s, apps) {
+    if let Some(one) = one(&s, apps, front) {
         return vec![one];
+    }
+    if let Some(both) = then_search(&s, apps, front) {
+        return both;
     }
     let mut parts = vec![s];
     for sep in [" а потом ", " и потом ", " потом ", " а затем ", " и затем ", " затем ", " и ", ", ", " and then ", " then ", " and "] {
         parts = parts.iter().flat_map(|p| p.split(sep)).map(|p| p.trim_matches([' ', ',']).to_string()).filter(|p| !p.is_empty()).collect();
     }
-    let calls: Vec<Call> = parts.iter().map_while(|p| one(&tidy(p), apps)).collect();
-    if calls.len() == parts.len() && (2..=3).contains(&calls.len()) { calls } else { vec![] }
+    let (mut calls, mut front) = (vec![], front);
+    for part in &parts {
+        let Some(call) = one(&tidy(part), apps, front) else { break };
+        front = next(&call, apps, front);
+        calls.push(call);
+    }
+    if calls.len() == parts.len() && (2..=3).contains(&calls.len()) {
+        return calls;
+    }
+    if parts.len() == 1 { own(&parts[0], front).into_iter().collect() } else { vec![] }
+}
+
+/// «Открой ютуб и найди кошек и собак»: слова поиска тянутся до конца, их не делим.
+fn then_search(s: &str, apps: &[App], front: &str) -> Option<Vec<Call>> {
+    let (at, find) = [", ", " и ", " потом ", " затем ", " and "].iter().flat_map(|sep| FIND.iter().map(move |f| format!("{sep}{f} ")).filter_map(|f| s.find(&f))).map(|at| (at, &s[at..])).min_by_key(|f| f.0)?;
+    let first = s[..at].trim_end_matches([' ', ',']).trim_end_matches(" а").trim_end_matches(" и");
+    let find = find.trim_start_matches([' ', ',']);
+    let find = after(find, &["и", "потом", "затем", "and"]).unwrap_or(find);
+    let first = one(&tidy(first), apps, front)?;
+    let then = search(find, next(&first, apps, front))?;
+    let args = |c: &Call| serde_json::from_str::<Value>(&c.arguments).unwrap_or_default();
+    // Сайт открывать отдельно незачем: сразу откроется страница с найденным.
+    if first.name == "open_site" && args(&then)["where"] == "here" {
+        let site = sites::SITES.iter().find(|s| args(&first)["address"] == s.host);
+        return Some(vec![call("search_site", json!({"where": site.map_or("only here", |s| s.host), "text": args(&then)["text"]}))]).filter(|_| site.is_some());
+    }
+    if first.name == "open_app" && then.name == "search_site" && next(&first, apps, front) == BROWSER {
+        let place = if args(&then)["where"] == "here" { json!("web") } else { args(&then)["where"].clone() };
+        return Some(vec![call("search_site", json!({"where": place, "text": args(&then)["text"]}))]);
+    }
+    Some(vec![first, then])
 }
 
 /// Строчные буквы, без вежливости, обращения и точки в конце.
@@ -143,8 +316,8 @@ fn after<'a>(s: &'a str, starts: &[&str]) -> Option<&'a str> {
     starts.iter().find_map(|p| s.strip_prefix(p)?.strip_prefix(' ')).map(str::trim)
 }
 
-fn one(s: &str, apps: &[App]) -> Option<Call> {
-    phrase(s).or_else(|| moves(s)).or_else(|| alarm(s)).or_else(|| level(s)).or_else(|| press(s)).or_else(|| open(s, apps)).or_else(|| close(s, apps))
+fn one(s: &str, apps: &[App], front: &str) -> Option<Call> {
+    inside(s, front).or_else(|| search(s, front)).or_else(|| phrase(s)).or_else(|| moves(s)).or_else(|| alarm(s)).or_else(|| level(s)).or_else(|| press(s)).or_else(|| open(s, apps)).or_else(|| close(s, apps))
 }
 
 fn moves(s: &str) -> Option<Call> {
@@ -181,14 +354,15 @@ const APP: &[&str] = &["приложение", "программу", "app"];
 
 fn open(s: &str, apps: &[App]) -> Option<Call> {
     let site = after(s, &["открой сайт", "зайди на сайт", "перейди на сайт", "открой страницу", "зайди на", "open the site"]);
-    let what = site.or_else(|| after(s, &["открой", "открыть", "запусти", "запустить", "включи", "покажи", "переключись на", "перейди в", "перейди на", "open", "launch", "start"]))?;
+    let what = site.or_else(|| after(s, &["открой", "открыть", "запусти", "запустить", "включи", "покажи", "переключись на", "перейди в", "перейди на", "перейди к", "зайди в", "зайди на", "зайди", "заходи на", "go to", "open", "launch", "start"]))?;
     let what = after(what, APP).unwrap_or(what);
     if site.is_none() && let Some(app) = apps::named(apps, what) {
         return Some(call("open_app", json!({"name": app.name})));
     }
     let what = what.strip_prefix("сайт ").unwrap_or(what);
     let spoken = what.replace(" точка ", ".").replace(" dot ", ".");
-    let known = SITES.iter().find(|s| s.0.contains(&what)).map(|s| s.1.to_string());
+    let what = what.strip_suffix(" в браузере").or_else(|| what.strip_suffix(" в новой вкладке")).unwrap_or(what);
+    let known = sites::named(what).map(|s| s.host.to_string());
     // Похоже на адрес: точка есть, пробелов нет. Остальное проверит служба.
     let address = known.or_else(|| (spoken.contains('.') && !spoken.contains(' ')).then_some(spoken))?;
     Some(call("open_site", json!({"address": address})))
@@ -389,6 +563,10 @@ mod tests {
     use super::*;
 
     fn said(s: &str) -> String {
+        inside_of("", s)
+    }
+
+    fn inside_of(front: &str, s: &str) -> String {
         let app = |id: &str, name: &str, words: &[&str]| App { id: id.into(), name: name.into(), words: words.iter().map(|w| w.to_string()).collect(), ..App::default() };
         let apps = [app("agos-browser", "Браузер", &["интернет"]), app("agos-files", "Файлы", &["папки"]), app("agos-player", "Проигрыватель", &["плеер", "музыка"])];
         let short = |c: Call| {
@@ -396,7 +574,7 @@ mod tests {
             let args = v.as_object().unwrap().values().map(|v| v.as_str().map_or(v.to_string(), Into::into)).collect::<Vec<_>>().join("|");
             format!("{}({args})", c.name)
         };
-        parse(s, &apps).into_iter().map(short).collect::<Vec<_>>().join(" ")
+        parse(s, &apps, front).into_iter().map(short).collect::<Vec<_>>().join(" ")
     }
 
     #[test]
@@ -419,6 +597,64 @@ mod tests {
         ] {
             assert_eq!(said(s), want.replace("navigate(1|down)", "navigate(1|down)"), "{s}");
         }
+    }
+
+    #[test]
+    fn named_sites_and_search_there() {
+        for (s, want) in [
+            ("Перейди на ютуб", "open_site(youtube.com)"),
+            ("Зайди в инстаграм", "open_site(www.instagram.com)"),
+            ("Открой гугл карты", "open_site(www.google.com/maps)"),
+            ("Открой Каспи в браузере", "open_site(kaspi.kz)"),
+            ("Найди на ютубе котиков", "search_site(котиков|youtube.com)"),
+            ("Найди песни Димаша на YouTube.", "search_site(песни димаша|youtube.com)"),
+            ("Включи на ютубе джаз", "search_site(джаз|youtube.com)"),
+            ("Найди в Википедии Алматы", "search_site(алматы|ru.wikipedia.org)"),
+            ("Найди в гугле рейсы в Астану", "search_site(рейсы в астану|www.google.com)"),
+            ("Открой ютуб и найди кошек и собак", "search_site(кошек и собак|youtube.com)"),
+            ("Открой браузер и найди рецепт плова", "search_site(рецепт плова|web)"),
+            ("Открой браузер, потом найди на ютубе джаз", "search_site(джаз|youtube.com)"),
+            ("Найди рецепт плова в браузере", "search_site(рецепт плова|web)"),
+            // Браузера перед глазами нет: ищет и отвечает сам ИИ.
+            ("Найди рецепт плова", ""),
+            ("Найди в интернете рецепт плова", ""),
+            ("Пауза", ""),
+        ] {
+            assert_eq!(said(s), want, "{s}");
+        }
+    }
+
+    #[test]
+    fn inside_the_open_program() {
+        for (front, s, want) in [
+            (BROWSER, "Найди рецепт плова", "search_site(рецепт плова|here)"),
+            (BROWSER, "Поищи мне, пожалуйста, отели в Стамбуле", "search_site(отели в стамбуле|here)"),
+            (BROWSER, "Найди в интернете рецепт плова", "search_site(рецепт плова|web)"),
+            (BROWSER, "Найди на этом сайте доставку", "search_site(доставку|only here)"),
+            (BROWSER, "Найди на странице цена", "edit(цена|find)"),
+            (BROWSER, "Найди файл с отчетом", ""),
+            (BROWSER, "Открой первый результат", "press(@1)"),
+            (BROWSER, "Включи второе видео", "press(@2)"),
+            (BROWSER, "Открой сайт школы номер пять", "search_site(школы номер пять|web)"),
+            (BROWSER, "Открой корзину", "press(корзину)"),
+            (BROWSER, "Перейди в раздел спорт", "press(раздел спорт)"),
+            (BROWSER, "Перейди на ютуб", "open_site(youtube.com)"),
+            (BROWSER, "Открой файлы", "open_app(Файлы)"),
+            (BROWSER, "Закрой вкладку", "edit(close_tab)"),
+            (BROWSER, "Закрой", "close_app()"),
+            (BROWSER, "Какая погода в Алматы?", ""),
+            (BROWSER, "Открой мне глаза на мир", ""),
+            ("agos-editor", "Выдели всё и скопируй", "edit(select_all) edit(copy)"),
+            ("agos-editor", "Сохрани", "edit(save)"),
+            ("agos-editor", "Найди рецепт плова", ""),
+            (PLAYER, "Пауза", "edit(1|player_pause)"),
+            (BROWSER, "Видео на весь экран", "edit(full)"),
+            (PLAYER, "Перемотай вперёд", "edit(6|player_ahead)"),
+            ("agos-shell", "Открой корзину", ""),
+        ] {
+            assert_eq!(inside_of(front, s), want, "{front}: {s}");
+        }
+        assert!(inside_of(BROWSER, "Поставь на паузу").starts_with("press(пауза k|"));
     }
 
     #[test]
@@ -510,7 +746,7 @@ mod tests {
     #[test]
     fn search_is_not_a_command() {
         for q in ["Найди в интернете, какая погода в Алматы сегодня", "Поищи рецепт плова", "Какой сейчас курс доллара к тенге?", "Кто президент Франции?", "Найди в интернете звук моря", "Открой мне секрет хорошего сна"] {
-            assert!(parse(q, &[]).is_empty(), "{q}");
+            assert!(parse(q, &[], "").is_empty(), "{q}");
         }
     }
 }

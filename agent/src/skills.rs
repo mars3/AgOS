@@ -111,6 +111,8 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "open_app" => ("app.open", arg("name")?, String::new(), false),
         "close_app" => ("app.close", arg("name")?, String::new(), false),
         "open_site" => ("browser.open", arg("address")?, String::new(), false),
+        "search_site" => ("browser.open", arg("where")?, arg("text")?, false),
+        "edit" => ("window.edit", format!("{} {}", arg("what")?, arg("times").unwrap_or_else(|| "1".into())), arg("text").unwrap_or_default(), false),
         "switch_window" => ("window.switch", arg("to")?, String::new(), false),
         "navigate" => ("window.navigate", format!("{} {}", arg("to")?, arg("times").unwrap_or_else(|| "1".into())), String::new(), false),
         "press" => ("window.follow", arg("name")?, String::new(), false),

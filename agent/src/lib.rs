@@ -11,6 +11,7 @@
 //! тот решает по правилам и спрашивает человека (ADR 0021). Ищет в интернете отдельная
 //! служба `agos-search`, просьба к ней идёт той же дорогой (ADR 0025).
 
+pub mod aside;
 pub mod instant;
 pub mod llm;
 pub mod local;

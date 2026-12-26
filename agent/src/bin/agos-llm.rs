@@ -2,7 +2,7 @@
 //! Следит за выбором человека. Если выбранная модель не пошла, запускает встроенную (ADR 0032).
 
 use agos_agent::local::{self, Computer, Running};
-use agos_agent::{LLM_DIR, LLM_SOCKET, MODELS, llm, model, peer};
+use agos_agent::{LLM_DIR, LLM_SOCKET, MODELS, aside, llm, model, peer};
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::os::unix::process::CommandExt;
 use std::fs::File;
@@ -126,5 +126,9 @@ fn serve(weights: &Path) -> io::Result<Child> {
             Ok(())
         });
     }
-    c.spawn()
+    let server = c.spawn()?;
+    // Пока модель читается, она уступает диск программам (ADR 0035).
+    let pid = server.id();
+    thread::spawn(move || aside::watch(pid));
+    Ok(server)
 }

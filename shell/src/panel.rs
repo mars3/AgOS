@@ -1,7 +1,7 @@
 //! Панель агентов под полосой: `agos-shell agents`. Кто подключён, кто главный, сколько потрачено,
 //! что упало. Второй запуск закрывает открытую панель.
 
-use crate::{blocking, thin};
+use crate::blocking;
 use agos_shell::agents::cloud::{Agent, Ask, Reply, Spent};
 use agos_shell::agents::{self, OWN, Show, crash::Crash, rules};
 use agos_shell::code::{self, Account, Limits};
@@ -139,7 +139,7 @@ impl Panel {
             foot = foot.push(line("agents", "Спросить главного", Show::Ask("main".into()))).push(line("star", "Сделать игру", Show::Game));
         }
         foot = foot.push(line("plus", "Подключить ИИ", Show::Connect)).push(line("download", "Локальная модель", Show::Model)).push(line("document", "Правила и навыки", Show::Rules));
-        let list = scrollable(container(list).padding(Padding::ZERO.right(14))).direction(thin()).height(Length::Fill).width(Length::Fill);
+        let list = scrollable(container(list).padding(Padding::ZERO.right(14))).direction(ui::thin()).height(Length::Fill).width(Length::Fill);
         container(column![head, list, foot].spacing(8))
             .padding(16)
             .width(Length::Fill)

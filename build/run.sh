@@ -4,6 +4,8 @@
 # Копия, а с ней пароль и данные, живёт до следующей сборки образа.
 # AGOS_MONITOR=1 — монитор QEMU в сокете monitor.sock, через него тест нажимает клавиши.
 # AGOS_USB=1 — образ виден как USB-флешка.
+# AGOS_SLOW=1 — диск не быстрее дешёвой флешки, так меряет tests/speed_boot.py.
+# AGOS_MEMORY, AGOS_CPUS — память в МиБ и ядра.
 # AGOS_OTHER_DISK=файл — второй диск, как диск с Windows в настоящем ПК.
 set -euo pipefail
 
@@ -41,7 +43,13 @@ if [ "${AGOS_MONITOR:-}" = 1 ]; then
 	serial_args="-display none -serial stdio -monitor unix:/work/monitor.sock,server=on,wait=off"
 fi
 
-disk_args=(-blockdev driver=file,node-name=img,filename=/work/disk.img -blockdev driver=raw,node-name=hd,file=img)
+disk_args=(-blockdev driver=file,node-name=img,filename=/work/disk.img)
+if [ "${AGOS_SLOW:-}" = 1 ]; then
+	disk_args+=(-object throttle-group,id=slow,x-bps-read=25000000,x-iops-read=1500,x-bps-write=8000000,x-iops-write=100
+		-blockdev driver=raw,node-name=fast,file=img -blockdev driver=throttle,node-name=hd,throttle-group=slow,file=fast)
+else
+	disk_args+=(-blockdev driver=raw,node-name=hd,file=img)
+fi
 if [ "${AGOS_USB:-}" = 1 ]; then
 	disk_args+=(-device qemu-xhci -device usb-kbd -device usb-storage,id=stick,drive=hd,removable=on,bootindex=0)
 else
@@ -56,8 +64,8 @@ fi
 in_tool /usr/bin/qemu-system-x86_64 \
 	-machine q35,accel=kvm \
 	-cpu host \
-	-m 4096 \
-	-smp 2 \
+	-m "${AGOS_MEMORY:-4096}" \
+	-smp "${AGOS_CPUS:-2}" \
 	-no-reboot \
 	$serial_args \
 	-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \

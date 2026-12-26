@@ -241,7 +241,7 @@ fn module_cannot_change_rights() {
 
 #[test]
 fn registry_decides_the_level() {
-    assert_eq!(TOOLS.len(), 58);
+    assert_eq!(TOOLS.len(), 59);
     for t in TOOLS {
         assert_eq!(TOOLS.iter().filter(|x| x.name == t.name).count(), 1, "{}", t.name);
     }
@@ -452,7 +452,7 @@ fn settings_are_undone_in_order() {
 #[test]
 fn own_agent_does_small_things_alone() {
     let own = || Facts { own: true, text: "x".into(), ..Default::default() };
-    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "app.close", "browser.open", "journal.undo"];
+    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "window.edit", "app.close", "browser.open", "journal.undo"];
     assert_eq!(TOOLS.iter().filter(|t| t.small).map(|t| t.name).collect::<Vec<_>>(), small);
     assert!(TOOLS.iter().all(|t| !t.small || t.level == 1 && t.need == Need::Nothing));
     let mut b = broker();

@@ -368,11 +368,11 @@ fn settings_change_answers() {
     let b = bench("settings", true, "200 OK", |s| chunked(s, &(event("Ответ") + "data: [DONE]\n\n"), true));
     let asked = broker(&b, &[FOUND]);
     let system = || serde_json::from_str::<serde_json::Value>(&b.asked.recv().unwrap()).unwrap()["messages"][0]["content"].as_str().unwrap().to_string();
-    assert_eq!(b.call("settings\n").1, "short=1 web=1");
+    assert_eq!(b.call("settings\n").1, "short=1 web=1 voice=1");
     assert_eq!(b.call("ask\nПочему небо синее?").1, "Ответ");
     assert!(system().contains("Отвечай очень коротко"));
-    assert_eq!(b.call("set\nshort=0").1, "short=0 web=1");
-    assert_eq!(b.call("set\nweb=0").1, "short=0 web=0");
+    assert_eq!(b.call("set\nshort=0").1, "short=0 web=1 voice=1");
+    assert_eq!(b.call("set\nweb=0").1, "short=0 web=0 voice=1");
     assert!(b.call("set\nroot=1").0.is_err());
     // Поиск выключен: свежий вопрос остаётся на компьютере, прямая просьба получает честный отказ.
     assert!(b.call("ask\nКакая сейчас погода?").1.starts_with("Поиск в интернете выключен"));
@@ -381,5 +381,5 @@ fn settings_change_answers() {
     assert_eq!(b.call("find\nПогода").1, "Поиск в интернете выключен в настройках ответов");
     assert!(asked.try_recv().is_err());
     let none = bench("settings-none", false, "200 OK", |_| {});
-    assert_eq!(none.call("settings\n").1, "short=1 web=1");
+    assert_eq!(none.call("settings\n").1, "short=1 web=1 voice=1");
 }

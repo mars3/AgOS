@@ -96,9 +96,11 @@ jobs:
         run: |
           sudo cat build/out/console.log || true
           pip install -q pillow
-          for name in password listening screen answer files opened agents panel browser player office safe trust trust-volume voice scrolled alarm press; do
+          for name in password listening screen answer files opened agents code panel browser search player office safe trust trust-volume voice scrolled alarm press; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
+      - run: rustup target add x86_64-unknown-linux-musl && make speed-tool
+      - run: sudo make speed-check
       - run: |
           sudo chown -R "$USER" build/out
           mv build/out/agos.img .
@@ -106,13 +108,13 @@ jobs:
       # Rufus открывает такой zip сам, распаковывать не нужно.
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-0.6
+          name: agos-image-0.7
           path: agos.img
           retention-days: 90
           compression-level: 6
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-0.6-info
+          name: agos-image-0.7-info
           path: |
             agos.sha256
             password.png
@@ -126,6 +128,8 @@ jobs:
             agents.png
             panel.png
             browser.png
+            search.png
+            code.png
             player.png
             office.png
             safe.png
