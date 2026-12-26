@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+# Возвращает пропавший адаптер Wi‑Fi (ADR 0041). Уровень boot: в безопасном режиме тоже нужна.
+
+description="Адаптер Wi‑Fi"
+command=/usr/libexec/agos-wifi
+command_background=yes
+pidfile=/run/agos-wifi.pid
+
+depend() {
+	need sysfs localmount
+	after udev-settle modules syslog hwclock
+}
