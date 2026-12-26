@@ -10,24 +10,16 @@ jobs:
     steps:
       - run: |
           cat > p.sh <<'X'
-          cd /; set -x
-          apk --version; apk update; ls -la /var/cache/apk /etc/apk /lib/apk/db /usr/lib/apk/db; cat /etc/apk/world
-          apk query --help; apk search --help; apk add --help | tail -60
-          apk query --available --search --fields name,version,installed-size,description --format json gimp | head -40
-          apk query --available --format json --fields all gimp | head -60
-          apk query --installed --fields name,version --format json musl
-          apk list --installed | head -3
-          apk add --simulate gimp | tail -5
-          apk add --interactive --simulate gimp </dev/null | tail -12
-          for p in xwayland python3 nano htop less doas-sudo-shim pciutils usbutils flatpak xdg-desktop-portal-gtk openssh-client-default coreutils font-liberation; do echo "== $p"; apk add --simulate $p | tail -30; apk query --available --fields name,version,installed-size $p; done
-          adduser -D bob; su bob -c 'apk search -v nano; apk query --available --search --fields name,installed-size --format json nano | head; apk update'
-          apk add doas; doas -v; doas -h; strings /usr/bin/doas | grep -i persist
-          apk add doas-sudo-shim && cat /usr/bin/sudo
-          cat /etc/profile; ls /etc/profile.d; apk add bash; ls /etc/bash; cat /etc/bash/bashrc
-          time apk search -v office | head
-          apk add xeyes galculator && apk info -L galculator | grep -i -e desktop -e icons; cat /usr/share/applications/galculator.desktop | head -20
-          apk add nosuchpkg; echo $?
-          apk del musl; echo $?
-          cat /etc/apk/world
+          cd /; apk update -q; set -x
+          command -v apk; stat -c '%Y %n' /var/cache/apk/*
+          apk query --available --search --match name,description --fields name,description --format json calculator | head -60
+          apk query --available --search --match description --fields name --format json calculator | tail -5
+          apk query --available --search --fields name,version,installed-size,description,status --format json galculator
+          apk add --progress-fd 3 galculator 3>/tmp/pr >/dev/null; head -5 /tmp/pr; tail -3 /tmp/pr; wc -l /tmp/pr
+          set +x
+          for p in gimp inkscape krita vlc vlc-qt telegram-desktop audacity blender obs-studio libreoffice thunderbird chromium qbittorrent transmission-gtk kdenlive gparted galculator keepassxc darktable shotcut supertux supertuxkart gnome-chess gnome-mines gnome-sudoku evince calibre filezilla htop nmap code-oss vscodium geany kcalc okular gwenview remmina dosbox-staging retroarch wine firefox signal-desktop element-desktop nicotine-plus mc neovim nodejs npm rust go gcc build-base android-tools ffmpeg yt-dlp steam docker podman distrobox flatpak gnome-maps marble stellarium freecad openscad librecad musescore lmms ardour handbrake simple-scan simplescreenrecorder peek flameshot 0ad wesnoth minetest luanti openttd freeciv xonotic scummvm mgba-qt dolphin-emu aisleriot kpat; do
+           n=$(apk add --simulate $p 2>/dev/null | grep -c Installing); s=$(apk add --simulate $p 2>/dev/null | tail -1); echo "$p | $n | $s | $(apk query --available --fields name $p-lang 2>/dev/null | head -1)"; done
+          apk add xwayland foot python3 >/dev/null; apk info -L foot | grep -v terminfo | head -40
+          apk query --available --fields name,description --format json xdg-utils
           X
           docker run --rm -v $PWD:/w alpine:3.25 sh /w/p.sh 2>&1
