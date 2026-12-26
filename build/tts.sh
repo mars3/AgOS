@@ -26,7 +26,7 @@ install -D -m 0755 "$TOOL/tts/target/release/agos-tts" "$ROOTFS/usr/libexec/agos
 install -m 0755 "$TOOL/tts/piper/lib/libpiper.so" "$ROOTFS/usr/lib/libpiper.so"
 cp -r "$TOOL/tts/piper/espeak-ng-data" "$ROOTFS/usr/share/agos/voice/"
 install -m 0755 tts/openrc/agos-tts "$ROOTFS/etc/init.d/agos-tts"
-install -D -m 0644 -t "$ROOTFS/usr/share/licenses/agos-tts" "$voice/MODEL_CARD" "$TOOL/tts/piper/COPYING" "$TOOL/tts/piper/SOURCE"
+install -D -m 0644 -t "$ROOTFS/usr/share/licenses/agos-tts" "$voice/MODEL_CARD" tts/VOICE.txt "$TOOL/tts/piper/COPYING" "$TOOL/tts/piper/SOURCE"
 # Собрано с библиотеками корня сборки, а работать будет с теми, что в packages.lock.
 chroot "$ROOTFS" /usr/bin/ldd /usr/libexec/agos-tts || die "agos-tts не сходится с библиотеками образа"
 

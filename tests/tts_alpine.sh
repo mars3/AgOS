@@ -14,9 +14,6 @@ if ! echo "$MODEL_SHA  $CACHE/$MODEL" | sha256sum -c --quiet 2>/dev/null; then
 	echo "$MODEL_SHA  $CACHE/$MODEL" | sha256sum -c
 fi
 voice=$(tts/voice.sh "$CACHE")
-python3 -m venv "$CACHE/v" && "$CACHE/v/bin/pip" install -q piper-tts==1.9.2 && mkdir -p "$CACHE/ref"
-for n in dmitri natasha; do sed "s/^VOICE=.*/VOICE=$n/" tts/voice.sh > /tmp/voice.sh; bash /tmp/voice.sh "$CACHE"; done
-"$CACHE/v/bin/python" tests/tmp_ref.py "$CACHE/ref" "$CACHE"/voice-{denis,dmitri,natasha}
 
 # SYS_ADMIN нужен службам, чтобы уйти из сети, как на настоящей системе.
 docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
@@ -67,11 +64,15 @@ one() {
 	echo "$3" > $dir/$1.txt
 	echo "$1: готово за $took мс, звука $(($(stat -c %s $dir/$1.raw) / 32)) мс"
 }
-cp /cache/ref/* $dir/
+one ru1 'Открываю журнал за сегодня.' 'Открываю журнал за сегодня.'
+one ru2 '**Готово**, громкость стала тише.' 'Готово, громкость стала тише.'
+one ru3 'Не получилось открыть страницу, проверьте подключение к интернету.' 'Не получилось открыть страницу, проверьте подключение к интернету.'
+one ru4 'Я нашёл [три сайта](https://example.com) на эту тему.' 'Я нашел три сайта на эту тему.'
+one ru5 'Будильник зазвонит завтра утром. Спокойной ночи!' 'Будильник зазвонит завтра утром. Спокойной ночи!'
 grep VmHWM /proc/$pid/status
 
 cd /src/voice
 export CARGO_TARGET_DIR=/cache/voice-target
-AGOS_TEST_MODEL=/cache/ggml-small-q8_0.bin AGOS_TEST_SPEECH=$dir AGOS_TEST_WRONG=99 \
+AGOS_TEST_MODEL=/cache/ggml-small-q8_0.bin AGOS_TEST_SPEECH=$dir AGOS_TEST_WRONG=1 \
 	cargo test --release --locked --test dictation real_model -- --ignored --nocapture
 IN

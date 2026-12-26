@@ -1,11 +1,11 @@
 #!/bin/bash
 # Скачивает голос озвучки и печатает папку с ним: ru.onnx, ru.onnx.json, MODEL_CARD.
 #   tts/voice.sh КУДА
-# Голос меняется одной строкой VOICE. Лицензии: denis CC0; dmitri CC0, обучен поверх hifi_tts (CC BY 4.0);
+# «Наташу» выбрал Марс (2026-12-26). Голос меняется одной строкой VOICE. Лицензии: denis CC0; dmitri CC0, обучен поверх hifi_tts (CC BY 4.0);
 # natasha CC BY 4.0. Версия v1.0.0 тех же голосов обучена на данных без ясной лицензии, её не брать.
 set -euo pipefail
 
-VOICE=denis
+VOICE=natasha
 REVISION=6992629d6fdfcf57cbf19cae34e747a532a390f6
 sums() {
 	case "$VOICE" in
