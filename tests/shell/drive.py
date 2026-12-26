@@ -15,7 +15,9 @@ bad = []
 
 EV_SYN, EV_KEY, EV_REL = 0, 1, 2
 KEYS = {"ctrl_r": 97, "ctrl": 29, "super": 125, "alt": 56, "shift": 42, "tab": 15, "ret": 28, "space": 57, "f4": 62, "esc": 1,
-        "c": 46, "x": 45, "f": 33, "1": 2, "2": 3, "left": 105, "right": 106, "d": 32, "a": 30, "b": 48}
+        "left": 105, "right": 106, ">": 52, "/": 53, " ": 57, "-": 12}
+for first, row in ((2, "1234567890"), (16, "qwertyuiop"), (30, "asdfghjkl"), (44, "zxcvbnm")):
+    KEYS.update({letter: first + i for i, letter in enumerate(row)})
 
 
 class Input:
@@ -58,6 +60,18 @@ def press(combo, hold=0.05):
     for name in reversed(names):
         up(name)
     time.sleep(0.8)
+
+
+def write(text):
+    for letter in text:
+        if letter == ">":
+            down("shift")
+        down(letter)
+        up(letter)
+        if letter == ">":
+            up("shift")
+        time.sleep(0.03)
+    press("ret")
 
 
 def click(x, y):
@@ -243,6 +257,32 @@ def main():
     shot("8-typed")
     press("ret")
     wait("набранное ушло ИИ", lambda: "abcd" in asked()[len(before):])
+
+    # Терминал с sudo, программа из Alpine и старая программа X11: просьба ветки терминала.
+    sh("echo agos:secret1 | chpasswd")
+    press("super+ret")
+    time.sleep(2)
+    write("sudo id > /tmp/rights")
+    time.sleep(1.5)
+    write("secret1")
+    time.sleep(1.5)
+    check("sudo в терминале", "uid=0(root)" in sh("cat /tmp/rights")[1], sh("cat /tmp/rights; ls -l /etc/doas.d")[1])
+    shot("12-sudo")
+    print(sh("apk add -q galculator xeyes xwininfo", 90)[1])
+    time.sleep(4)
+    press("super")
+    time.sleep(1)
+    shot("13-installed")
+    program("agos-shell open galculator")
+    wait("поставленная программа GTK открылась", lambda: any("galculator" in c["class"].lower() for c in state()[0]))
+    code, out = sh(f"tr '\\0' '\\n' < /proc/$(pgrep -x galculator)/environ | grep -E '^(GTK_THEME|DISPLAY|LANG)='")
+    check("вид и DISPLAY дошли до программы", "GTK_THEME=" in out and "DISPLAY=" in out, out)
+    display = next((line for line in out.splitlines() if line.startswith("DISPLAY=")), "DISPLAY=:0")
+    subprocess.Popen(["su", "-s", "/bin/sh", "agos", "-c", f"{display} xeyes"])
+    wait("программа X11 открылась", lambda: any(c["xwayland"] for c in state()[0]))
+    time.sleep(1)
+    shot("14-x11")
+    sh("pkill -x xeyes; pkill -x galculator")
 
     # Экран переживает падения, окна остаются.
     sh("pkill -x quickshell")
