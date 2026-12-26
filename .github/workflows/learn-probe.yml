@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        keys: ["", "--rate 2e-4", "--keep 3"]
+        keys: ["", "--rate 2e-4", "--keep 0.3"]
     steps:
       - uses: actions/checkout@v5
         with:

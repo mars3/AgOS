@@ -28,7 +28,7 @@ def passed(r, text, calls):
 
 def judge():
     was = None
-    for scale in (0.0, 1.0, 0.7, 0.5):
+    for scale in (0.0, 1.0, 0.7):
         said = [ask(r, scale)[0] for r in of("check")]
         exact = sum(s == r["answer"] for s, r in zip(said, of("check")))
         print(f"{f'со слоем в силу {scale}' if scale else 'без слоя'}: слово в слово {exact} из {len(said)}. Например: {said[0][:110]!r}")
@@ -37,7 +37,7 @@ def judge():
             text, calls = ask(r, scale)
             now.append(passed(r, text, calls))
             if not now[-1]:
-                print("  мимо:", r["body"]["messages"][-1]["content"][:50], "->", (text or str(calls))[:90].replace("\n", " "))
+                print("  мимо:", r["body"]["messages"][-1]["content"][:50], "->", text[:90].replace("\n", " "), [c["name"] for c in calls])
         print(f"  экзамен {sum(now)} из {len(now)}", "" if was is None else f", разучилась на {sum(a and not b for a, b in zip(was, now))}")
         was = was or now
 

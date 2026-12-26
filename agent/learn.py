@@ -27,6 +27,8 @@ RANK, ALPHA = 8, 16
 LONGEST = 2048
 # Столько первых слов обычного ответа держим.
 KEPT = 16
+# При такой ошибке ответ уже получается слово в слово.
+LEARNED = 0.05
 
 
 def write(model, path, pack, gguf):
@@ -123,10 +125,12 @@ def main():
         for i in torch.randperm(len(teach)).tolist():
             x, y = teach[i]
             value = model(input_ids=x, labels=y, use_cache=False).loss
-            value.backward()
+            # Выученное дальше не вдалбливаем: от этого новая манера и расползается на остальное.
+            if value.item() > LEARNED:
+                value.backward()
             if held:
                 q, n, was = held[done % len(held)]
-                (a.keep * torch.nn.functional.kl_div(sure(q, n), was.float(), log_target=True, reduction="sum") / n).backward()
+                (a.keep * torch.nn.functional.kl_div(sure(q, n), was.float(), log_target=True, reduction="sum")).backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
             best.step()
             plan.step()
