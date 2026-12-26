@@ -1,11 +1,11 @@
-"""Список моделей для tests/models_inside.sh: настоящая 2B под видом скачиваемой, две подделки и слишком большая."""
+"""Список моделей для tests/models_inside.sh: настоящая 4B из списка образа, две подделки и слишком большая."""
 import json
 import pathlib
 import sys
 
 README = {"source": "https://raw.githubusercontent.com/mars3/AgOS/0e83729238c4f34c8821843abd50447b5286d196/README.md",
           "size_bytes": 7765, "sha256": "d87016ffa5ed67d2292cae49268712929e87f0b049d64ce34feb0302c93be77d"}
-real = json.loads((pathlib.Path(__file__).parent.parent / "agent/model.json").read_text())
+real = json.loads((pathlib.Path(__file__).parent.parent / "agent/models.json").read_text())[0]
 real = {k: real[k] for k in ("source", "size_bytes", "sha256")}
 
 

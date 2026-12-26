@@ -44,9 +44,17 @@ wait_for 'choice=other ready=other loading=False .*for=other fell=True'
 
 echo "--- настоящая модель"
 ask '{"get":{"id":"good"}}' > /dev/null
-wait_for 'choice=good .*runs=Good for=good fell=False fast=True' 300
+wait_for 'choice=good .*runs=Good for=good fell=False fast=True' 600
 tr '\0' ' ' < "/proc/$(pgrep -f 'llama-server --model' | head -n 1)/cmdline" | grep -q /var/agos/models/extra/good/ || fail "работает не та модель"
 [ "$(pgrep -f 'llama-server --model' | wc -l)" = 1 ] || fail "прежняя модель осталась в памяти"
+
+echo "--- после перезагрузки включается сама"
+pkill -x agos-llm; sleep 2
+[ -z "$(pgrep -f 'llama-server --model')" ] || fail "модель пережила свою службу"
+rm -f /run/agos/llm.json
+/usr/libexec/agos-llm >> /tmp/llm.log 2>&1 &
+wait_for 'choice=good .*runs=Good for=good fell=False fast=True' 300
+[ -z "${AFTER_REBOOT:-}" ] || sh -c "$AFTER_REBOOT"
 
 echo "--- удалить: снова встроенная"
 ask '{"remove":{"id":"good"}}' > /dev/null
