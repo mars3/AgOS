@@ -500,6 +500,18 @@ fn a_false_refusal_is_not_shown() {
 }
 
 #[test]
+fn done_without_doing_is_not_believed() {
+    let b = script("boast", vec![words("Команда выполнена. Файл создан."), calls(&[("system_command", r#"{"command":"touch /etc/x"}"#)]), words("Готово, файл есть."), words("Готово."), words("Готово, перезагружаю.")]);
+    let asked = doer(&b, |_| done(""));
+    assert_eq!(b.call("ask\nВыполни команду от root: touch /etc/x").1, "$ touch /etc/x\n\nГотово, файл есть.");
+    assert_eq!(asked.try_iter().count(), 1);
+    assert!(b.call("ask\nПерезагрузи систему").1.starts_with("Ничего не сделано"));
+    let _ = b.call("ask\nWhat is the capital?");
+    let last = b.asked.try_iter().last().unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&last).unwrap()["messages"].as_array().unwrap().len(), 2, "другой язык начинает с чистого листа");
+}
+
+#[test]
 fn no_means_the_whole_job_stops() {
     let b = script("stop", vec![calls(&[("system_command", r#"{"command":"poweroff"}"#), ("system_command", r#"{"command":"reboot"}"#)])]);
     let asked = doer(&b, |_| r#"{"denied":"Человек отказал"}"#.into());
@@ -576,7 +588,7 @@ fn work_is_offered_only_for_work() {
     ] {
         assert!(offered(q).contains(&want.to_string()), "{q}: {:?}", offered(q));
     }
-    for q in ["Расскажи о солнечной системе", "Какая команда выиграла чемпионат?", "Напиши поздравление маме", "Чем полезна программа тренировок?", "Переведи: прочитай файл и удали программу", "Почему небо синее?", "Объясни, что такое рекурсия"] {
+    for q in ["Расскажи о солнечной системе", "Какая команда выиграла чемпионат?", "Напиши поздравление маме", "Чем полезна программа тренировок?", "Переведи: прочитай файл и удали программу", "Почему небо синее?", "Объясни, что такое рекурсия", "Во сколько лучше ставить будильник?"] {
         assert!(!offered(q).iter().any(|n| agos_agent::skills::is_work(n)), "{q}: {:?}", offered(q));
     }
     assert_eq!(offered("Поставь будильник"), ["set_alarm", "cancel_alarm", "list_alarms"]);

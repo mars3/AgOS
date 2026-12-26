@@ -53,6 +53,8 @@ pub struct Turn {
     pub steps: Vec<(String, String)>,
     /// Человек сказал, что это неверно.
     pub bad: bool,
+    /// Человек ответил «нет», или дело не вышло.
+    pub failed: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -99,6 +101,12 @@ fn stems(s: &str) -> Vec<String> {
     all.sort();
     all.dedup();
     all
+}
+
+/// Та же просьба теми же или почти теми же словами. Другое число это другая просьба.
+pub fn same(a: &str, b: &str) -> bool {
+    let numbers = |s: &str| s.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    numbers(a) == numbers(b) && (bare(a) == bare(b) || alike(&stems(a), &stems(b)) >= 0.8)
 }
 
 /// Доля общих основ, от 0 до 1.
@@ -369,7 +377,7 @@ impl Memory {
                 let question = cut(&asked(failed.as_ref().unwrap_or(&turn)), 300);
                 let words = stems(&question);
                 k.lessons.retain(|l| alike(&stems(&l.question), &words) < 0.8);
-                let steps = turn.steps.iter().filter(|s| s.1.chars().count() <= 300).take(6).cloned().collect::<Vec<_>>();
+                let steps = turn.steps.iter().filter(|s| s.0 != "pc_specs" && s.1.chars().count() <= 300).take(6).cloned().collect::<Vec<_>>();
                 if !steps.is_empty() && !words.is_empty() {
                     k.lessons.push(Lesson { id: turn.id, question, steps });
                 }

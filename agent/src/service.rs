@@ -4,7 +4,7 @@
 //! пока дело не кончится (ADR 0038).
 
 use crate::llm::{Call, Length, Mode};
-use crate::memory::{Lesson, Memory, Said, Turn};
+use crate::memory::{self, Lesson, Memory, Said, Turn};
 use crate::search::{self, Plan, Source};
 use crate::settings::{Settings, Store};
 use crate::skills::End;
@@ -149,7 +149,14 @@ impl Agent {
             Plan::Fresh(_) if search::only_online(question) => return write!(s, "Поиск в интернете выключен в настройках ответов. {}", search::NOT_FROM_MEMORY),
             _ => {}
         }
-        let past = self.memory.recent();
+        // Маленькая модель повторяет прошлый ответ слово в слово, даже когда просят снова или на другом языке,
+        // а после отказа пишет «готово». Такое прошлое ей не показываем: проверено на Qwen3.5-2B.
+        let russian = |s: &str| s.chars().any(|c| ('а'..='я').contains(&c.to_ascii_lowercase()));
+        let mut past = self.memory.recent();
+        past.retain(|t| {
+            let asked = t.messages[0]["content"].as_str().unwrap_or("");
+            !t.failed && t.short == settings.short && russian(asked) == russian(question) && !memory::same(asked, question)
+        });
         let lesson = if settings.memory { self.memory.lesson(question) } else { None };
         // Опыт подсказывает функции, на которые в самих словах намёка нет. То же с короткой
         // просьбой вслед за делом: «запусти его», «а теперь удали».
@@ -159,13 +166,14 @@ impl Agent {
         }
         more.retain(|n| !functions.iter().any(|f| skills::name(f) == n));
         functions.extend(skills::named(&more, apps));
-        let mut job = Job { agent: self, question, task, settings, past, lesson, functions, window: llm::window(&self.llm), retry: skills::can_retry(question) };
+        let mut job = Job { agent: self, question, task, settings, past, lesson, functions, window: llm::window(&self.llm), retry: skills::can_retry(question), orders: skills::orders(question) };
         let mut turn = Turn { id: task, short: settings.short, learn: true, model: self.model(), ..Turn::default() };
         if !job.run(s, &mut turn)? {
             // Модель отказалась от того, что умеет. Человек этого не видел: заходим с руками.
             let core: Vec<String> = skills::CORE.iter().map(|n| n.to_string()).filter(|n| !job.functions.iter().any(|f| skills::name(f) == n)).collect();
             job.functions.extend(skills::named(&core, apps));
             job.retry = false;
+            job.past.clear();
             turn.messages.clear();
             job.run(s, &mut turn)?;
         }
@@ -288,6 +296,15 @@ fn refuses(text: &str) -> bool {
     ["не могу", "не умею", "не имею", "не способ", "нет доступа", "нет возможности", "нет прямого доступа", "не вижу ваш", "не вижу файл", "i can't access", "i cannot access", "don't have access", "i'm unable"].iter().any(|w| t.contains(w))
 }
 
+/// Модель говорит, что сделала, а ни одного шага не было.
+fn boasts(text: &str) -> bool {
+    let t = text.to_lowercase().replace('ё', "е");
+    ["готово", "выполнен", "выполнил", "создан", "создал", "удален", "удалил", "установлен", "установил", "записан", "записал", "сделано", "сделал", "перемещен", "запущен", "запустил", "изменен", "изменил", "включен", "отключен"]
+        .iter().any(|w| t.split(|c: char| !c.is_alphanumeric()).any(|x| x.starts_with(w)))
+}
+
+const NOTHING: &str = "Ничего не сделано: просьба не превратилась в действие. Скажите её точнее";
+
 /// Что уходит человеку: ход дела строками, ответ модели после него.
 struct Out<'a> {
     s: &'a mut UnixStream,
@@ -337,6 +354,8 @@ struct Job<'a> {
     window: usize,
     /// Отказ модели ещё можно не показывать, а попробовать иначе.
     retry: bool,
+    /// Просят сделать, а не рассказать.
+    orders: bool,
 }
 
 impl Job<'_> {
@@ -383,7 +402,7 @@ impl Job<'_> {
         let (mut steps, mut last_good, mut told) = (vec![], true, false);
         for round in 0..ROUNDS {
             fit(&mut messages, start, budget);
-            let (mut said, mut held, mut refused) = (String::new(), self.retry && round == 0, false);
+            let (mut said, mut held, mut refused) = (String::new(), round == 0 && (self.retry || self.orders && mode == Mode::Work), false);
             let asked = llm::ask(&self.agent.llm, &messages, &self.functions, how, |text| {
                 // Перед вызовом функции модель любит вставить пустые строки.
                 let text = if said.is_empty() { text.trim_start() } else { text };
@@ -391,7 +410,7 @@ impl Job<'_> {
                 if !held {
                     return out.text(text);
                 }
-                if refuses(&said) {
+                if self.retry && refuses(&said) || self.orders && mode == Mode::Work && boasts(&said) {
                     refused = true;
                     return Err(ErrorKind::Interrupted.into());
                 }
@@ -403,7 +422,14 @@ impl Job<'_> {
                 out.text(&said)
             });
             let calls = match asked {
-                Err(_) if refused => return Ok(false),
+                Err(_) if refused && self.retry => return Ok(false),
+                Err(_) if refused => {
+                    out.text(NOTHING)?;
+                    turn.failed = true;
+                    turn.learn = false;
+                    turn.messages.extend(messages.drain(start..));
+                    break;
+                }
                 Err(e) => {
                     // Что успело прийти, человек видит, а обрыв ответа скажет о себе сам.
                     if held {
@@ -485,6 +511,7 @@ impl Job<'_> {
             }
             if stop || !goes_on {
                 last_good &= !stop;
+                turn.failed = stop;
                 turn.messages.extend(messages.drain(start..));
                 break;
             }

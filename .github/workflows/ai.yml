@@ -39,4 +39,6 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -I tests/models_check.py
+      # Ubuntu запрещает обычным программам своё пространство имён, а в AgOS оно разрешено: без него нет запертых команд.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: make ai-check
