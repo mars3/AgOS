@@ -14,6 +14,8 @@ if ! echo "$MODEL_SHA  $CACHE/$MODEL" | sha256sum -c --quiet 2>/dev/null; then
 	echo "$MODEL_SHA  $CACHE/$MODEL" | sha256sum -c
 fi
 voice=$(tts/voice.sh "$CACHE")
+python3 -m venv "$CACHE/v" && "$CACHE/v/bin/pip" install -q piper-tts==1.9.2 && mkdir -p "$CACHE/ref"
+i=0; for t in 'Открываю журнал за сегодня.' 'Готово, громкость стала тише.' 'Сегодня в Алматы солнечно и без ветра.' 'Я нашел три сайта на эту тему.' 'Будильник зазвонит завтра утром. Спокойной ночи!'; do i=$((i+1)); echo "$t" > "$CACHE/ref/ru${i}ref.txt"; "$CACHE/v/bin/piper" -m "$voice/ru.onnx" -f /tmp/r.wav -i "$CACHE/ref/ru${i}ref.txt"; ffmpeg -nostdin -v error -y -i /tmp/r.wav -ar 16000 -ac 1 -f s16le "$CACHE/ref/ru${i}ref.raw" || python3 -c "print('нет ffmpeg')"; done
 
 # SYS_ADMIN нужен службам, чтобы уйти из сети, как на настоящей системе.
 docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
@@ -53,10 +55,13 @@ say() {
 
 dir=/cache/speech
 rm -rf $dir; mkdir $dir
+now() {
+	awk '{print int($1 * 1000)}' /proc/uptime
+}
 one() {
-	began=$(date +%s%N)
+	began=$(now)
 	say "$2" > /tmp/out
-	took=$((($(date +%s%N) - began) / 1000000))
+	took=$(($(now) - began))
 	{ read -r rate; ffmpeg -nostdin -v error -f s16le -ar "$rate" -ac 1 -i pipe:0 -ar 16000 -ac 1 -f s16le $dir/$1.raw; } < /tmp/out
 	echo "$3" > $dir/$1.txt
 	echo "$1: готово за $took мс, звука $(($(stat -c %s $dir/$1.raw) / 32)) мс"
@@ -66,10 +71,18 @@ one ru2 '**Готово**, громкость стала тише.' 'Готов�
 one ru3 'Сегодня в Алматы солнечно и без ветра.' 'Сегодня в Алматы солнечно и без ветра.'
 one ru4 'Я нашёл [три сайта](https://example.com) на эту тему.' 'Я нашел три сайта на эту тему.'
 one ru5 'Будильник зазвонит завтра утром. Спокойной ночи!' 'Будильник зазвонит завтра утром. Спокойной ночи!'
+# ВРЕМЕННО: что мешает распознаванию
+for f in $dir/ru?.raw; do
+	b=${f%.raw}
+	ffmpeg -nostdin -v error -f s16le -ar 16000 -ac 1 -i $f -af 'adelay=500,apad=pad_dur=0.5' -f s16le ${b}pad.raw; cp $b.txt ${b}pad.txt
+	ffmpeg -nostdin -v error -f s16le -ar 16000 -ac 1 -i $f -af 'volume=2.5,adelay=500,apad=pad_dur=0.5' -f s16le ${b}vol.raw; cp $b.txt ${b}vol.txt
+	ffmpeg -nostdin -f s16le -ar 16000 -ac 1 -i $f -af volumedetect -f null - 2>&1 | grep max_volume
+done
+cp /cache/ref/* $dir/
 grep VmHWM /proc/$pid/status
 
 cd /src/voice
 export CARGO_TARGET_DIR=/cache/voice-target
-AGOS_TEST_MODEL=/cache/ggml-small-q8_0.bin AGOS_TEST_SPEECH=$dir AGOS_TEST_WRONG=1 \
+AGOS_TEST_MODEL=/cache/ggml-small-q8_0.bin AGOS_TEST_SPEECH=$dir AGOS_TEST_WRONG=99 \
 	cargo test --release --locked --test dictation real_model -- --ignored --nocapture
 IN

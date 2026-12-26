@@ -106,6 +106,7 @@ fn cut(text: &str) -> Option<usize> {
 /// Чистит одно предложение.
 pub fn speakable(text: &str) -> String {
     let text = text.trim_start_matches(['-', '*', '•', '#', '>', ' ']).replace("Wi‑Fi", "Wi-Fi");
+    let text = unlink(&text);
     let mut words = String::new();
     for word in text.split_whitespace() {
         let bare = word.trim_start_matches(['(', '«', '"', '<', '[']);
@@ -141,6 +142,18 @@ pub fn speakable(text: &str) -> String {
         }
     }
     out.trim().to_string()
+}
+
+/// `[название](адрес)` читается как «название».
+fn unlink(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("](") {
+        let Some((_, tail)) = after.split_once(')') else { break };
+        out += before;
+        rest = tail;
+    }
+    out + rest
 }
 
 /// Сокращения и слова, которые espeak-ng произносит неверно.
@@ -386,6 +399,7 @@ mod tests {
             ("Это **важно**, `код`", "Это важно , код"),
             ("- Молоко 🥛", "Молоко"),
             ("Смотрите https://example.com/x.", "Смотрите."),
+            ("Нашёл [три сайта](https://example.com/a-1) и [карту](x).", "Нашёл три сайта и карту."),
             ("Wi‑Fi подключён, т.е. работает", "вай-фай подключён, то есть работает"),
             ("Открыл браузер.", "Открыл браузэр."),
         ] {
