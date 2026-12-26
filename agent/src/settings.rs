@@ -12,11 +12,13 @@ pub struct Settings {
     pub web: bool,
     /// Читать ли ответы вслух. Читает экран, здесь только сама настройка.
     pub voice: bool,
+    /// Помнить ли человека и разговоры, учиться ли на них (`memory.rs`).
+    pub memory: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { short: true, web: true, voice: true }
+        Settings { short: true, web: true, voice: true, memory: true }
     }
 }
 
@@ -42,13 +44,14 @@ impl Settings {
             "short" => self.short = on,
             "web" => self.web = on,
             "voice" => self.voice = on,
+            "memory" => self.memory = on,
             _ => return false,
         }
         true
     }
 
     pub fn line(self) -> String {
-        format!("short={} web={} voice={}", u8::from(self.short), u8::from(self.web), u8::from(self.voice))
+        format!("short={} web={} voice={} memory={}", u8::from(self.short), u8::from(self.web), u8::from(self.voice), u8::from(self.memory))
     }
 }
 
@@ -102,7 +105,7 @@ mod tests {
         let _ = fs::remove_file(&path);
         let s = Store::open(path.clone());
         assert_eq!(s.get(), Settings::default());
-        assert_eq!(s.change("web=0").unwrap().line(), "short=1 web=0 voice=1");
+        assert_eq!(s.change("web=0").unwrap().line(), "short=1 web=0 voice=1 memory=1");
         for bad in ["web", "web=2", "root=1", ""] {
             assert!(s.change(bad).is_err(), "{bad}");
         }

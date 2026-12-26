@@ -481,7 +481,7 @@ fn trusted_agent_gets_small_things_and_commands() {
     q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, own: true, ..trusted() }, NOW).unwrap());
 }
 
-/// Решение Марса, ADR 0036: одно «да» на дело, следующее дело спрашивает заново.
+/// Решение Марса, ADR 0038: одно «да» на дело, следующее дело спрашивает заново.
 #[test]
 fn one_yes_covers_the_whole_task_and_nothing_else() {
     let whole = ["disk.write_hidden", "disk.trash", "shell.change", "system.run", "program.install", "program.remove"];

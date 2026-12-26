@@ -350,7 +350,7 @@ fn trusted_agent_does_small_things_alone() {
     assert!(matches!(b.agent(Ask { trusted: true, ..ask("cli.run", "", "ls") }).join().unwrap(), Reply::Denied(_)));
 }
 
-/// Своему ИИ доступно всё (ADR 0036): файлы и запертые команды сразу, система после одного «да» на просьбу.
+/// Своему ИИ доступно всё (ADR 0038): файлы и запертые команды сразу, система после одного «да» на просьбу.
 #[test]
 fn own_agent_reaches_everything_with_one_yes_for_a_task() {
     let b = bench("root", 5000);

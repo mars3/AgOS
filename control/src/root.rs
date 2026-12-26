@@ -1,4 +1,4 @@
-//! `agos-root`: руки своего ИИ (ADR 0036). Единственная служба прав, которая работает от root.
+//! `agos-root`: руки своего ИИ (ADR 0038). Единственная служба прав, которая работает от root.
 //!
 //! Слушает только брокера и сама ничего не решает: что можно и о чём спросить, решено до неё.
 //! Файлы и команды человека выполняет отдельный процесс от его имени (`--as-human`), от root идут
@@ -208,7 +208,7 @@ impl Root {
 fn found(tsv: &str) -> String {
     let line = |l: &str| {
         let [name, _, _, state, about] = l.splitn(5, '\t').collect::<Vec<_>>()[..] else { return None };
-        Some(format!("{name}{}: {about}", if state == "installed" { ", уже установлена" } else { "" }))
+        Some(format!("{name}{}: {about}", match state { "installed" => ", уже установлена", "system" => ", уже есть в системе", _ => "" }))
     };
     let all: Vec<String> = tsv.lines().filter_map(line).take(15).collect();
     if all.is_empty() { if tsv.trim().is_empty() { "Такой программы не нашлось".into() } else { tsv.trim().into() } } else { all.join("\n") }

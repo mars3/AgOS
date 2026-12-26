@@ -51,7 +51,7 @@ pub struct Facts {
     pub own: bool,
     /// Просит подключённый агент, и человек разрешил ему мелкое и команды насовсем (ADR 0030).
     pub trusted: bool,
-    /// Просьба человека, ради которой ИИ это делает. Номер ставит `agos-agent`, не модель (ADR 0036).
+    /// Просьба человека, ради которой ИИ это делает. Номер ставит `agos-agent`, не модель (ADR 0038).
     pub task: u64,
     /// Текст, который уйдёт. В журнал не пишется.
     pub text: String,
@@ -371,7 +371,7 @@ impl<J: Journal> Broker<J> {
             let journal_id = self.put_grant(right, by)?;
             return Ok(Decision::Allowed { journal_id, inverse: None });
         }
-        // Одно «да» на дело: дальше до его конца о системном не спрашиваем (решение Марса, ADR 0036).
+        // Одно «да» на дело: дальше до его конца о системном не спрашиваем (решение Марса, ADR 0038).
         if q.facts.own && q.facts.task != 0 && registry::find(&q.request.tool).is_some_and(|t| t.whole) {
             self.agreed = Some((q.facts.task, now + TASK));
         }
