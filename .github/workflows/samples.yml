@@ -7,35 +7,14 @@ permissions:
 jobs:
   samples:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
       - run: |
-          python3 -m venv p && p/bin/pip install -q piper-tts==1.9.2
-          p/bin/python tests/voice_samples.py piper
-      - if: always()
-        run: |
-          python3 -m venv s && s/bin/pip install -q torch numpy --index-url https://download.pytorch.org/whl/cpu
-          s/bin/pip install -q torchaudio --index-url https://download.pytorch.org/whl/cpu || true
-          s/bin/pip install -q omegaconf silero-stress==1.5
-          du -sh s ; du -sh ~/.cache/torch 2>/dev/null || true
-          s/bin/python tests/voice_samples.py silero
-          du -sh ~/.cache/torch; find ~/.cache/torch -name '*.pt' -size +1M -exec ls -la {} +
-      - run: |
-          sudo apt-get update -q >/dev/null && sudo apt-get install -y -q ffmpeg >/dev/null
-          cd samples
-          for v in piper-ru_RU-denis-medium piper-ru_RU-dmitri-medium piper-ru_RU-natasha-medium \
-            silero-v5_6_ru-xenia silero-v5_6_ru-eugene silero-v5_cis_base-ru_zhadyra silero-v5_cis_base-ru_ekaterina \
-            silero-v5_cis_base-ru_dmitriy silero-v5_cis_base-ru_igor; do
-            ffmpeg -nostdin -v error -i $v-short.wav -i $v-talk.wav -filter_complex "[0]apad=pad_dur=0.5[a];[a][1]concat=n=2:v=0:a=1,loudnorm=I=-18:TP=-2" -ac 1 -ar 24000 -b:a 48k $v.mp3
+          base=https://huggingface.co/rhasspy/piper-voices/resolve
+          rev=$(curl -sI $base/main/voices.json | tr -d '\r' | awk 'tolower($1)=="x-repo-commit:"{print $2}')
+          echo "НОМЕР $rev"
+          for v in denis dmitri natasha; do
+            for f in ru_RU-$v-medium.onnx ru_RU-$v-medium.onnx.json MODEL_CARD; do
+              curl -fsSL $base/$rev/ru/ru_RU/$v/medium/$f -o f; echo "СУММА $v $f $(sha256sum < f | cut -c1-64)"
+            done
+            sed 's/^/КАРТА /' f
           done
-          for v in piper-kk_KZ-issai-high-kk silero-v5_cis_base_nostress-kaz_zhadyra-kk; do
-            ffmpeg -nostdin -v error -i $v.wav -af loudnorm=I=-18:TP=-2 -ac 1 -ar 24000 -b:a 48k $v.mp3
-          done
-          python3 -c "
-          import json
-          for f in ('piper', 'silero'):
-              for r in json.load(open(f + '.json')): print('ЗАМЕР', r['name'], r['file'][-9:-4], r['seconds'], r['took'], r['factor'], r['rss_mb'], r.get('load'), r.get('mb'))"
-          for f in *.mp3; do echo "звук $f:"; base64 -w 0 $f; echo; done
