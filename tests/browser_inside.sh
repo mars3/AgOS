@@ -39,11 +39,14 @@ echo '<!doctype html><meta charset=utf-8><title>Светлый сайт</title><
 echo 'body { background: #fff; color: #222 } .box { background: #ffe9b0; padding: 20px }' > far.css
 echo '<!doctype html><meta charset=utf-8><title>Сайт с темой</title><style>:root { color-scheme: light dark } body { background: #f0fff0; color: #111; transition: background .3s } @media (prefers-color-scheme: dark) { body { background: #102030; color: #eee } }</style><h1>Сайт со своей тёмной темой</h1>' > own.html
 python3 -m http.server -b 127.0.0.1 8000 > /tmp/http.log 2>&1 &
+# Видеокарты здесь нет: пустые устройства показывают только, что браузер их получает.
+mkdir -p /run/agos; echo /lib:/usr/local/lib:/usr/lib > /run/agos/ld.path
+for part in 0 ctl -modeset -uvm; do [ -e /dev/nvidia$part ] || mknod -m 666 /dev/nvidia$part c 1 3; done
 cat > /tmp/session <<'S'
 cd; mkdir -p .local/share/agos-browser
 echo 'user_pref("devtools.console.stdout.chrome", true); user_pref("devtools.console.stdout.content", true);' > .local/share/agos-browser/user.js
 case $1 in old) drive=/tmp/drive-old ;; *) drive=/tmp/drive ;; esac
-export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 XKB_DEFAULT_LAYOUT=us
+export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 XKB_DEFAULT_LAYOUT=us __GLX_VENDOR_LIBRARY_NAME=nvidia
 mkdir -p Документы; echo секрет > Документы/тайна.txt
 # В системе программам нельзя нажимать клавиши и снимать экран. Проверке это нужно,
 # поэтому из настроек убран только этот запрет.
@@ -78,6 +81,8 @@ shot 2-site 5
 check "страница открылась" grep -q 'GET / ' /tmp/http.log
 proc=/proc/$(pgrep -o firefox-esr); root=$proc/root
 check "в домашней папке видны только загрузки" [ "$(ls -A "$root/home/agos" | tr '\n' ' ')" = ".config .local Загрузки " ]
+check "закрытый драйвер NVIDIA виден" ls "$root/dev/nvidia0" "$root/dev/nvidiactl" "$root/dev/nvidia-modeset" "$root/dev/nvidia-uvm" "$root/run/agos/ld.path"
+check "и его переменная" grep -q __GLX_VENDOR_LIBRARY_NAME=nvidia "$proc/environ"
 check "система только для чтения" no touch "$root/usr/x" "$root/home/agos/x" 2>/dev/null
 check "прав администратора нет" grep -q 'CapEff:.0000000000000000' "$proc/status"
 check "страницы в песочнице" [ "$(for p in $(pgrep -f isForBrowser); do grep '^Seccomp:' /proc/$p/status; done | sort -u | tr -d '\t')" = Seccomp:2 ]
@@ -122,6 +127,9 @@ sleep 70; shot l-revived
 check "зависший браузер заменён новым" no kill -0 "$main" 2>/dev/null
 check "адрес не потерян" grep -q 'GET /after ' /tmp/http.log
 check "просьбы о перезагрузке нет" sh -c '[ "$(wlrctl toplevel list | grep -c "^agos-browser")" = 1 ]'
+main=$(pgrep -o firefox-esr)
+check "после зависания видеокарты у браузера нет" [ -z "$(ls -d "/proc/$main/root/dev/dri" "/proc/$main/root/dev/nvidiactl" "/proc/$main/root/run/agos/ld.path" 2>/dev/null)" ]
+check "и переменной драйвера нет" no grep -q __GLX_VENDOR "/proc/$main/environ"
 check "причина записана" grep -q 'не отвечает, завершаю' "$HOME/.local/state/agos/browser.log"
 wtype -k Escape; pkill -o firefox-esr; sleep 3
 check "адрес с клавиатуры открылся" grep -q 'GET /typed ' /tmp/http.log

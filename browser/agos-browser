@@ -88,8 +88,15 @@ answers() {
 }
 
 web() {
-	gpu="--dev-bind-try /dev/dri /dev/dri"
-	[ ! -e "$own/no-gpu" ] || gpu=
+	# Всё, что даёт видеокарту, только здесь: без этой строки рисует процессор.
+	# Закрытому драйверу NVIDIA (ADR 0040) нужны свои устройства и путь к его библиотекам.
+	gpu=
+	if [ ! -e "$own/no-gpu" ]; then
+		gpu="--dev-bind-try /dev/dri /dev/dri --ro-bind-try /run/agos/ld.path /run/agos/ld.path"
+		for part in 0 ctl -modeset -uvm; do
+			gpu="$gpu --dev-bind-try /dev/nvidia$part /dev/nvidia$part"
+		done
+	fi
 	# shellcheck disable=SC2086
 	exec bwrap \
 		--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /sbin /sbin \
@@ -107,6 +114,7 @@ web() {
 		--setenv XDG_CACHE_HOME /tmp/cache --setenv XDG_RUNTIME_DIR "$run" --setenv WAYLAND_DISPLAY "$display" \
 		--setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$bus" \
 		--setenv MOZ_ENABLE_WAYLAND 1 --setenv GTK_THEME AgOS ${a11y:+--setenv LD_PRELOAD /usr/lib/agos/browser-typing.so --setenv AT_SPI_BUS_ADDRESS "$a11y" --setenv GNOME_ACCESSIBILITY 1} \
+		${gpu:+${__GLX_VENDOR_LIBRARY_NAME:+--setenv __GLX_VENDOR_LIBRARY_NAME "$__GLX_VENDOR_LIBRARY_NAME"}} \
 		--setenv ALSA_CARD "$(agos-speaker)" --setenv MOZ_CRASHREPORTER_DISABLE 1 --setenv MOZ_DBUS_REMOTE 1 \
 		--chdir "$home" \
 		/usr/lib/firefox-esr/firefox-esr --name agos-browser --profile "$profile" "$@"
