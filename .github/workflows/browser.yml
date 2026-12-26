@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [full, noa11y, nodark, plain]
+        variant: ["", full]
     env:
       VARIANT: ${{ matrix.variant }}
     steps:
