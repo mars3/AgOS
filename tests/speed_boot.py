@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import http.server
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -68,30 +69,30 @@ def measure() -> None:
                 break
             time.sleep(2)
         print("модель готова:", vm.run("cat /proc/uptime")[1].strip(), flush=True)
-        for n in range(3):
-            open_app(vm, f"браузер {n}", "agos-browser")
-        # Где он ждёт.
-        vm.run("(for i in $(seq 60); do echo == $i $(cut -d' ' -f1 /proc/uptime); for t in /proc/[0-9]*/task/*; do case $(cat $t/comm 2>/dev/null) in agos*|su|sh|llama*|kworker*|sleep|cat) continue;; esac; grep -q '^State:.*D' $t/status 2>/dev/null && echo $(cat $t/comm) $(sed 's/+.*//; s/.* //' $t/stack | head -9 | tr '\\n' ' '); done; sleep 0.2; done > /tmp/waits 2>&1 &)")
-        open_app(vm, "браузер с пробой", "agos-browser")
-        print(vm.run("ps -o pid,args | grep firefox | head -3; cat /tmp/waits | cut -c1-230 | head -150", 60)[1], flush=True)
-        # Профиль в памяти: сколько стоят записи на флешку.
-        vm.ok("P=/home/agos/.local/share/agos-browser; cp -a $P /tmp/profile && mount --bind /tmp/profile $P")
-        for n in range(2):
-            open_app(vm, f"профиль в памяти {n}", "agos-browser")
-        vm.run("umount /home/agos/.local/share/agos-browser")
-        for scheduler in ("mq-deadline", "bfq"):
-            vm.run(f"modprobe bfq; echo {scheduler} > /sys/block/sda/queue/scheduler; cat /sys/block/sda/queue/scheduler")
-            for nice in ("", "ionice -c 3 "):
-                forget(vm)
-                vm.run(f"{nice}rc-service agos-llm restart > /dev/null 2>&1; sleep 3; ionice -p $(pidof llama-server)")
-                open_app(vm, f"рядом читается модель, {scheduler}, {nice or 'обычно'}", "agos-files")
-                open_app(vm, f"рядом читается модель, {scheduler}, {nice or 'обычно'}", "agos-browser")
-                began = time.time()
-                for _ in range(150):
-                    if vm.run("su -s /bin/sh agos -c 'agos-ask '")[0] == 0:
-                        break
-                    time.sleep(2)
-                print(f"модель дочиталась ещё через {time.time() - began:.0f} с", flush=True)
+        open_app(vm, "браузер", "agos-browser")
+        vm.run(f"cd /tmp && wget -q -O strace.tar http://10.0.2.2:{PORT}/strace.tar && tar xf strace.tar && ls /tmp/st")
+        vm.ok("echo 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WAYLAND_DISPLAY=wayland-0 LD_LIBRARY_PATH=/tmp/st; cd; exec /tmp/st/strace -f -tt -T -o /tmp/trace agos-browser' > /tmp/traced; chmod 777 /tmp; rm -f /tmp/trace")
+        vm.run("(su -s /bin/sh agos /tmp/traced > /tmp/traced.log 2>&1 &)")
+        time.sleep(35)
+        vm.run("pkill -f firefox; sleep 2")
+        print(vm.run("wc -l /tmp/trace; cat /tmp/traced.log | head -5; grep execve /tmp/trace | grep -v ENOENT | cut -c1-150 | head -40", 60)[1], flush=True)
+        print(vm.run("grep -E '<([2-9]|1[0-9])\\.[0-9]+>$' /tmp/trace | cut -c1-260 | head -40", 60)[1], flush=True)
+        print(vm.run("grep -E '<9\\.|<10\\.' /tmp/trace | cut -d' ' -f1 | sort -u | head -3 | while read p; do grep -n \"^$p \" /tmp/trace | grep -B 25 -E '<9\\.|<10\\.' | cut -c1-200 | head -60; done", 60)[1], flush=True)
+        for title, tune in (
+            ("read_expire 30, fifo_batch 1", "echo 30 > /sys/block/sda/queue/iosched/read_expire; echo 1 > /sys/block/sda/queue/iosched/fifo_batch"),
+            ("ещё и read_ahead 256", "for q in /sys/block/sda /sys/block/dm-0; do cat $q/queue/read_ahead_kb; echo 256 > $q/queue/read_ahead_kb; done; cat /sys/class/bdi/btrfs*/read_ahead_kb; for q in /sys/class/bdi/btrfs*; do echo 256 > $q/read_ahead_kb; done"),
+        ):
+            print(vm.run(tune)[1])
+            forget(vm)
+            vm.run("rc-service agos-llm restart > /dev/null 2>&1; sleep 3")
+            open_app(vm, f"рядом читается модель, {title}", "agos-files")
+            open_app(vm, f"рядом читается модель, {title}", "agos-browser")
+            began = time.time()
+            for _ in range(150):
+                if vm.run("su -s /bin/sh agos -c 'agos-ask '")[0] == 0:
+                    break
+                time.sleep(2)
+            print(f"модель дочиталась ещё через {time.time() - began:.0f} с", flush=True)
         vm.poweroff()
 
 
@@ -105,6 +106,11 @@ def main() -> None:
     shutil.copy(TOOL, site / "agos-speed")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    global PORT
+    PORT = server.server_port
+    tool_sh = f"cd {ROOT} && AGOS_ROOT={ROOT} && . build/common.sh && TOOL=$AGOS_ROOT/.build/alpine && ensure_toolroot $TOOL && tool_sh "
+    subprocess.run(["bash", "-c", tool_sh + "'apk add --no-cache strace && mkdir -p /st && cp $(which strace) /st/ && ldd /st/strace | sed -n \"s/.*=> \\(.*\\) (.*/\\1/p\" | grep -v ld-musl | xargs -r -I% cp -L % /st/; tar cf /strace.tar -C / --transform s,^st,st, st || tar cf /strace.tar -C / st'"], check=True)
+    shutil.copy(ROOT / ".build/alpine/strace.tar", site / "strace.tar")
     try:
         first_run(server.server_port)
         measure()
