@@ -12,6 +12,7 @@ Card {
     Small { visible: !!text; text: card.net.address || "" }
     Rectangle { Layout.fillWidth: true; Layout.topMargin: 4; implicitHeight: 1; color: Style.glassLine; visible: list.count > 0 || note.visible }
     Small { id: note; Layout.fillWidth: true; visible: !!text; text: card.net.note || "" }
+    Press { visible: card.net.off === true; look: "accent"; label: "Включить Wi‑Fi"; ready: card.net.busy !== true; onAct: Core.send("home", "enable") }
     Scroll {
         Layout.fillWidth: true
         visible: list.count > 0

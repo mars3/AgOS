@@ -28,6 +28,9 @@ pub enum Message {
     Pick(String),
     Connect(String),
     Connected(String, Result<(), String>),
+    /// Включить Wi-Fi, выключенный клавишей.
+    Enable,
+    Enabled(bool),
     Cancel,
     Ask(Power),
     Do(Power),
@@ -64,6 +67,8 @@ pub struct Home {
     picked: Option<String>,
     busy: bool,
     error: Option<String>,
+    /// Кнопка «Включить Wi‑Fi» не помогла.
+    stuck: bool,
     ask: Option<Power>,
     power_failed: bool,
     english: bool,
@@ -108,6 +113,7 @@ impl Home {
             picked: None,
             busy: false,
             error: None,
+            stuck: false,
             ask: None,
             power_failed: false,
             english: false,
@@ -226,7 +232,10 @@ impl Home {
         } else {
             "Нет подключения".to_string()
         };
-        let note = if n.ready && !n.has_wifi {
+        let off = n.trouble.as_ref().is_some_and(|t| t.off);
+        let note = if let Some(t) = &n.trouble {
+            if off && self.stuck { "Включить не получилось. Нажмите клавишу с самолётиком" } else { t.text.as_str() }
+        } else if n.ready && !n.has_wifi {
             "Адаптер Wi‑Fi не найден. Подключите кабель или раздайте интернет с телефона по USB."
         } else if n.has_wifi && n.wifi.is_empty() {
             "Ищу сети Wi‑Fi"
@@ -234,7 +243,7 @@ impl Home {
             ""
         };
         let address = if n.address.is_empty() { String::new() } else { format!("Адрес {}", n.address) };
-        json!({ "state": state, "address": address, "note": note })
+        json!({ "state": state, "address": address, "note": note, "off": off, "busy": self.busy })
     }
 
     fn wifi(&self, w: &Wifi) -> Value {
@@ -309,6 +318,7 @@ impl Part for Home {
             "wifi" => Message::Pick(text()?),
             "connect" => Message::Connect(text()?),
             "cancel" => Message::Cancel,
+            "enable" => Message::Enable,
             "power" => Message::Ask(power()),
             "do" => Message::Do(power()),
             "set" => Message::Set(["short=0", "short=1", "web=0", "web=1", "voice=0", "voice=1", "memory=0", "memory=1"].into_iter().find(|s| arg == s)?),
@@ -334,6 +344,7 @@ impl Part for Home {
             }
             Message::Net(n) => {
                 self.net_seen |= n.ready;
+                self.stuck &= n.trouble.is_some();
                 self.net = n;
             }
             Message::Machine(m) => self.machine = m,
@@ -353,6 +364,16 @@ impl Part for Home {
                     Err(e) if self.picked.as_ref() == Some(&ssid) => self.error = Some(e),
                     Err(_) => {}
                 }
+                return load_net();
+            }
+            Message::Enable => {
+                self.busy = true;
+                self.stuck = false;
+                return blocking(net::enable, Message::Enabled);
+            }
+            Message::Enabled(ok) => {
+                self.busy = false;
+                self.stuck = !ok;
                 return load_net();
             }
             Message::Cancel => {
