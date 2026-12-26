@@ -1,45 +1,29 @@
-//! Самообучение модели (ADR 0039): разговор со службой `agos-learn` и слова для человека.
+//! Обучение модели (ADR 0039): разговор со службой `agos-learn` и слова для человека.
 
 #[path = "../../agent/src/learn.rs"]
 #[allow(dead_code)]
 mod shared;
 
-pub use shared::{Ask, Phase, View};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
-use std::time::Duration;
+pub use shared::{Ask, PACKED, Pair, View, bring, folder, pack};
 
-pub fn ask(what: Ask) -> Result<View, String> {
-    let talk = || -> std::io::Result<View> {
-        let mut s = UnixStream::connect(shared::SOCKET)?;
-        s.set_read_timeout(Some(Duration::from_secs(10)))?;
-        writeln!(s, "{}", serde_json::to_string(&what)?)?;
-        let mut line = String::new();
-        BufReader::new(s).read_line(&mut line)?;
-        Ok(serde_json::from_str(&line)?)
-    };
-    talk().map_err(|_| "Служба самообучения не отвечает".into())
+pub fn ask(what: &Ask) -> Result<View, String> {
+    shared::call(what, &[]).map_err(|_| shared::SILENT.into())
 }
 
 pub fn headline(s: &View) -> String {
-    match s.phase {
-        _ if s.paused => format!("Обучение ждёт, готово {}%", s.percent),
-        Phase::Prepare => "Собираю примеры".into(),
-        Phase::Train => format!("Учусь, готово {}%", s.percent),
-        Phase::Exam => "Проверяю, стала ли модель лучше".into(),
-        Phase::Rest if s.learned_at > 0 => format!("Модель выучила ваши примеры: {}", s.lessons),
-        Phase::Rest if s.on => "Модель копит примеры".into(),
-        Phase::Rest => "Модель не учится на ваших разговорах".into(),
+    match (s.exam, s.learned_at > 0, s.on) {
+        (true, ..) => "Проверяю, стала ли модель лучше".into(),
+        (_, false, _) => "Модель ещё ничему у вас не училась".into(),
+        (_, _, true) => format!("Модель выучила ваши примеры: {}", s.lessons),
+        _ => "Выученное выключено, работает прежняя модель".into(),
     }
 }
 
 pub fn details(s: &View) -> String {
-    match () {
-        () if s.paused => "Продолжу, когда компьютер освободится и будет на зарядке".into(),
-        () if s.phase != Phase::Rest => "Компьютером можно пользоваться, обучение уступает".into(),
-        () if !s.on => "Если включить, модель будет учиться на удачных ответах и ваших поправках. Всё остаётся на этом компьютере".into(),
-        () if s.ready < s.need => format!("Примеров {} из {}. Учится сама, когда компьютер свободен и на зарядке", s.ready, s.need),
-        () => format!("Примеров {}. Учится сама, когда компьютер свободен и на зарядке", s.ready),
+    match s.pairs.len() {
+        _ if s.exam => "Несколько минут. Компьютером можно пользоваться".into(),
+        n if n < s.need => format!("Верных пар {n} из {}. Пара появляется, когда вы говорите ИИ «верно» после ответа", s.need),
+        n => format!("Верных пар {n}. Обучение начинаете только вы"),
     }
 }
 
@@ -49,14 +33,15 @@ mod tests {
 
     #[test]
     fn words_for_a_person() {
-        let mut s = View { need: 40, ready: 12, ..View::default() };
-        assert_eq!(headline(&s), "Модель не учится на ваших разговорах");
+        let mut s = View { need: 40, pairs: vec![Pair::default(); 12], ..View::default() };
+        assert_eq!(headline(&s), "Модель ещё ничему у вас не училась");
+        assert!(details(&s).starts_with("Верных пар 12 из 40"));
+        (s.learned_at, s.lessons) = (1, 50);
+        assert_eq!(headline(&s), "Выученное выключено, работает прежняя модель");
         s.on = true;
-        assert!(details(&s).starts_with("Примеров 12 из 40"));
-        (s.phase, s.percent) = (Phase::Train, 30);
-        assert_eq!(headline(&s), "Учусь, готово 30%");
-        s.paused = true;
-        assert_eq!(headline(&s), "Обучение ждёт, готово 30%");
+        assert_eq!(headline(&s), "Модель выучила ваши примеры: 50");
+        s.exam = true;
+        assert!(details(&s).starts_with("Несколько минут"));
         assert_eq!(serde_json::to_string(&Ask::On(true)).unwrap(), r#"{"on":true}"#);
     }
 }

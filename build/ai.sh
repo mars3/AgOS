@@ -38,6 +38,7 @@ install -m 0755 agent/openrc/agos-models "$ROOTFS/etc/init.d/agos-models"
 # Самообучение (ADR 0039). Без программы обучения служба только отвечает, что её ещё нет.
 install -m 0755 agent/openrc/agos-learn "$ROOTFS/etc/init.d/agos-learn"
 # Что ещё можно скачать (ADR 0032). Самих этих моделей в образе нет.
+install -D -m 0644 agent/learn.py "$ROOTFS/usr/share/agos/learn.py"
 install -D -m 0644 agent/models.json "$ROOTFS/usr/share/agos/llm-models.json"
 install -m 0755 agent/openrc/agos-agent "$ROOTFS/etc/init.d/agos-agent"
 install -m 0755 agent/openrc/agos-warm "$ROOTFS/etc/init.d/agos-warm"

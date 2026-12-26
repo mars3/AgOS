@@ -16,6 +16,10 @@ pub struct Local {
     school: Option<learn::View>,
     /// Нажато «Стереть выученное», ждём второго нажатия.
     erasing: bool,
+    /// Открыт список пар.
+    listed: bool,
+    /// Что вышло из последнего нажатия, если это не ошибка.
+    told: &'static str,
 }
 
 #[derive(Clone, Debug)]
@@ -26,6 +30,9 @@ pub enum Message {
     Sure(Option<String>),
     Learn(learn::Ask),
     Erase(bool),
+    List(bool),
+    Pack,
+    Bring,
     Learned { asked: bool, view: Result<learn::View, String> },
     Came { asked: bool, view: Result<View, String> },
 }
@@ -37,7 +44,7 @@ fn ask(what: Ask) -> Task<Message> {
 
 fn study(what: learn::Ask) -> Task<Message> {
     let asked = what != learn::Ask::State;
-    blocking(move || learn::ask(what)).map(move |view| Message::Learned { asked, view })
+    blocking(move || learn::ask(&what)).map(move |view| Message::Learned { asked, view })
 }
 
 fn look() -> Task<Message> {
@@ -59,8 +66,17 @@ impl Local {
                 return Some(ask(what));
             }
             Message::Sure(id) => self.removing = id,
+            Message::List(open) => self.listed = open,
+            Message::Pack => {
+                self.told = learn::PACKED;
+                return Some(blocking(|| learn::pack(&learn::folder())).map(|view| Message::Learned { asked: true, view }));
+            }
+            Message::Bring => {
+                self.told = "";
+                return Some(blocking(|| learn::bring(&learn::folder().join("layer.gguf"))).map(|view| Message::Learned { asked: true, view }));
+            }
             Message::Learn(what) => {
-                self.erasing = false;
+                (self.erasing, self.told) = (false, "");
                 return Some(study(what));
             }
             Message::Erase(yes) => self.erasing = yes,
@@ -69,7 +85,16 @@ impl Local {
                 if !asked && let Some(old) = self.school.as_ref().filter(|_| view.trouble.is_empty()) {
                     view.trouble = old.trouble.clone();
                 }
+                if asked && !view.trouble.is_empty() {
+                    self.told = "";
+                }
                 self.school = Some(view);
+            }
+            Message::Learned { asked: true, view: Err(why) } => {
+                self.told = "";
+                if let Some(s) = &mut self.school {
+                    s.trouble = why;
+                }
             }
             // Службы нет в старом образе и в безопасном режиме: страница работает без этой карточки.
             Message::Learned { view: Err(_), .. } => self.school = None,
@@ -95,7 +120,7 @@ impl Local {
         let Some(now) = &self.now else { return page.padding(24).into() };
         page = page.push(self.summary(now));
         if let Some(s) = &self.school {
-            page = page.push(title("Самообучение")).push(self.school(s));
+            page = page.push(title("Обучение модели")).push(self.school(s));
         }
         page = page.push(title("Все модели"));
         page = page.push(self.built_in(now));
@@ -128,29 +153,44 @@ impl Local {
 
     /// Чему модель выучилась у человека и как это вернуть назад.
     fn school<'a>(&self, s: &'a learn::View) -> Element<'a, Message> {
-        let words = column![text(learn::headline(s)).size(BODY).font(ui::MEDIUM).color(TEXT), small(learn::details(s))].spacing(4);
-        let on = button(if s.on { "Выключить" } else { "Включить" }, Some(Message::Learn(learn::Ask::On(!s.on))));
-        let mut card = column![row![container(words).width(Length::Fill), on].spacing(12).align_y(Alignment::Center)].spacing(10);
-        if s.phase == learn::Phase::Train {
-            card = card.push(bar(f32::from(s.percent)));
+        let mut head = row![container(column![text(learn::headline(s)).size(BODY).font(ui::MEDIUM).color(TEXT), small(learn::details(s))].spacing(4)).width(Length::Fill)].spacing(12).align_y(Alignment::Center);
+        if s.learned_at > 0 && !s.exam {
+            head = head.push(button(if s.on { "Выключить" } else { "Включить" }, Some(Message::Learn(learn::Ask::On(!s.on)))));
         }
-        if !s.last.is_empty() {
-            card = card.push(small(&s.last));
+        let mut card = column![head].spacing(10);
+        for line in [s.last.as_str(), self.told].into_iter().filter(|l| !l.is_empty()) {
+            card = card.push(small(line));
         }
         if !s.trouble.is_empty() {
             card = card.push(text(&s.trouble).size(SMALL).color(RED));
         }
         let mut buttons = row![].spacing(8);
-        if s.phase != learn::Phase::Rest {
+        if s.exam {
             buttons = buttons.push(button("Остановить", Some(Message::Learn(learn::Ask::Stop))));
-        } else if s.on && s.ready >= s.need {
-            buttons = buttons.push(button("Учиться сейчас", Some(Message::Learn(learn::Ask::Now))));
-        }
-        if self.erasing {
+        } else if self.erasing {
             buttons = buttons.push(press(label("Стереть всё выученное"), Look::Danger, Some(Message::Learn(learn::Ask::Reset))).padding([10, 16])).push(button("Нет", Some(Message::Erase(false))));
-        } else if s.back {
-            buttons = buttons.push(button("Вернуть прежнюю", Some(Message::Learn(learn::Ask::Back)))).push(button("Стереть выученное", Some(Message::Erase(true))));
+        } else {
+            if !s.pairs.is_empty() {
+                buttons = buttons.push(button(if self.listed { "Скрыть пары" } else { "Показать пары" }, Some(Message::List(!self.listed))));
+            }
+            if s.pairs.len() >= s.need {
+                buttons = buttons.push(button("Собрать для обучения", Some(Message::Pack))).push(button("Проверить готовый слой", Some(Message::Bring)));
+            }
+            if s.back {
+                buttons = buttons.push(button("Вернуть предыдущий", Some(Message::Learn(learn::Ask::Back))));
+            }
+            if s.learned_at > 0 {
+                buttons = buttons.push(button("Стереть", Some(Message::Erase(true))));
+            }
         }
+        // Человек видит ровно то, на чём модель будет учиться, и убирает лишнее.
+        if self.listed {
+            for p in &s.pairs {
+                let words = column![text(&p.ask).size(BODY).color(TEXT), small(if p.check { format!("{}\nТолько для проверки", p.answer) } else { p.answer.clone() })].spacing(2);
+                card = card.push(row![container(words).width(Length::Fill), button("Убрать", Some(Message::Learn(learn::Ask::Skip(p.id))))].spacing(12).align_y(Alignment::Center));
+            }
+        }
+        let buttons = buttons.wrap();
         framed(card.push(buttons).into(), s.learned_at > 0)
     }
 

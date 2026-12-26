@@ -23,4 +23,4 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: tests/learn_probe/run.sh
+      - run: tests/learn_probe/run.sh "" "--rate 2e-4" "--keep 3"

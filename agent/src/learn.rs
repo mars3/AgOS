@@ -3,8 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io;
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const SOCKET: &str = "/run/agos/learn.sock";
 /// Надстройки (LoRA). Пишет `agos-learn`, читает `agos-llm`, остальным папка закрыта.
@@ -54,52 +56,112 @@ pub fn switch(dir: &Path, to: Option<&Active>) -> io::Result<()> {
     fs::rename(new, path)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Обученный слой больше этого не бывает: ранг 8 у 2B занимает около мегабайта.
+pub const MAX_LAYER: u64 = 64 << 20;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
     State,
-    /// Разрешить или запретить учиться на разговорах.
+    /// Прикладывать слой к модели или нет. Файл остаётся.
     On(bool),
-    /// Учиться сейчас, не дожидаясь простоя.
-    Now,
-    /// Прервать начатое обучение. Включённая надстройка остаётся.
+    /// Пара, которую человек написал сам.
+    Add { ask: String, answer: String },
+    /// Убрать пару из списка. Разговор остаётся.
+    Skip(u64),
+    /// Отдать примеры для программы обучения.
+    Pack,
+    /// Принять слой: следом идёт столько байтов файла.
+    Bring(u64),
+    /// Прервать проверку принесённого слоя.
     Stop,
-    /// Вернуть предыдущую надстройку, а если её не было, исходную модель.
+    /// Поменять местами слой и предыдущий.
     Back,
     /// Стереть всё выученное.
     Reset,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Phase {
-    #[default]
-    Rest,
-    Prepare,
-    Train,
-    Exam,
+/// Просьба и ответ, который человек признал верным.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pair {
+    pub id: u64,
+    pub ask: String,
+    pub answer: String,
+    /// На этой паре не учат, а проверяют.
+    pub check: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct View {
+    /// Слой приложен к модели.
     pub on: bool,
-    /// Сколько примеров годится сейчас и сколько их нужно для первого обучения.
-    pub ready: usize,
-    pub need: usize,
-    pub phase: Phase,
-    /// Обучение стоит: компьютер занят или работает от батареи.
-    pub paused: bool,
-    pub percent: u8,
-    /// Когда выучена включённая надстройка. Ноль: работает исходная модель.
+    /// Слой есть на диске, включён он или нет.
     pub learned_at: u64,
     pub lessons: usize,
-    /// Есть куда возвращаться.
+    /// Есть предыдущий слой.
     pub back: bool,
-    /// Чем кончилось последнее обучение, словами для человека.
+    pub pairs: Vec<Pair>,
+    pub need: usize,
+    /// Идёт проверка принесённого слоя.
+    pub exam: bool,
+    /// Чем кончилось последнее дело, словами для человека.
     pub last: String,
     pub trouble: String,
+    /// Ответ на `Pack`: содержимое файла с примерами.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub pack: String,
 }
+
+/// Вопрос службе от человека: команды `agos` или окна. `file`: байты слоя для `Bring`.
+pub fn call(ask: &Ask, file: &[u8]) -> io::Result<View> {
+    let mut s = UnixStream::connect(SOCKET)?;
+    // Набор примеров складывает сама модель, это не мгновенно.
+    s.set_read_timeout(Some(Duration::from_secs(if matches!(ask, Ask::Pack) { 180 } else { 20 })))?;
+    writeln!(s, "{}", serde_json::to_string(ask)?)?;
+    // Отказ приходит раньше, чем служба дочитает файл: он важнее ошибки записи.
+    let sent = s.write_all(file);
+    let mut line = String::new();
+    BufReader::new(s).read_line(&mut line)?;
+    sent?;
+    Ok(serde_json::from_str(&line)?)
+}
+
+/// Папка обучения в домашней папке человека.
+pub fn folder() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/home/agos".into())).join("Обучение")
+}
+
+/// Складывает в папку примеры и программу обучения. Дальше её запускает человек, здесь или на другом компьютере.
+pub fn pack(dir: &Path) -> Result<View, String> {
+    let mut v = call(&Ask::Pack, &[]).map_err(|_| SILENT)?;
+    let text = std::mem::take(&mut v.pack);
+    if text.is_empty() {
+        return Ok(v);
+    }
+    let put = || {
+        fs::create_dir_all(dir)?;
+        // Слой от прошлого набора больше не подойдёт.
+        let _ = fs::remove_file(dir.join("layer.gguf"));
+        fs::copy("/usr/share/agos/learn.py", dir.join("learn.py"))?;
+        fs::write(dir.join("pairs.jsonl"), text)
+    };
+    put().map_err(|e: io::Error| format!("Папка «Обучение» не записалась: {e}"))?;
+    Ok(v)
+}
+
+pub fn bring(file: &Path) -> Result<View, String> {
+    let size = fs::metadata(file).map_err(|_| format!("Нет файла {}", file.display()))?.len();
+    if size > MAX_LAYER {
+        return Err("Это не слой: файл слоя весит около мегабайта".into());
+    }
+    let bytes = fs::read(file).map_err(|e| format!("Файл не прочитался: {e}"))?;
+    call(&Ask::Bring(bytes.len() as u64), &bytes).map_err(|_| SILENT.into())
+}
+
+pub const PACKED: &str = "Папка «Обучение» готова. Перенесите её на компьютер с Windows, Linux или macOS, где свободно 14 ГБ памяти, и запустите там: uv run learn.py. Появится layer.gguf, верните его в эту же папку";
+pub const SILENT: &str = "Служба обучения не отвечает";
 
 #[cfg(test)]
 mod tests {

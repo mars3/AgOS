@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
-# Самообучение модели. Пока человек его не включил, только отвечает экрану.
+# Обучение модели: список пар и проверка слоя. Сама служба не учит (ADR 0039).
 
-name="Самообучение"
+name="Обучение модели"
 supervisor=supervise-daemon
 command=/usr/libexec/agos-learn
 output_log=/var/log/agos-learn.log
@@ -18,6 +18,6 @@ start_pre() {
 	checkpath -d -m 0755 /run/agos
 	checkpath -d -m 0755 /var/agos/models
 	checkpath -d -m 0755 -o agos-agent:agos-agent /var/agos/ai
-	# В журнале только ход обучения. Разговоров в нём нет.
+	# В журнале только ход проверки. Разговоров в нём нет.
 	checkpath -f -m 0644 /var/log/agos-learn.log
 }

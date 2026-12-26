@@ -1,17 +1,18 @@
 //! Из каких разговоров модель учится и как решается, стала ли она лучше (ADR 0039).
 
-use crate::learn::Active;
-use crate::{llm, service};
+use crate::learn::{Active, Pair};
+use crate::{llm, service, skills};
+use agos_control::apps::{self, App};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
-/// Меньше примеров модель скорее испортят, чем научат.
+/// В пробе хватило 60 коротких. Меньше сорока не мерили.
 pub const NEED: usize = 40;
-/// Столько новых примеров стоят нового обучения.
-pub const FRESH: usize = 20;
-/// Больше за одну ночь ноутбук не пройдёт. Берутся последние.
+/// Больше ноутбук за ночь не пройдёт. Берутся последние.
 const MOST: usize = 300;
+/// Длиннее этого пара в списке не показывается целиком и в сравнении не участвует.
+const LONG: usize = 1000;
 /// Каждый пятый пример не учится никогда: на нём проверяется, помогло ли учение.
 const HOLD: u64 = 5;
 
@@ -37,8 +38,6 @@ pub struct Lesson {
     pub messages: Vec<Value>,
     pub tools: Vec<String>,
     pub short: bool,
-    /// Человек поправил или похвалил сам: такой пример идёт дважды.
-    pub strong: bool,
 }
 
 #[derive(Debug, Default)]
@@ -74,33 +73,49 @@ fn whole(messages: &[Value]) -> bool {
     role(first) == "user" && !words(first).is_empty() && role(last) == "assistant" && !words(last).is_empty() && last["tool_calls"].as_array().is_none_or(Vec::is_empty)
 }
 
-/// Читает записи `agos-agent`. Битая строка пропускается: питание могли выключить посреди записи.
+#[derive(Default)]
+struct Mark {
+    /// Человек сам сказал, что ответ верный. Собственная догадка ИИ («good») сюда не идёт.
+    praised: bool,
+    bad: bool,
+    skipped: bool,
+    instead: u64,
+}
+
+/// Читает записи `agos-agent` и свои. Битая строка пропускается: питание могли выключить посреди записи.
 pub fn read(text: &str) -> Book {
-    let (mut talks, mut marks, mut book) = (BTreeMap::new(), HashMap::new(), Book::default());
+    let (mut talks, mut marks, mut book) = (BTreeMap::new(), HashMap::<u64, Mark>::new(), Book::default());
     for line in text.lines().filter_map(|l| serde_json::from_str::<Line>(l).ok()) {
-        if line.messages.is_empty() {
-            marks.insert(line.id, (line.mark, line.instead));
-        } else {
+        if !line.messages.is_empty() {
             talks.insert(line.id, line);
+            continue;
+        }
+        let m = marks.entry(line.id).or_default();
+        match line.mark.as_str() {
+            "praise" => (m.praised, m.bad) = (true, false),
+            "bad" => m.bad = true,
+            "skip" => m.skipped = true,
+            "good" => m.instead = line.instead,
+            "forgotten" => book.forgotten.push(line.id),
+            _ => {}
         }
     }
-    book.forgotten = marks.iter().filter(|(_, m)| m.0 == "forgotten").map(|(id, _)| *id).collect();
     // Один вопрос учится один раз, верен последний ответ.
     let mut by_question: HashMap<String, Lesson> = HashMap::new();
     for (id, t) in &talks {
-        let Some((mark, instead)) = marks.get(id) else { continue };
-        if !matches!(mark.as_str(), "good" | "praise") || t.web || t.files || !t.model.is_empty() || !whole(&t.messages) || secret(&t.messages) {
+        let Some(m) = marks.get(id).filter(|m| m.praised && !m.bad && !m.skipped) else { continue };
+        if book.forgotten.contains(id) || t.web || t.files || !t.model.is_empty() || !whole(&t.messages) || secret(&t.messages) {
             continue;
         }
         let mut messages = t.messages.clone();
-        // Поправка: учим отвечать верно на самый первый вопрос, а не на «нет, не так».
-        let failed = talks.get(instead).filter(|f| *instead != 0 && !f.web && !f.files && !book.forgotten.contains(instead) && !secret(&f.messages));
-        if *instead != 0 {
+        if m.instead != 0 {
+            // Поправка: учим отвечать верно на самый первый вопрос, а не на «нет, не так».
+            let failed = talks.get(&m.instead).filter(|f| !f.web && !f.files && !book.forgotten.contains(&m.instead) && !secret(&f.messages));
             let Some(question) = failed.and_then(|f| f.messages.first()).filter(|q| role(q) == "user" && !words(q).is_empty()) else { continue };
             messages[0] = question.clone();
         }
         let question = words(&messages[0]).to_lowercase();
-        by_question.insert(question, Lesson { id: *id, messages, tools: t.tools.clone(), short: t.short, strong: *instead != 0 || mark == "praise" });
+        by_question.insert(question, Lesson { id: *id, messages, tools: t.tools.clone(), short: t.short });
     }
     book.lessons = by_question.into_values().collect();
     book.lessons.sort_by_key(|l| l.id);
@@ -109,23 +124,45 @@ pub fn read(text: &str) -> Book {
     book
 }
 
-/// Что учить и на чём проверять. Проверочный пример узнаётся по вопросу и поэтому всегда один и тот же.
+/// Строки для своей пары человека: такая же запись, как у разговора, и его же пометка.
+pub fn own(id: u64, ask: &str, answer: &str, apps: &[App]) -> Result<String, String> {
+    let (ask, answer) = (ask.trim(), answer.trim());
+    if ask.is_empty() || answer.is_empty() || ask.chars().count() > LONG || answer.chars().count() > LONG {
+        return Err("Нужны просьба и ответ, каждый не длиннее тысячи знаков".into());
+    }
+    let messages = [json!({"role": "user", "content": ask}), json!({"role": "assistant", "content": answer})];
+    if secret(&messages) {
+        return Err("Похоже на пароль или номер. Такое модель не учит: выученное назад не вынуть".into());
+    }
+    let tools: Vec<String> = skills::functions(ask, apps).iter().filter_map(|f| f["function"]["name"].as_str().map(Into::into)).collect();
+    Ok(format!("{}\n{}\n", json!({"id": id, "messages": messages, "tools": tools, "short": true}), json!({"id": id, "mark": "praise"})))
+}
+
+/// Список для человека: ровно то, что уйдёт в обучение.
+pub fn pairs(lessons: &[Lesson]) -> Vec<Pair> {
+    lessons.iter().map(|l| Pair { id: l.id, ask: words(&l.messages[0]).into(), answer: l.answer().into(), check: held(l) }).collect()
+}
+
+impl Lesson {
+    pub fn answer(&self) -> &str {
+        self.messages.last().map_or("", words)
+    }
+}
+
+/// Проверочный пример узнаётся по вопросу и поэтому всегда один и тот же.
+fn held(l: &Lesson) -> bool {
+    let hash = words(&l.messages[0]).to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    (hash >> 32) % HOLD == 0
+}
+
+/// Что учить и на чём проверять.
 pub fn split(lessons: &[Lesson]) -> (Vec<&Lesson>, Vec<&Lesson>) {
-    let held = |l: &&Lesson| {
-        let hash = words(&l.messages[0]).to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-        (hash >> 32) % HOLD == 0
-    };
     lessons.iter().partition(|l| !held(l))
 }
 
 /// Включённая надстройка помнит то, что человек велел забыть.
 pub fn must_forget(active: &Active, book: &Book) -> bool {
     active.lessons.iter().any(|id| book.forgotten.contains(id))
-}
-
-/// Сколько примеров ещё не видела ни одна попытка.
-pub fn fresh(lessons: &[Lesson], seen: u64) -> usize {
-    lessons.iter().filter(|l| l.id > seen).count()
 }
 
 /// Что отправить `llama-server`, чтобы он сам сложил вопрос так, как видит его в работе.
@@ -143,25 +180,47 @@ pub fn prompt(lesson: &Lesson) -> Option<Value> {
     Some(body)
 }
 
-/// Окно, в которое целиком входят почти все примеры. Лишнее окно стоит времени: короткий пример считается как длинный.
-pub fn window(sizes: &[usize]) -> usize {
-    let fits = |w: usize| sizes.iter().filter(|s| **s <= w).count() * 10 >= sizes.len() * 9;
-    if fits(1024) { 1024 } else { 2048 }
+/// Вопрос экзамена или обычная просьба, как их задал бы `agos-agent`.
+pub fn plain(question: &str) -> Value {
+    let functions = skills::functions(question, &apps::load());
+    let mut body = json!({"messages": [llm::system(llm::Mode::of(&functions), true, ""), {"role": "user", "content": question}], "chat_template_kwargs": {"enable_thinking": false}});
+    if !functions.is_empty() {
+        body["tools"] = functions.into();
+    }
+    body
 }
 
-/// Готовая строка для программы обучения. Шаблон ей даём пустой: разговор уже сложен.
-pub fn row(prompt: &str, answer: &str) -> String {
-    json!({"messages": [{"role": "user", "content": format!("{prompt}{answer}<|im_end|>\n")}]}).to_string()
+/// Обычные просьбы. Ответов к ним нет: программа обучения следит, чтобы модель начинала отвечать на них как раньше.
+pub fn usual() -> Vec<String> {
+    serde_json::from_str(include_str!("../usual.json")).unwrap_or_default()
 }
 
-pub const TEMPLATE: &str = "{% for m in messages %}{{ m.content }}{% endfor %}";
+/// Так программа обучения подписывает слой: какие примеры в нём, служба помнит по этому номеру.
+pub fn signed(layer: &[u8]) -> Option<u64> {
+    const MARK: &[u8] = b"agos-pack-";
+    let head = &layer[..layer.len().min(1 << 16)];
+    if !head.starts_with(b"GGUF") {
+        return None;
+    }
+    let at = head.windows(MARK.len()).position(|w| w == MARK)? + MARK.len();
+    let digits: String = head[at..].iter().take(20).take_while(|b| b.is_ascii_digit()).map(|b| char::from(*b)).collect();
+    digits.parse().ok()
+}
 
-/// Последняя ошибка на проверочных примерах из вывода программы обучения.
-pub fn loss(output: &str) -> Option<f64> {
-    let tail = &output[output.rfind("val: ")?..];
-    let number = tail.split("loss=").last()?;
-    let end = number.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | 'e' | '+'))).unwrap_or(number.len());
-    number[..end].parse().ok().filter(|l: &f64| l.is_finite() && *l > 0.0)
+/// Насколько ответ похож на принятый человеком, от 0 до 1: доля общих знаков в том же порядке.
+pub fn alike(said: &str, right: &str) -> f64 {
+    let cut = |t: &str| t.trim().chars().take(LONG).collect::<Vec<_>>();
+    let (a, b) = (cut(said), cut(right));
+    let mut row = vec![0_u32; b.len() + 1];
+    for x in &a {
+        let mut corner = 0;
+        for (j, y) in b.iter().enumerate() {
+            let up = row[j + 1];
+            row[j + 1] = if x == y { corner + 1 } else { up.max(row[j]) };
+            corner = up;
+        }
+    }
+    if a.is_empty() || b.is_empty() { 0.0 } else { 2.0 * f64::from(row[b.len()]) / (a.len() + b.len()) as f64 }
 }
 
 /// Вопрос экзамена. Его ни человек, ни модель не меняют: он в образе.
@@ -199,8 +258,8 @@ impl Question {
 pub struct Marks {
     /// По вопросам экзамена, в одном порядке.
     pub exam: Vec<bool>,
-    /// Ошибка на проверочных примерах человека, меньше лучше.
-    pub loss: f64,
+    /// Насколько ответы на проверочные просьбы похожи на принятые человеком, от 0 до 1.
+    pub alike: f64,
 }
 
 /// Новая включается, только если не разучилась ничему и заметно лучше понимает человека.
@@ -210,10 +269,10 @@ pub fn better(old: &Marks, new: &Marks) -> Result<(), String> {
     }
     let lost = old.exam.iter().zip(&new.exam).filter(|(o, n)| **o && !**n).count();
     if lost > 0 {
-        return Err(format!("Новая версия разучилась отвечать на {lost} из {} вопросов экзамена, оставлена прежняя", old.exam.len()));
+        return Err(format!("С новым слоем модель разучилась отвечать на {lost} из {} обычных вопросов. Оставлена прежняя", old.exam.len()));
     }
-    if !(new.loss < old.loss * 0.98) {
-        return Err("Новая версия не стала лучше на ваших примерах, оставлена прежняя".into());
+    if !(new.alike >= old.alike + 0.02) {
+        return Err("Новый слой не помог: на проверочные просьбы модель отвечает так же, как раньше. Оставлена прежняя".into());
     }
     Ok(())
 }
@@ -230,44 +289,58 @@ mod tests {
     }
 
     #[test]
-    fn learns_only_from_what_worked_here() {
+    fn learns_only_what_the_person_accepted() {
+        let praise = r#""mark":"praise""#;
         let text = [
             talk(1, "без оценки", "а", ""),
-            talk(2, "хорошо", "а", ""), mark(2, r#""mark":"good""#),
-            talk(3, "плохо", "а", ""), mark(3, r#""mark":"bad","fix":"не так""#),
-            talk(4, "с сайта", "а", r#","web":true"#), mark(4, r#""mark":"good""#),
-            talk(5, "из файла", "а", r#","files":true"#), mark(5, r#""mark":"good""#),
-            talk(6, "другая модель", "а", r#","model":"qwen-9b""#), mark(6, r#""mark":"good""#),
-            talk(7, "мой пароль от почты кот", "а", ""), mark(7, r#""mark":"good""#),
-            talk(8, "карта 4400 1234 5678 9010", "а", ""), mark(8, r#""mark":"praise""#),
-            talk(9, "Хорошо", "лучше", ""), mark(9, r#""mark":"praise""#),
+            talk(2, "ИИ сам решил, что удалось", "а", ""), mark(2, r#""mark":"good""#),
+            talk(3, "плохо", "а", ""), mark(3, praise), mark(3, r#""mark":"bad","fix":"не так""#),
+            talk(4, "с сайта", "а", r#","web":true"#), mark(4, praise),
+            talk(5, "из файла", "а", r#","files":true"#), mark(5, praise),
+            talk(6, "другая модель", "а", r#","model":"qwen-9b""#), mark(6, praise),
+            talk(7, "мой пароль от почты кот", "а", ""), mark(7, praise),
+            talk(8, "карта 4400 1234 5678 9010", "а", ""), mark(8, praise),
+            talk(9, "Хорошо", "старый", ""), mark(9, praise),
             mark(10, r#""mark":"forgotten""#),
-            r#"{"id":11,"messages":[{"role":"us"#.into(),
+            talk(11, "хорошо", "лучше", ""), mark(11, praise),
+            talk(12, "убрано из списка", "а", ""), mark(12, praise), mark(12, r#""mark":"skip""#),
+            r#"{"id":13,"messages":[{"role":"us"#.into(),
         ].join("\n");
         let book = read(&text);
-        assert_eq!(book.lessons.iter().map(|l| (l.id, l.strong)).collect::<Vec<_>>(), [(9, true)], "повтор вопроса заменил прежний ответ");
+        assert_eq!(pairs(&book.lessons).iter().map(|p| (p.id, p.ask.as_str(), p.answer.as_str())).collect::<Vec<_>>(), [(11, "хорошо", "лучше")], "повтор вопроса заменил прежний ответ");
         assert_eq!(book.forgotten, [10]);
         assert!(must_forget(&Active { lessons: vec![3, 10], ..Active::default() }, &book));
-        assert!(!must_forget(&Active { lessons: vec![9], ..Active::default() }, &book));
+        assert!(!must_forget(&Active { lessons: vec![11], ..Active::default() }, &book));
     }
 
     #[test]
     fn correction_teaches_the_first_question() {
-        let text = |forgotten: &str| [talk(1, "открой почту", "ошибка", ""), mark(1, r#""mark":"bad""#), talk(2, "нет, в браузере", "верно", ""), mark(2, r#""mark":"good","instead":1"#), forgotten.into()].join("\n");
-        let l = &read(&text("")).lessons[0];
-        assert_eq!((words(&l.messages[0]), words(&l.messages[1]), l.strong), ("открой почту", "верно", true));
-        assert!(read(&text(&mark(1, r#""mark":"forgotten""#))).lessons.is_empty());
+        let text = |more: &str| [talk(1, "открой почту", "ошибка", ""), mark(1, r#""mark":"bad""#), talk(2, "нет, в браузере", "верно", ""), mark(2, r#""mark":"good","instead":1"#), more.into()].join("\n");
+        assert!(read(&text("")).lessons.is_empty(), "человек ещё не сказал, что теперь верно");
+        let praised = text(&mark(2, r#""mark":"praise""#));
+        let p = &pairs(&read(&praised).lessons)[0];
+        assert_eq!((p.ask.as_str(), p.answer.as_str()), ("открой почту", "верно"));
+        assert!(read(&format!("{praised}\n{}", mark(1, r#""mark":"forgotten""#))).lessons.is_empty());
+    }
+
+    #[test]
+    fn own_pairs() {
+        let line = own(5, " Сделай громкость 30 процентов ", "Готово.", &[]).unwrap();
+        let l = &read(&line).lessons[0];
+        assert_eq!((words(&l.messages[0]), l.answer(), l.tools.contains(&"set_volume".to_string())), ("Сделай громкость 30 процентов", "Готово.", true));
+        for (a, b) in [("", "б"), ("а", " "), ("мой пароль", "кот")] {
+            assert!(own(5, a, b, &[]).is_err());
+        }
     }
 
     #[test]
     fn held_out_examples_never_become_lessons() {
-        let all: Vec<Lesson> = (0..200).map(|i| Lesson { id: i, messages: vec![json!({"role": "user", "content": format!("вопрос {i}")})], tools: vec![], short: true, strong: false }).collect();
+        let all: Vec<Lesson> = (0..200).map(|i| Lesson { id: i, messages: vec![json!({"role": "user", "content": format!("вопрос {i}")})], tools: vec![], short: true }).collect();
         let (teach, check) = split(&all);
         assert!((20..=60).contains(&check.len()), "{}", check.len());
         let (_, again) = split(&all[50..]);
         assert!(again.iter().all(|l| check.contains(l)) && teach.len() + check.len() == 200);
-        assert_eq!(fresh(&all, 149), 50);
-        assert_eq!((window(&[100, 1024]), window(&[100, 1025]), window(&[9000])), (1024, 2048, 2048));
+        assert_eq!(pairs(&all).iter().filter(|p| p.check).count(), check.len());
         let mut l = Lesson { messages: vec![json!({"role": "user", "content": "громче"}), json!({"role": "assistant", "content": "да"})], tools: vec!["set_volume".into()], ..all[0].clone() };
         let asked = prompt(&l).unwrap();
         assert_eq!((asked["messages"].as_array().unwrap().len(), asked["tools"][0]["function"]["name"].as_str()), (2, Some("set_volume")));
@@ -277,26 +350,27 @@ mod tests {
 
     #[test]
     fn worse_or_equal_is_not_switched_on() {
-        let m = |exam: &[bool], loss| Marks { exam: exam.into(), loss };
-        let old = m(&[true, true, false], 1.0);
-        assert!(better(&old, &m(&[true, true, false], 0.9)).is_ok());
-        assert!(better(&old, &m(&[true, false, true], 0.5)).is_err(), "выучила одно, забыла другое");
-        assert!(better(&old, &m(&[true, true, true], 0.99)).is_err());
+        let m = |exam: &[bool], alike| Marks { exam: exam.into(), alike };
+        let old = m(&[true, true, false], 0.5);
+        assert!(better(&old, &m(&[true, true, false], 0.6)).is_ok());
+        assert!(better(&old, &m(&[true, false, true], 0.9)).is_err(), "выучила одно, забыла другое");
+        assert!(better(&old, &m(&[true, true, true], 0.51)).is_err());
         assert!(better(&old, &m(&[true, true, true], f64::NAN)).is_err());
-        assert!(better(&m(&[], 1.0), &m(&[], 0.1)).is_err());
+        assert!(better(&m(&[], 0.0), &m(&[], 1.0)).is_err());
     }
 
     #[test]
-    fn exam_and_trainer_output() {
+    fn exam_and_layer() {
         let q = questions();
         assert!(q.len() >= 20 && q.iter().all(|q| !q.call.is_empty() || !q.want.is_empty()));
+        assert!(usual().len() >= 20 && usual().iter().all(|u| q.iter().all(|q| q.ask != *u)), "экзамен не подсказан");
         let call = llm::Call { name: "set_volume".into(), arguments: r#"{"percent":"30"}"#.into(), ..llm::Call::default() };
         let q = Question { ask: String::new(), call: "set_volume".into(), want: vec!["30".into()], never: vec![] };
         assert!(q.passed("", std::slice::from_ref(&call)) && !q.passed("Сделал 30", &[]));
         let words = Question { call: String::new(), ..q };
         assert!(words.passed("будет 30", &[]) && !words.passed("30", &[call]));
-        assert_eq!(loss("train: [##] data=1 loss=9.1±0.2\rval:   [#] data=1 loss=3.00000±0.1 acc=1%\rval:   [##] data=2 loss=2.50000±0.10000 acc=40%"), Some(2.5));
-        assert_eq!(loss("train: loss=2.5"), None);
-        assert_eq!(row("a", "b"), r#"{"messages":[{"content":"ab<|im_end|>\n","role":"user"}]}"#);
+        assert_eq!((alike("Сделано: кот", "Сделано: кот"), alike("", "а"), alike("абв", "где")), (1.0, 0.0, 0.0));
+        assert!((alike("аб", "аббб") - 2.0 / 3.0).abs() < 0.001);
+        assert_eq!((signed(b"GGUF..agos-pack-17.."), signed(b"ELF.agos-pack-17"), signed(b"GGUF")), (Some(17), None, None));
     }
 }

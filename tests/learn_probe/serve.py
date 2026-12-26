@@ -1,27 +1,44 @@
-"""Сжатая модель AgOS с выученным и без него: переняла ли вид ответа и не разучилась ли остальному."""
-import json, urllib.request
-from data import SYSTEM, sets
+"""Разговор с настоящим llama-server: сложить набор для learn.py или проверить слой так, как это делает agos-learn."""
+import json, sys, urllib.request
 
-def ask(q, scale):
-    body = {"messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": q}], "temperature": 0, "max_tokens": 200,
-            "lora": [{"id": 0, "scale": scale}], "chat_template_kwargs": {"enable_thinking": False}}
-    r = urllib.request.Request("http://127.0.0.1:8099/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
-    said = json.load(urllib.request.urlopen(r, timeout=300))
-    return said["choices"][0]["message"]["content"].strip(), said["timings"]["predicted_per_second"]
+rows = [json.loads(l) for l in open("/work/bodies.jsonl")]
+of = lambda kind: [r for r in rows if r["kind"] == kind]
 
-_, check = sets()
-exam = [q for q in json.load(open("/repo/agent/exam.json")) if not q.get("call")]
-for scale in (0.0, 1.0):
-    name = "с выученным" if scale else "без выученного"
-    said = [ask(q, scale) for q, _ in check]
-    exact = sum(s == a for (s, _), (_, a) in zip(said, check))
-    form = sum(s.startswith("Сделано: ") and "\nОсталось: " in s and "\nДальше: " in s for s, _ in said)
-    print(f"{name}: нужный вид {form} из {len(check)}, слово в слово {exact}, {sum(v for _, v in said) / len(said):.1f} токенов в секунду")
-    print("  просьба:", check[0][0], "\n  ответ:", said[0][0].replace("\n", " | "))
-    passed = []
-    for q in exam:
-        text = ask(q["ask"], scale)[0].lower()
-        passed.append(any(w.lower() in text for w in q["want"]) and not any(w.lower() in text for w in q.get("never", [])))
-        if not passed[-1]:
-            print("  мимо:", q["ask"][:60], "->", text[:90].replace("\n", " "))
-    print(f"  обычных вопросов верно {sum(passed)} из {len(exam)}")
+def post(path, body):
+    r = urllib.request.Request("http://127.0.0.1:8099" + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(r, timeout=600))
+
+def fold():
+    with open("/work/pairs.jsonl", "w") as f:
+        print(json.dumps({"pack": 1, "pairs": len(of("teach"))}), file=f)
+        for r in of("teach") + of("usual"):
+            row = {"prompt": post("/apply-template", r["body"])["prompt"]}
+            print(json.dumps(row | ({"answer": r["answer"]} if "answer" in r else {}), ensure_ascii=False), file=f)
+
+def ask(r, scale):
+    said = post("/v1/chat/completions", r["body"] | {"temperature": 0, "max_tokens": 300, "lora": [{"id": 0, "scale": scale}]})
+    m = said["choices"][0]["message"]
+    return (m.get("content") or "").strip(), [c["function"] for c in m.get("tool_calls") or []]
+
+def passed(r, text, calls):
+    named = calls[0]["name"] == r["call"] if r["call"] and calls else not r["call"] and not calls and bool(text)
+    said = (text + " " + "".join(c["arguments"] for c in calls)).lower()
+    has = lambda ws: any(w.lower() in said for w in ws)
+    return named and (not r["want"] or has(r["want"])) and not has(r["never"])
+
+def judge():
+    was = None
+    for scale in (0.0, 1.0):
+        said = [ask(r, scale)[0] for r in of("check")]
+        exact = sum(s == r["answer"] for s, r in zip(said, of("check")))
+        print(f"{'со слоем' if scale else 'без слоя'}: слово в слово {exact} из {len(said)}. Например: {said[0][:110]!r}")
+        now = []
+        for r in of("exam"):
+            text, calls = ask(r, scale)
+            now.append(passed(r, text, calls))
+            if not now[-1]:
+                print("  мимо:", r["body"]["messages"][-1]["content"][:50], "->", (text or str(calls))[:90].replace("\n", " "))
+        print(f"  экзамен {sum(now)} из {len(now)}", "" if was is None else f", разучилась на {sum(a and not b for a, b in zip(was, now))}")
+        was = now
+
+{"fold": fold, "judge": judge}[sys.argv[1]]()

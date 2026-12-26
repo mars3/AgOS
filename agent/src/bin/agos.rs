@@ -2,6 +2,7 @@
 //!
 //! Действия идут той же дорогой, что у программ через MCP: своих прав у команды нет.
 
+use agos_agent::learn::{self, Ask as Study, View};
 use agos_agent::rules;
 use agos_agent::outside::{Ask, FAILED, LOCAL, LOCAL_END};
 use agos_agent::wire::{State, call};
@@ -24,9 +25,10 @@ agos система             память, диск, батарея
 agos сеть                подключение к сети
 agos агенты              подключённые внешние ИИ
 agos спроси [-a ИМЯ] ВОПРОС   без имени отвечает главный агент
+agos учёба               чему учится локальная модель и что с этим можно сделать
 agos mcp                 сервер MCP через stdin и stdout, для программ с поддержкой MCP
 
-Те же команды по-английски: volume, brightness, note, undo, info, network, agents, ask.
+Те же команды по-английски: volume, brightness, note, undo, info, network, agents, ask, learn.
 Изменения по этим командам AgOS сначала показывает на экране и ждёт вашего «да».
 Подключённый агент мелкое делает сам, если вы не запретили это в «Агентах».";
 
@@ -111,6 +113,50 @@ fn bridge() -> io::Result<()> {
     Ok(())
 }
 
+const STUDY: &str = "\
+agos учёба список                      пары, на которых модель будет учиться
+agos учёба добавь \"просьба\" \"ответ\"  дописать свою пару
+agos учёба убери НОМЕР                 убрать пару из списка
+agos учёба собери                      сложить примеры и программу обучения в папку «Обучение»
+agos учёба принеси [ФАЙЛ]              проверить обученный слой и включить, если стало лучше
+agos учёба включи, выключи, назад      приложить слой, убрать, вернуть предыдущий
+agos учёба сотри                       стереть всё выученное";
+
+/// Обучение локальной модели (ADR 0039). Начинает его только человек.
+fn study(words: &[String]) -> (bool, String) {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let tell = |v: View, good: &str| if v.trouble.is_empty() { (true, good.to_string()) } else { (false, v.trouble) };
+    let ask = |a: Study, good: &str| learn::call(&a, &[]).map_or_else(|_| (false, learn::SILENT.into()), |v| tell(v, good));
+    match words[..] {
+        [] => learn::call(&Study::State, &[]).map_or_else(|_| (false, learn::SILENT.into()), |v| {
+            let layer = match (v.exam, v.learned_at > 0, v.on) {
+                (true, ..) => "Слой проверяется".into(),
+                (_, false, _) => "Модель работает без слоя".into(),
+                (_, _, on) => format!("Слой {}, примеров в нём: {}", if on { "включён" } else { "выключен" }, v.lessons),
+            };
+            let last = if v.last.is_empty() { String::new() } else { format!("{}\n", v.last) };
+            (true, format!("{layer}\n{last}Верных пар {}, для обучения нужно {}\n\n{STUDY}", v.pairs.len(), v.need))
+        }),
+        ["список"] => learn::call(&Study::State, &[]).map_or_else(|_| (false, learn::SILENT.into()), |v| {
+            let line = |p: &learn::Pair| format!("{}{}\n  просьба: {}\n  ответ:   {}", p.id, if p.check { "  только для проверки" } else { "" }, p.ask, p.answer.replace('\n', "\n           "));
+            (true, if v.pairs.is_empty() { "Верных пар пока нет. Скажите ИИ «верно» после хорошего ответа или добавьте пару сами".into() } else { v.pairs.iter().map(line).collect::<Vec<_>>().join("\n") })
+        }),
+        ["добавь", ask_, answer] => ask(Study::Add { ask: ask_.into(), answer: answer.into() }, "Пара добавлена"),
+        ["убери", id] => match id.parse() {
+            Ok(id) => ask(Study::Skip(id), "Пара убрана"),
+            Err(_) => (false, "Нужен номер из списка".into()),
+        },
+        ["собери"] => learn::pack(&learn::folder()).map_or_else(|e| (false, e), |v| tell(v, learn::PACKED)),
+        ["принеси"] => learn::bring(&learn::folder().join("layer.gguf")).map_or_else(|e| (false, e), |v| tell(v, "Слой проверяется. Это несколько минут, итог покажет agos учёба")),
+        ["принеси", file] => learn::bring(Path::new(file)).map_or_else(|e| (false, e), |v| tell(v, "Слой проверяется. Это несколько минут, итог покажет agos учёба")),
+        ["включи"] => ask(Study::On(true), "Слой включён"),
+        ["выключи"] => ask(Study::On(false), "Слой выключен, работает прежняя модель"),
+        ["назад"] => ask(Study::Back, "Включён предыдущий слой"),
+        ["сотри"] => ask(Study::Reset, "Всё выученное стёрто"),
+        _ => (false, STUDY.into()),
+    }
+}
+
 fn run(words: &[String]) -> io::Result<(bool, String)> {
     let Some((word, rest)) = words.split_first() else { return Ok((true, HELP.into())) };
     match word.as_str() {
@@ -120,6 +166,7 @@ fn run(words: &[String]) -> io::Result<(bool, String)> {
             all => all.iter().map(|a| format!("{}  {}", a.name, a.model)).collect::<Vec<_>>().join("\n"),
         })),
         "спроси" | "ask" => ask(rest),
+        "учёба" | "учеба" | "learn" => Ok(study(rest)),
         "help" | "-h" | "--help" | "помощь" => Ok((true, HELP.into())),
         word => match tool(word) {
             Some((name, None)) if rest.is_empty() => act(name, json!({})),
