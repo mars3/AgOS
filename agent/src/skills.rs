@@ -52,7 +52,9 @@ pub fn functions(question: &str, apps: &[App]) -> Vec<Value> {
             names.extend(PROGRAMS);
         }
         if about(SHELL) || about(SYSTEM) && (about(DO) || remove || make) {
-            names.extend(SYSTEMS);
+            // Просят прямо от root: запертая run_command рядом только сбивает модель.
+            let root = about(&["root", "рут", "sudo"]);
+            names.extend(SYSTEMS.iter().filter(|n| !(root && **n == "run_command")));
         }
         if about(MINE) && about(PARTS) {
             names.push("pc_specs");
@@ -267,7 +269,12 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "write_file" => {
             let path = arg("path")?;
             let code = [".py", ".sh", ".js", ".c", ".rs", ".lua", ".pl"].iter().any(|e| path.ends_with(e));
-            let name = path.strip_prefix("~/").or(path.strip_prefix("/home/agos/")).filter(|n| code && !n.contains('/'));
+            // Папку модель берёт и из прошлого разговора: верим ей, только если место назвал сам человек.
+            let q = question.to_lowercase();
+            // Готовый файл правят там, где он лежит, а новый кладут в «ИИ».
+            let placed = !["напиш", "созда", "сделай"].iter().any(|w| q.contains(w)) || ["папк", "документ", "загрузк", "рабоч", "каталог", "/"].iter().any(|w| q.contains(w));
+            let name = path.strip_prefix("~/").or(path.strip_prefix("/home/agos/")).filter(|n| code && (!placed || !n.contains('/')));
+            let name = name.and_then(|n| n.rsplit('/').next());
             ("disk.write", name.map(Into::into).unwrap_or(path), arg("content")?, true)
         }
         "rename_file" => ("disk.rename", arg("path")?, arg("to")?, true),

@@ -9,7 +9,7 @@ weights=$(build/model.sh "$CACHE")
 chmod a+r "$weights"
 
 # SYS_ADMIN нужен, чтобы уйти из сети, SYS_NICE и SYS_PTRACE только проверке.
-docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+docker run --rm -i --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
 	-v "$PWD:/repo:ro" -v "$CACHE:/cache" -v "$weights:/var/agos/models/llm/$(basename "$weights"):ro" \
 	-e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
 	alpine:3.25.1 sh -eu <<'IN'

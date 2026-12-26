@@ -122,6 +122,20 @@ fn functions_come_with_the_words() {
     for q in ["Что мы делали вместе?", "Кто сделал первый самолёт?", "Переведи на английский: завтра я поеду к врачу.", "Как лучше запоминать дела на день?", ""] {
         assert!(offered(q).is_empty(), "{q}");
     }
+    let root = offered("Выполни команду от root: touch /etc/x");
+    assert!(root.contains(&"system_command".into()) && !root.contains(&"run_command".into()), "{root:?}");
+    assert!(offered("Открой терминал и посмотри ядро").contains(&"run_command".into()));
+}
+
+#[test]
+fn new_program_lands_in_its_folder() {
+    let put = |q: &str| {
+        let call = agos_agent::llm::Call { name: "write_file".into(), arguments: r#"{"path":"~/Документы/sum.py","content":"1"}"#.into(), ..Default::default() };
+        agos_agent::skills::translate(&call, q).unwrap().0.object
+    };
+    assert_eq!(put("Напиши программу на python"), "sum.py");
+    assert_eq!(put("Напиши программу в папку Документы"), "~/Документы/sum.py");
+    assert_eq!(put("Исправь ошибку в sum.py"), "~/Документы/sum.py");
 }
 
 #[test]

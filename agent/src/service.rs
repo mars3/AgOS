@@ -564,7 +564,7 @@ impl Job<'_> {
         if text.trim().is_empty() {
             text = "Выполнено, вывода нет".into();
         }
-        if call.name == "run_command" && !good && ["Read-only file system", "Permission denied", "can't create", "Operation not permitted"].iter().any(|w| text.contains(w)) {
+        if call.name == "run_command" && !good && !text.contains("bwrap:") && ["Read-only file system", "Permission denied", "can't create", "Operation not permitted"].iter().any(|w| text.contains(w)) {
             text += "\nrun_command меняет только папку «ИИ». Файлы человека меняет change_files, систему system_command";
         }
         if call.name == "run_command" && !good && text.contains("not found") {
