@@ -81,6 +81,7 @@ impl Voice for Piper {
                 if status < 0 {
                     return;
                 }
+                if !chunk.phoneme_ids.is_null() { eprintln!("ID lib {:?}", std::slice::from_raw_parts(chunk.phoneme_ids, chunk.num_phoneme_ids)); } // ВРЕМЕННО
                 let pcm = if chunk.samples.is_null() { &[] } else { std::slice::from_raw_parts(chunk.samples, chunk.num_samples) };
                 if !out(pcm) || status == DONE {
                     return;

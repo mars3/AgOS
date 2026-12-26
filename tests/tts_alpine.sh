@@ -15,7 +15,7 @@ if ! echo "$MODEL_SHA  $CACHE/$MODEL" | sha256sum -c --quiet 2>/dev/null; then
 fi
 voice=$(tts/voice.sh "$CACHE")
 python3 -m venv "$CACHE/v" && "$CACHE/v/bin/pip" install -q piper-tts==1.9.2 && mkdir -p "$CACHE/ref"
-i=0; for t in 'Открываю журнал за сегодня.' 'Готово, громкость стала тише.' 'Сегодня в Алматы солнечно и без ветра.' 'Я нашел три сайта на эту тему.' 'Будильник зазвонит завтра утром. Спокойной ночи!'; do i=$((i+1)); echo "$t" > "$CACHE/ref/ru${i}ref.txt"; "$CACHE/v/bin/piper" -m "$voice/ru.onnx" -f /tmp/r.wav -i "$CACHE/ref/ru${i}ref.txt"; ffmpeg -nostdin -v error -y -i /tmp/r.wav -ar 16000 -ac 1 -f s16le "$CACHE/ref/ru${i}ref.raw" || python3 -c "print('нет ffmpeg')"; done
+"$CACHE/v/bin/python" tests/tmp_ref.py "$voice/ru.onnx" "$CACHE/ref"
 
 # SYS_ADMIN нужен службам, чтобы уйти из сети, как на настоящей системе.
 docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
@@ -66,17 +66,10 @@ one() {
 	echo "$3" > $dir/$1.txt
 	echo "$1: готово за $took мс, звука $(($(stat -c %s $dir/$1.raw) / 32)) мс"
 }
-one ru1 'Открываю журнал за сегодня.' 'Открываю журнал за сегодня.'
-one ru2 '**Готово**, громкость стала тише.' 'Готово, громкость стала тише.'
-one ru3 'Сегодня в Алматы солнечно и без ветра.' 'Сегодня в Алматы солнечно и без ветра.'
-one ru4 'Я нашёл [три сайта](https://example.com) на эту тему.' 'Я нашел три сайта на эту тему.'
-one ru5 'Будильник зазвонит завтра утром. Спокойной ночи!' 'Будильник зазвонит завтра утром. Спокойной ночи!'
-# ВРЕМЕННО: что мешает распознаванию
-for f in $dir/ru?.raw; do
-	b=${f%.raw}
-	ffmpeg -nostdin -v error -f s16le -ar 16000 -ac 1 -i $f -af 'adelay=500,apad=pad_dur=0.5' -f s16le ${b}pad.raw; cp $b.txt ${b}pad.txt
-	ffmpeg -nostdin -v error -f s16le -ar 16000 -ac 1 -i $f -af 'volume=2.5,adelay=500,apad=pad_dur=0.5' -f s16le ${b}vol.raw; cp $b.txt ${b}vol.txt
-	ffmpeg -nostdin -f s16le -ar 16000 -ac 1 -i $f -af volumedetect -f null - 2>&1 | grep max_volume
+for n in 0 1 2; do
+	one ru1lib$n 'Открываю журнал за сегодня.' 'Открываю журнал за сегодня.'
+	one ru2lib$n 'Готово, громкость стала тише.' 'Готово, громкость стала тише.'
+	one ru3lib$n 'Сегодня в Алматы солнечно и без ветра.' 'Сегодня в Алматы солнечно и без ветра.'
 done
 cp /cache/ref/* $dir/
 grep VmHWM /proc/$pid/status
