@@ -99,10 +99,10 @@ def make_other_disk() -> None:
 
 
 class Machine:
-    def __init__(self, title: str) -> None:
+    def __init__(self, title: str, **settings: str) -> None:
         print(f"m2-boot: {title}", flush=True)
         MONITOR.unlink(missing_ok=True)
-        env = os.environ | {"AGOS_USB": "1", "AGOS_MONITOR": "1", "AGOS_OTHER_DISK": str(OTHER)}
+        env = os.environ | {"AGOS_USB": "1", "AGOS_MONITOR": "1", "AGOS_OTHER_DISK": str(OTHER)} | settings
         self.proc = subprocess.Popen(
             ["build/run.sh"], cwd=ROOT, env=env, start_new_session=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
