@@ -1,0 +1,42 @@
+name: ИИ
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - agent/**
+      - broker/**
+      - control/**
+      - shell/src/apps.rs
+      - search/**
+      - tests/fake_search.py
+      - cloud/**
+      - tests/trust_robot.py
+      - tests/desk_robot.py
+      - voice/src/peer.rs
+      - build/model.sh
+      - tests/ai_alpine.sh
+      - tests/models_inside.sh
+      - tests/models_list.py
+      - tests/models_check.py
+      - .github/workflows/ai.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -I tests/models_check.py
+      - run: make ai-check

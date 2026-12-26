@@ -1,7 +1,37 @@
 <?xml version="1.0"?>
 <labwc_config>
   <core><decoration>server</decoration></core>
-  <!-- Меню и сочетания labwc выключены: на экране одно окно. -->
-  <keyboard><keybind key="A-F24"><action name="None"/></keybind></keyboard>
+  <theme>
+    <titlebar><layout>:close</layout></titlebar>
+    <cornerRadius>14</cornerRadius>
+    <font><name>Inter</name><size>11</size></font>
+  </theme>
+  <!-- Приложения во весь экран под полосой и без рамок, диалоги с заголовком. -->
+  <windowRules>
+    <windowRule type="normal" serverDecoration="no"><action name="Maximize"/></windowRule>
+  </windowRules>
+  <!-- Меню и сочетания labwc выключены, оставлены только эти. -->
+  <keyboard>
+    <keybind key="Super_L" onRelease="yes"><action name="Execute" command="agos-shell home"/></keybind>
+    <!-- Короткое нажатие, сочетания вроде Ctrl+C сюда не попадают. Удержание разбирает домашний экран. -->
+    <keybind key="Control_R" onRelease="yes"><action name="Execute" command="agos-shell talk key"/></keybind>
+    <keybind key="W-space"><action name="Execute" command="agos-shell talk"/></keybind>
+    <!-- Панель агентов и главный агент (ADR 0030). -->
+    <keybind key="W-C-x"><action name="Execute" command="agos-shell agents"/></keybind>
+    <keybind key="W-S-C-a"><action name="Execute" command="agos-agents ask main"/></keybind>
+    <keybind key="A-Tab"><action name="NextWindow"/></keybind>
+    <keybind key="A-S-Tab"><action name="PreviousWindow"/></keybind>
+    <keybind key="A-F4"><action name="Execute" command="agos-shell close"/></keybind>
+  </keyboard>
+  <windowSwitcher outlines="no">
+    <osd style="classic"/>
+    <fields><field content="title" width="100%"/></fields>
+  </windowSwitcher>
   <mouse><context name="Root"><mousebind button="Right" action="Press"><action name="None"/></mousebind></context></mouse>
+  <!-- Полоса, вопрос о правах и список окон. Нажимать клавиши за человека, снимать экран
+       и подсматривать буфер обмена программам нельзя. -->
+  <privilegedInterfaces>
+    <allow>zwlr_layer_shell_v1</allow>
+    <allow>zwlr_foreign_toplevel_manager_v1</allow>
+  </privilegedInterfaces>
 </labwc_config>

@@ -27,6 +27,13 @@ pub fn uid_of(stream: &UnixStream) -> Result<u32> {
     if rc == 0 { Ok(cred.uid) } else { Err(Error::last_os_error()) }
 }
 
+/// Собеседник закрыл соединение целиком. Конец одной только записи не считается.
+pub fn gone(stream: &UnixStream) -> bool {
+    let mut p = libc::pollfd { fd: stream.as_raw_fd(), events: 0, revents: 0 };
+    // SAFETY: одна структура, дескриптор жив, вызов не ждёт.
+    unsafe { libc::poll(&mut p, 1, 0) > 0 && p.revents & (libc::POLLHUP | libc::POLLERR) != 0 }
+}
+
 pub fn find(name: &str) -> Option<User> {
     let name = CString::new(name).ok()?;
     // SAFETY: вызывается до запуска потоков, результат сразу копируется.

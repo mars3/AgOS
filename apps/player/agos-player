@@ -1,0 +1,39 @@
+#!/bin/sh
+# Видео и музыка: agos-player <файл>. Решения: docs/adr/0024-openers.md
+#
+# mpv разбирает чужие файлы, поэтому видит только папку этого файла и только для чтения.
+# Сети, остальных папок и служб AgOS у него нет. Новый файл открывается вместо прежнего.
+set -eu
+run=${XDG_RUNTIME_DIR:?нет сеанса}
+display=${WAYLAND_DISPLAY:?нет экрана}
+# Без файла: папка, где лежат видео.
+if [ $# = 0 ]; then
+	dir=$(sed -n 's|^XDG_VIDEOS_DIR="$HOME/\(.*\)"$|\1|p' "$HOME/.config/user-dirs.dirs" 2>/dev/null || true)
+	exec agos-files "$HOME/$dir"
+fi
+[ $# = 1 ] && [ -f "$1" ] || { echo "agos-player: нужен файл" >&2; exit 2; }
+file=$(readlink -f "$1")
+dir=${file%/*}
+# В самой домашней папке лежат настройки и профиль браузера: оттуда виден только файл.
+see=$dir
+[ "$dir" != "$HOME" ] && [ -n "$dir" ] || see=$file
+state=${XDG_STATE_HOME:-$HOME/.local/state}/agos-player
+mkdir -p "$state"
+
+# Место в прежнем файле mpv записывает перед выходом, поэтому ждём его.
+if pkill -x mpv; then
+	n=0
+	while pgrep -x mpv > /dev/null && [ $n -lt 30 ]; do n=$((n + 1)); sleep 0.1; done
+fi
+
+exec bwrap \
+	--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
+	--ro-bind /sys /sys --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs "$HOME" \
+	--dev-bind-try /dev/dri /dev/dri --dev-bind-try /dev/snd /dev/snd \
+	--dir "$run" --bind "$run/$display" "$run/$display" \
+	--ro-bind "$see" "$see" --bind "$state" "$state" \
+	--unshare-all --die-with-parent --new-session \
+	--clearenv \
+	--setenv HOME "$HOME" --setenv PATH /usr/bin:/bin --setenv LANG ru_RU.UTF-8 --setenv XDG_CACHE_HOME /tmp/cache \
+	--setenv XDG_RUNTIME_DIR "$run" --setenv WAYLAND_DISPLAY "$display" --setenv ALSA_CARD "$(agos-speaker)" \
+	/usr/bin/mpv --config-dir=/usr/share/agos/player --watch-later-dir="$state" -- "$file"

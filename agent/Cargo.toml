@@ -1,0 +1,18 @@
+[package]
+name = "agos-agent"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "ИИ-служба AgOS: вопрос человека к локальной модели и ответ текстом"
+
+[dependencies]
+agos-cloud = { path = "../cloud", default-features = false }
+agos-control = { path = "../control" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+strip = true
+lto = "thin"

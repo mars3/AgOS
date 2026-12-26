@@ -1,0 +1,48 @@
+name: Внешние ИИ
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - cloud/**
+      - agent/**
+      - broker/**
+      - control/**
+      - voice/src/peer.rs
+      - tests/cloud_*
+      - tests/code_*
+      - shell/**
+      - tests/trust_robot.py
+      - .github/workflows/cloud.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Песочница команд работает без root, как в образе.
+      - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make cloud-check
+
+  # Официальные программы сервисов (ADR 0031) ставятся у производителей и работают в песочнице.
+  code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make code-check

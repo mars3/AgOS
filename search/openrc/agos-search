@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# Поиск в интернете для ИИ. Единственная служба ИИ с сетью (ADR 0025).
+
+name="Поиск"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-search
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need localmount
+	after networkmanager
+}
+
+start_pre() {
+	checkpath -d -m 0755 /run/agos
+}

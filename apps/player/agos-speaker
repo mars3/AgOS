@@ -1,0 +1,15 @@
+#!/bin/sh
+# Номер звуковой карты для вывода: сначала USB-наушники, затем динамики, затем HDMI.
+# Карта 0, которую ALSA берёт сама, у ноутбуков с двумя видеокартами часто HDMI без звука.
+pcm=${AGOS_PCM:-/proc/asound}
+best=0
+rank=0
+while IFS= read -r line; do
+	case "$line" in *': playback '*) ;; *) continue ;; esac
+	card=${line%%-*}; card=${card#0}
+	new=2
+	case "$line" in *HDMI*|*DisplayPort*) new=1 ;; esac
+	[ -e "$pcm/card$card/usbid" ] && new=3
+	[ "$new" -gt "$rank" ] && rank=$new best=$card
+done 2>/dev/null < "$pcm/pcm"
+echo "$best"

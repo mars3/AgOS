@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# Внешние ИИ-агенты: ключи и выход к выбранным сервисам. Без подключённых агентов наружу ничего не идёт.
+
+name="Внешние ИИ"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-cloud
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need localmount
+	after networkmanager
+}
+
+start_pre() {
+	checkpath -d -m 0755 /run/agos
+}
