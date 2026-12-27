@@ -523,6 +523,8 @@ fn done_without_doing_is_not_believed() {
     assert_eq!(b.call("ask\nВыполни команду от root: touch /etc/x").1, "$ touch /etc/x\n\nГотово, файл есть.");
     assert_eq!(asked.try_iter().count(), 1);
     assert!(b.call("ask\nПерезагрузи систему").1.starts_with("Ничего не сделано"));
+    let c = script("boast2", vec![words("Отлично, я написал программу и запустил её."), words("Программа готова.")]);
+    assert!(c.call("ask\nНапиши программу на python и запусти её").1.starts_with("Ничего не сделано"));
     let _ = b.call("ask\nWhat is the capital?");
     let last = b.asked.try_iter().last().unwrap();
     assert_eq!(serde_json::from_str::<serde_json::Value>(&last).unwrap()["messages"].as_array().unwrap().len(), 2, "другой язык начинает с чистого листа");
