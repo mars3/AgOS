@@ -241,7 +241,7 @@ fn module_cannot_change_rights() {
 
 #[test]
 fn registry_decides_the_level() {
-    assert_eq!(TOOLS.len(), 75);
+    assert_eq!(TOOLS.len(), 77);
     for t in TOOLS {
         assert_eq!(TOOLS.iter().filter(|x| x.name == t.name).count(), 1, "{}", t.name);
     }
@@ -484,7 +484,7 @@ fn trusted_agent_gets_small_things_and_commands() {
 /// Решение Марса, ADR 0038: одно «да» на дело, следующее дело спрашивает заново.
 #[test]
 fn one_yes_covers_the_whole_task_and_nothing_else() {
-    let whole = ["disk.write_hidden", "disk.trash", "shell.change", "system.run", "program.install", "program.remove"];
+    let whole = ["disk.write_hidden", "disk.trash", "shell.change", "system.run", "system.repair", "program.install", "program.remove"];
     assert_eq!(TOOLS.iter().filter(|t| t.whole).map(|t| t.name).collect::<Vec<_>>(), whole);
     let mut b = broker();
     let of = |task| Facts { own: true, task, text: "x".into(), ..Default::default() };

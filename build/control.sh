@@ -37,6 +37,8 @@ install -m 0755 "$TOOL/control/target/release/agos-log" "$ROOTFS/usr/bin/agos-lo
 install -m 0755 "$TOOL/trust/target/release/agos-trust" "$ROOTFS/usr/libexec/agos-trust"
 # Диски компьютера ИИ подключает по просьбе человека (ADR 0038), сами они остаются закрыты для записи.
 install -D -m 0755 build/files/agos-disks "$ROOTFS/usr/sbin/agos-disks"
+# Починка Wi‑Fi и браузера после «да» (ADR 0042).
+install -D -m 0755 build/files/agos-fix "$ROOTFS/usr/sbin/agos-fix"
 install -m 0755 control/openrc/agos-* search/openrc/agos-search "$ROOTFS/etc/init.d/"
 
 for name in agos-journal agos-broker agos-trust agos-keys agos-search; do

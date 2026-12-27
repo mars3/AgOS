@@ -9,9 +9,12 @@ use crate::search::{self, Plan, Source};
 use crate::settings::{Settings, Store};
 use crate::skills::End;
 use crate::wire::{self, Request, State};
+use crate::faults::{self, Want};
 use crate::{instant, llm, local, model, peer, skills};
 use agos_control::apps::{self, App};
+use agos_control::service::Ask;
 use agos_control::specs::{self, Specs};
+use agos_control::trouble::{How, Report};
 use agos_control::clock;
 use serde_json::{Value, json};
 use std::io::{self, ErrorKind, Write};
@@ -44,6 +47,8 @@ pub struct Agent {
     settings: Store,
     memory: Memory,
     about: OnceLock<String>,
+    /// Что предложили починить и когда.
+    offered: Mutex<Option<(Instant, String)>>,
     waiting: Mutex<Option<Instant>>,
     pub(crate) talking: Mutex<()>,
 }
@@ -51,7 +56,7 @@ pub struct Agent {
 impl Agent {
     pub fn new(client: u32, models: PathBuf, llm: PathBuf, broker: PathBuf, settings: PathBuf) -> Agent {
         let memory = Memory::open(settings.parent().map(Into::into).unwrap_or_default());
-        Agent { client, models, llm, broker, settings: Store::open(settings), memory, about: OnceLock::new(), waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
+        Agent { client, models, llm, broker, settings: Store::open(settings), memory, about: OnceLock::new(), offered: Mutex::default(), waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
     }
 
     pub fn state(&self) -> State {
@@ -94,6 +99,16 @@ impl Agent {
                 None => {}
             }
         }
+        let offered = self.offered.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if !find {
+            // «Да» на предложение починить, сделанное только что.
+            let agreed = offered.filter(|(when, _)| faults::agrees(&question) && when.elapsed() < Duration::from_secs(600)).map(|(_, about)| (Want::Fix, about));
+            if let Some((want, about)) = agreed.or_else(|| faults::about(&question, &apps::load())) {
+                writeln!(s, "{}", State::Ready.word())?;
+                self.fault(&mut s, &question, want, &about, settings)?;
+                return s.write_all(&[0]);
+            }
+        }
         // Быстрой команде модель не нужна: она работает и пока та грузится, и пока занята.
         let apps = apps::load();
         let task = self.memory.next();
@@ -130,6 +145,75 @@ impl Agent {
         // Конец ответа человек видит, когда следующий вопрос уже можно задать.
         drop(talking);
         s.write_all(&[0])
+    }
+
+    /// Разбор сбоя. Известную причину говорит код, и модель для этого не нужна.
+    fn fault(&self, s: &mut UnixStream, question: &str, want: Want, about: &str, settings: Settings) -> io::Result<()> {
+        let task = self.memory.next();
+        let ask = |tool: &str| Ask { tool: tool.into(), object: about.into(), reason: skills::words(question), task, ..Ask::default() };
+        writeln!(s, "Смотрю записи о {}\n", faults::title(about))?;
+        let report: Report = match skills::request(&self.broker, &ask("log.read"), true, s)? {
+            End::Said { text, .. } => return s.write_all(text.as_bytes()),
+            End::Read(found) => match serde_json::from_str(&found) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("agos-agent: записи о сбоях: {e}");
+                    return s.write_all("Записи прочитать не получилось".as_bytes());
+                }
+            },
+        };
+        let mut said = report.text();
+        s.write_all(said.as_bytes())?;
+        // Исправный Wi‑Fi чинить незачем, а закрыть браузер человек может просить и без сбоя.
+        let mend = want == Want::Fix && (about == "browser" || report.how != How::Well && !report.fix.is_empty());
+        let mut end = String::new();
+        if mend {
+            s.write_all(b"\n\n")?;
+            let (End::Said { text, .. } | End::Read(text)) = skills::request(&self.broker, &ask("system.repair"), false, s)?;
+            end = text;
+        } else {
+            if faults::unclear(&report) {
+                self.guess(s, question, &report, &mut said)?;
+            }
+            let invite = faults::invite(&report);
+            if !invite.is_empty() {
+                *self.offered.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), report.fix.clone()));
+                end = format!("\n\n{invite}");
+            }
+        }
+        s.write_all(end.as_bytes())?;
+        said += &end;
+        let messages = vec![json!({"role": "user", "content": question}), json!({"role": "assistant", "content": said})];
+        self.memory.done(Turn { id: task, messages, files: true, short: settings.short, ..Turn::default() }, settings.memory);
+        Ok(())
+    }
+
+    /// Причины в списке нет: записи читает модель. Её слова это предположение, так человеку и сказано.
+    fn guess(&self, s: &mut UnixStream, question: &str, report: &Report, said: &mut String) -> io::Result<()> {
+        let talking = self.talking.try_lock();
+        if talking.is_err() || self.state() != State::Ready {
+            let last = report.lines.iter().rev().take(3).rev().map(|l| cut(l, 160)).collect::<Vec<_>>().join("\n");
+            return write!(s, "\nПричина мне неизвестна, а модель сейчас не отвечает. Последние записи:\n{last}");
+        }
+        let from = said.len();
+        s.write_all("\n\nПредположение ИИ: ".as_bytes())?;
+        *said += "\n\nПредположение ИИ: ";
+        let mut first = true;
+        let asked = llm::ask(&self.llm, &faults::messages(question, report), &[], llm::Length::Paragraph, |text| {
+            let text = if first { text.trim_start() } else { text };
+            first &= text.is_empty();
+            *said += text;
+            s.write_all(text.replace('\0', "").as_bytes())
+        });
+        match asked {
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Err(e),
+            Err(e) => {
+                eprintln!("agos-agent: разбор сбоя: {e}");
+                said.truncate(from);
+                s.write_all("модель не ответила".as_bytes())
+            }
+            Ok(_) => Ok(()),
+        }
     }
 
     /// Модель отвечает или просит. Что получилось из просьбы, говорит служба, а не модель:
@@ -279,6 +363,7 @@ const ABLE: &str = "Файлы: найти, прочитать, создать, 
 Система: выполнить любую команду, поменять настройки, службы и сеть, посмотреть характеристики. О таком сначала спрошу, одно «да» действует на всю просьбу.
 Приложения и сайты: открыть, нажать кнопку, ввести текст, прокрутить.
 Будильники, таймеры, заметки, громкость и яркость.
+Сбои: сказать, почему отпал Wi‑Fi, упал браузер или программа, и починить.
 Интернет: «найди в интернете» и что искать.
 Память: «запомни» и что помнить, «забудь», «что ты помнишь». Ошибся, скажите «неправильно» и как надо.";
 

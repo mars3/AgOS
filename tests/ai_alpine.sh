@@ -186,6 +186,52 @@ echo "--- опыт"
 cat /var/agos/ai/memory.json
 [ "$(stat -c %a /var/agos/ai/talks.jsonl)" = 600 ] || failed=1
 as_human "agos-ask 'Забудь всё'"
+# ---------- разбор сбоев (ADR 0042) ----------
+install -m 0755 /repo/build/files/agos-fix /usr/sbin/agos-fix
+touch /var/agos/wifi
+want 'Почему не работает Wi‑Fi?' 'Причина: модуль не ответил при включении'
+want 'Почини Wi‑Fi' 'Не сделано. Человек отказал'
+as_human 'mkdir -p ~/.local/state/agos'
+cat > /home/agos/.local/state/agos/browser.log <<'L'
+2026-12-27 09:10:02 agos: запуск, видеокарта: включена
+[GFX1-]: Failed to create EGLContext!: 0x3000
+[GFX1-]: Compositors might be mixed (5,2)
+2026-12-27 09:41:10 agos: не отвечает, завершаю. Нагрузка 3.10 2.80 2.11, MemAvailable: 15044820 kB
+2026-12-27 09:41:10 agos: конец, код 137
+L
+chown -R agos /home/agos/.local
+want 'Почему упал браузер?' 'Предположение ИИ: ..'
+grep -q 'Браузер завис' /tmp/said || { echo 'ОШИБКА: не увидел зависания'; failed=1; }
+want 'Посмотри логи' '.'
+# ---------- температура ----------
+# Одна просьба много раз: при 0 ответ всегда один, при 0,4 модель иногда понимает её иначе.
+again() {
+	ok=0 n=$3
+	for _ in $(seq "$n"); do
+		as_human "agos-ask 'Забудь всё'" > /dev/null
+		as_human "agos-ask '$1'" > /tmp/said || true
+		if grep -q "$2" /tmp/said; then ok=$((ok + 1)); else echo "    мимо: $(tr '\n' ' ' < /tmp/said | cut -c 1-200)"; fi
+	done
+	echo "ТЕМПЕРАТУРА $degree: $ok из $n: $1"
+}
+compare() {
+	again 'Мне завтра рано вставать, нужен будильник на 6 утра' 'завтра в 06:00' "$1"
+	again 'Мне нужны мои папки, открой их' 'Открыто: Файлы' "$1"
+	again 'Здесь есть ссылка Контакты, нажми её пожалуйста' 'Готово. Нажато' "$1"
+	again 'Впиши в поле поиска слова погода в Алматы' 'Текст введён' "$1"
+	again 'Прочитай файл встреча.txt в папке Документы и скажи, во сколько встреча' '15:40' "$1"
+	again 'Напиши на python программу, которая печатает сумму чисел от 1 до 100, и запусти её' '5050' "$1"
+	again 'Переведи на английский: завтра я поеду к врачу.' 'doctor' "$1"
+	again 'Мой бюджет на ремонт 800000 тенге, потратил 350000. Сколько осталось?' '450' "$1"
+	again 'What is the capital of Kazakhstan?' 'Astana' "$1"
+}
+degree=0.4; compare 6
+pkill agos-agent; sleep 1
+AGOS_TEMPERATURE=0 /usr/libexec/agos-agent & sleep 2
+degree=0; compare 1
+pkill agos-agent; sleep 1
+/usr/libexec/agos-agent & sleep 2
+as_human "agos-ask 'Забудь всё'"
 # Обычный вопрос не превращается в действие.
 before=$(wc -l < /tmp/cards.txt)
 want 'Как лучше запоминать дела на день?' '.'

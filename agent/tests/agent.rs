@@ -607,3 +607,44 @@ fn work_is_offered_only_for_work() {
     }
     assert_eq!(offered("Поставь будильник"), ["set_alarm", "cancel_alarm", "list_alarms"]);
 }
+
+fn report(how: &str, cause: &str, fix: &str) -> String {
+    done(&serde_json::json!({"how": how, "state": "Модуль не запустился", "cause": cause, "advice": "Выключите полностью", "fix": fix, "lines": ["[3] iwlwifi: странное"]}).to_string())
+}
+
+#[test]
+fn known_fault_needs_no_model_and_is_mended_after_yes() {
+    // Модель ещё грузится: ответ всё равно есть.
+    let b = bench("fault", true, "503 Loading", |_| panic!("модель не нужна"));
+    let asked = doer(&b, |a| match a["tool"].as_str().unwrap() {
+        "log.read" => report("bad", "Он завис", "wifi"),
+        "system.repair" => done("Wi‑Fi подключён"),
+        t => panic!("{t}"),
+    });
+    let (state, text) = b.call("ask\nПочему отпал Wi‑Fi?");
+    assert!(state.is_ok());
+    assert_eq!(text, "Смотрю записи о Wi‑Fi\n\nМодуль не запустился.\nПричина: он завис.\nЧто сделать: выключите полностью.\n\nСкажите «почини Wi‑Fi», и я попробую запустить его заново.");
+    assert_eq!(asked.try_iter().map(|a| a["object"].clone()).collect::<Vec<_>>(), ["wifi"]);
+    assert!(b.call("ask\nДа, почини").1.ends_with("Готово. Wi‑Fi подключён"));
+    let tools: Vec<_> = asked.try_iter().map(|a| a["tool"].clone()).collect();
+    assert_eq!(tools, ["log.read", "system.repair"]);
+    // Предложение действует один раз.
+    let _ = b.call("ask\nда");
+    assert_eq!(asked.try_iter().count(), 0);
+}
+
+#[test]
+fn unknown_fault_is_read_by_the_model_as_a_guess() {
+    let b = script("guess", vec![words("Похоже, сбилась прошивка.")]);
+    let asked = doer(&b, |_| report("bad", "", "wifi"));
+    let text = b.call("ask\nпочему не работает вайфай").1;
+    assert!(text.contains("\n\nПредположение ИИ: Похоже, сбилась прошивка.\n\nСкажите"), "{text}");
+    let body = sent(&b);
+    assert!(body["tools"].is_null() && body["messages"][1]["content"].as_str().unwrap().contains("iwlwifi: странное"));
+    assert_eq!(asked.try_iter().count(), 1);
+    // Исправное не чинят.
+    let b = bench("well", true, "200 OK", |_| panic!("модель не нужна"));
+    let asked = doer(&b, |_| report("well", "", ""));
+    assert!(!b.call("ask\nПочини Wi‑Fi").1.contains("Скажите"));
+    assert_eq!(asked.try_iter().count(), 1);
+}

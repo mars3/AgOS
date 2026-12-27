@@ -122,6 +122,9 @@ pub const TOOLS: &[Tool] = &[
     whole(text("shell.change", "Выполнить команду с вашими файлами", 2, Nothing)),
     whole(text("system.run", "Выполнить системную команду", 3, Nothing)),
     t("system.specs", "Посмотреть, из чего состоит компьютер", 0, Nothing),
+    // Разбор сбоев (ADR 0042): записи системы читает код, наружу они не уходят. Чинить только с разрешения.
+    t("log.read", "Прочитать записи о сбоях", 0, Nothing),
+    whole(t("system.repair", "Починить Wi‑Fi или браузер", 2, Nothing)),
     t("program.find", "Найти программу для установки", 0, Nothing),
     whole(t("program.install", "Установить программу", 3, Nothing)),
     whole(t("program.remove", "Удалить программу", 3, Nothing)),

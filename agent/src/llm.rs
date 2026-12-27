@@ -280,16 +280,22 @@ pub struct Call {
 /// Больше модель за один ответ просить не может, остальное отбрасывается.
 const MAX_CALLS: usize = 3;
 
+/// Решение Марса от 2026-12-27: 0,4. Раньше был 0, чтобы одна и та же просьба всегда понималась одинаково
+/// (ADR 0017, 0021). `AGOS_TEMPERATURE` есть только в проверке: она сравнивает ошибки.
+pub fn temperature() -> f64 {
+    static SET: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| std::env::var("AGOS_TEMPERATURE").ok().and_then(|t| t.parse().ok()).unwrap_or(0.4))
+}
+
 /// Задаёт вопрос локальной модели и возвращает просьбы о вызовах.
 pub fn ask(socket: &Path, messages: &[Value], tools: &[Value], length: Length, on_text: impl FnMut(&str) -> io::Result<()>) -> io::Result<Vec<Call>> {
     // Карточка модели советует температуру 1 и штраф за повторы 2. С ними сжатая 2B
-    // по-русски путает слова и факты. Случайности нет совсем: одна и та же просьба
-    // не должна то вызывать функцию, то нет (ADR 0017, 0021).
+    // по-русски путает слова и факты. Поэтому температура своя.
     let mut body = json!({
         "messages": messages,
         "stream": true,
         "max_tokens": MAX_ANSWER_TOKENS,
-        "temperature": 0,
+        "temperature": temperature(),
         "chat_template_kwargs": {"enable_thinking": false},
     });
     let mut wait = Duration::from_secs(120);
