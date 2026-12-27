@@ -245,12 +245,12 @@ def first_run_interrupted() -> None:
     with Machine("питание пропало во время первого запуска") as vm:
         vm.expect("Новый пароль:", 120)
         time.sleep(3)  # клавиатура USB появляется чуть позже диска
-        vm.keys("short")
+        vm.keys("abc")
         vm.expect("Слишком короткий", 10)
         vm.expect("Новый пароль:", 10)
-        vm.keys(PASSWORD)
+        vm.keys("abcd")  # четырёх знаков хватает
         vm.expect("Повторите пароль:", 10)
-        vm.keys("other-pass-2")
+        vm.keys("abcf")
         vm.expect("не совпали", 10)
         vm.expect("Новый пароль:", 10)
         vm.monitor("screendump /work/password.ppm")

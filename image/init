@@ -19,7 +19,7 @@ mkdir -p /run/cryptsetup
 
 DATA=/dev/mapper/agos-data
 MIN_DATA=$((3 * 1024 * 1024 * 2)) # 3 ГиБ в секторах
-MIN_PASSWORD=8
+MIN_PASSWORD=4
 
 qemu=
 [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = QEMU ] && qemu=1
