@@ -1,6 +1,8 @@
 #!/bin/sh
 # Следит за встроенным адаптером Wi‑Fi: пропавший возвращает, причину пишет в журнал (ADR 0041).
 # /run/agos/wifi: одно слово (ok, off, lost, dead) и текст для экрана.
+#   agos-wifi        служба
+#   agos-wifi park   перед выключением и перезагрузкой: остановить адаптер
 # Журнал /var/log/agos-wifi.log. Только адаптеры PCI: USB ядро находит само.
 pci=/sys/bus/pci
 log=/var/log/agos-wifi.log
@@ -108,9 +110,14 @@ words() {
 # Всё, что нужно, чтобы понять причину потом: сообщения ядра живут до выключения.
 evidence() {
 	power=$(cat /sys/class/power_supply/*/online 2>/dev/null | head -n 1)
-	echo "  адаптер $id, адрес $card, порт ${port:-нет}, драйвер ${driver:-нет}, ядро $(uname -r), зарядка ${power:-?}, работает $(cut -d. -f1 /proc/uptime) с"
-	dmesg | grep -iE "$card|${port:-$card}|${driver:-$card}|iwl|wlan|80211|firmware|AER:|rfkill|asus" | tail -n 60 | sed 's/^/  /'
+	echo "  адаптер ${id:-неизвестен}, адрес ${card:-нет}, порт ${port:-нет}, драйвер ${driver:-нет}, ядро $(uname -r), зарядка ${power:-?}, работает $(cut -d. -f1 /proc/uptime) с"
+	dmesg | grep -iE "${card:-pcieport}|${port:-pcieport}|${driver:-pcieport}|iwl|wlan|80211|firmware|AER:|rfkill|asus" | tail -n 60 | sed 's/^/  /'
 } >> "$log"
+
+# За портом нет ни одного устройства.
+empty() {
+	! ls "$1" | grep -qE '^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$'
+}
 
 rescan() {
 	if [ -n "$port" ] && [ -e "$pci/devices/$port/rescan" ]; then
@@ -131,13 +138,43 @@ revive() {
 	fi
 	[ ! -e "$pci/devices/$card" ] || echo 1 > "$pci/devices/$card/remove"
 	# Сброс порта заденет всех, кто за ним: только когда там пусто.
-	if [ -n "$port" ] && [ -w "$pci/devices/$port/reset_subordinate" ] &&
-		! ls "$pci/devices/$port" | grep -qE '^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$'; then
+	if [ -n "$port" ] && [ -w "$pci/devices/$port/reset_subordinate" ] && empty "$pci/devices/$port"; then
 		echo 1 > "$pci/devices/$port/reset_subordinate"
 		sleep 1
 	fi
 	rescan
 } 2>> "$log"
+
+# Адаптера нет, и на этом компьютере его ещё не видели. Так бывает и там, где его нет совсем,
+# поэтому попыток две: сбросить пустые порты и поискать.
+search() {
+	for try in 1 2; do
+		note "Адаптера нет. Сбрасываю пустые порты, попытка $try"
+		for path in $pci/devices/*; do
+			[ -w "$path/reset_subordinate" ] && empty "$path" && echo 1 > "$path/reset_subordinate"
+		done 2>> "$log"
+		sleep 2
+		echo 1 > $pci/rescan
+		sleep 3
+		card=$(find_card) && { note "Адаптер нашёлся после сброса портов"; return; }
+	done
+	evidence
+	return 1
+}
+
+# iwlwifi при перезагрузке адаптер не останавливает: тот остаётся включённым и после неё может не ответить.
+# cold и pci: перезагрузка со снятием питания, а не только сброс.
+park() {
+	echo cold > /sys/kernel/reboot/mode
+	echo pci > /sys/kernel/reboot/type
+	card=$(find_card) && [ -e "$pci/devices/$card/driver" ] || return 0
+	# Зависший драйвер не должен задержать выключение.
+	echo "$card" > "$pci/devices/$card/driver/unbind" &
+	n=0
+	while [ -e "$pci/devices/$card/driver" ] && [ $n -lt 5 ]; do sleep 1; n=$((n + 1)); done
+	return 0
+}
+[ "${1:-}" != park ] || { park; exit; }
 
 mkdir -p /run/agos
 [ "$(stat -c %s "$log" 2>/dev/null || echo 0)" -lt 262144 ] || { tail -c 131072 "$log" > "$log.new" && mv "$log.new" "$log"; }
@@ -145,16 +182,22 @@ mkdir -p /run/agos
 # Адаптера может не быть уже при включении: тогда берётся запомненный.
 seconds=0
 until card=$(find_card) || [ $seconds -ge 30 ]; do sleep 1; seconds=$((seconds + fast)); done
-if [ -n "$card" ]; then
+id='' port='' driver=''
+if [ -z "$card" ]; then
+	if read -r where card id driver port < "$known" 2>/dev/null && [ "$where" = "$(machine)" ]; then
+		[ "$port" != - ] || port=
+	else
+		card='' id='' port='' driver=''
+		search || {
+			rm -f "$told"
+			while :; do sleep 3600; done
+		}
+	fi
+fi
+if [ -e "$pci/devices/$card" ]; then
 	id=$(cat "$pci/devices/$card/vendor"):$(cat "$pci/devices/$card/device")
 	port=$(port_of "$card")
 	driver=$(driver_of "$card")
-elif read -r where card id driver port < "$known" 2>/dev/null && [ "$where" = "$(machine)" ]; then
-	[ "$port" != - ] || port=
-else
-	# Встроенного адаптера нет и не было: следить не за чем.
-	rm -f "$told"
-	while :; do sleep 3600; done
 fi
 
 last= tries=0 wait=0 lost= healthy=0 seen=

@@ -9,4 +9,12 @@ pidfile=/run/agos-wifi.pid
 depend() {
 	need sysfs localmount
 	after udev-settle modules syslog hwclock
+	# Останавливается в обратном порядке: сначала сеть, потом адаптер.
+	before networkmanager
+}
+
+stop() {
+	start-stop-daemon --stop --quiet --pidfile "$pidfile"
+	/usr/libexec/agos-wifi park
+	return 0
 }

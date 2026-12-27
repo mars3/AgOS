@@ -110,17 +110,28 @@ until_told dead 120
 grep -q "Не вернулся за 8 попыток" $log || die "нет итога в журнале"
 echo "прошло: $what"
 
-what="чужой компьютер"
+mv /lib/modules.away /lib/modules
+what="адаптера нет, и его ещё не видели"
+# Запомнен адаптер другого компьютера: брать его адрес нельзя, но поискать надо.
 kill $service
 echo 1 > "$dev/remove"
 sed -i 's/^[^ ]*/0000000000000000/' /var/agos/wifi
 rm $told
 tried=$(grep -c Попытка $log)
 start
-sleep 8
-[ ! -e $told ] && [ "$(grep -c Попытка $log)" = "$tried" ] || die "искал адаптер другого компьютера"
+modprobe e1000e
+until_told ok 40
+[ "$(grep -c Попытка $log)" = "$tried" ] || die "искал адаптер другого компьютера"
+grep -q "нашёлся после сброса портов" $log && ! grep -q '^0000000000000000' /var/agos/wifi || die "адаптер не запомнен"
+echo "прошло: $what"
+
+what="остановка перед перезагрузкой"
+kill $service
+/usr/libexec/agos-wifi park
+[ ! -e "$dev/driver" ] || die "адаптер остался включён"
+[ "$(cat /sys/kernel/reboot/mode) $(cat /sys/kernel/reboot/type)" = "cold pci" ] || die "перезагрузка не холодная"
 echo "прошло: $what"
 
 grep -v '^  ' $log
 echo "ВСЁ ПРОШЛО"
-poweroff -f
+reboot -f
