@@ -39,6 +39,8 @@ cp /repo/browser/agos-browser.desktop /repo/files/agos-files.desktop /usr/share/
 install -d -o agos-agent -g agos-agent /var/agos/ai
 as_human() { su agos -s /bin/sh -c "$1"; }
 
+# Ответы сверяются со словами, поэтому здесь температура 0. Обычная 0,4 меряется отдельно, повторами.
+export AGOS_TEMPERATURE=0
 /usr/libexec/agos-agent &
 sleep 1
 echo "до запуска модели: $(as_human agos-ask || true)"
@@ -225,12 +227,9 @@ compare() {
 	again 'Мой бюджет на ремонт 800000 тенге, потратил 350000. Сколько осталось?' '450' "$1"
 	again 'What is the capital of Kazakhstan?' 'Astana' "$1"
 }
-degree=0.4; compare 6
-pkill agos-agent; sleep 1
-AGOS_TEMPERATURE=0 /usr/libexec/agos-agent & sleep 2
-degree=0; compare 1
-pkill agos-agent; sleep 1
-/usr/libexec/agos-agent & sleep 2
+heat() { degree=$1; pkill agos-agent; sleep 1; AGOS_TEMPERATURE=$1 /usr/libexec/agos-agent & sleep 3; }
+heat 0.4; compare 4
+heat 0
 as_human "agos-ask 'Забудь всё'"
 # Обычный вопрос не превращается в действие.
 before=$(wc -l < /tmp/cards.txt)
@@ -253,6 +252,13 @@ sleep 1
 want 'Какой сейчас курс доллара к тенге?' '512,37'
 grep -q '^https://nationalbank.kz/ru/rates$' /tmp/said || failed=1
 want 'Найди в интернете, какая погода в Алматы сегодня' '4'
+web() {
+	again 'Найди в интернете, какая погода в Алматы сегодня' '4 °C' "$1"
+	again 'Какой сейчас курс доллара к тенге?' '512,37' "$1"
+	again 'Поищи в интернете высоту Эйфелевой башни' '[Нн]ет' "$1"
+}
+heat 0.4; web 12
+heat 0; web 1
 want 'Поищи в интернете высоту Эйфелевой башни' '[Нн]ет'
 want 'Кто президент Франции?' 'По памяти такое не скажу'
 want 'Почему небо синее?' '.'

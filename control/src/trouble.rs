@@ -201,11 +201,16 @@ impl Logs {
     }
 
     fn kernel(&self) -> Vec<String> {
-        let text = self.kernel.clone().unwrap_or_else(|| {
-            let out = Command::new("/bin/dmesg").env_clear().output();
-            out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
-        });
-        text.lines().map(str::to_string).collect()
+        self.said_by_kernel().unwrap_or_default()
+    }
+
+    /// `None`: прочитать не вышло. Это не то же, что «ошибок нет».
+    fn said_by_kernel(&self) -> Option<Vec<String>> {
+        let text = self.kernel.clone().or_else(|| {
+            let out = Command::new("/bin/dmesg").env_clear().output().ok()?;
+            (out.status.success() && !out.stdout.is_empty()).then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        })?;
+        Some(text.lines().map(str::to_string).collect())
     }
 
     /// Общий журнал после последнего включения.
@@ -337,7 +342,8 @@ impl Logs {
     }
 
     fn system(&self) -> Report {
-        let lines: Vec<String> = self.kernel().into_iter().filter(|l| { let l = l.to_lowercase(); ["error", "fail", "oops", "bug:", "panic", "out of memory", "oom-kill", "threshold", "critical", "timeout", "hang"].iter().any(|w| l.contains(w)) }).collect();
+        let Some(kernel) = self.said_by_kernel() else { return Report::new(How::Well, "Сообщения ядра прочитать не получилось, поэтому о сбоях сказать нечего") };
+        let lines: Vec<String> = kernel.into_iter().filter(|l| { let l = l.to_lowercase(); ["error", "fail", "oops", "bug:", "panic", "out of memory", "oom-kill", "threshold", "critical", "timeout", "hang"].iter().any(|w| l.contains(w)) }).collect();
         match known(SYSTEM, &lines).or_else(|| known(DRIVER, &lines)) {
             Some(k) => Report::new(How::Bad, "В записях системы есть сбой").told(k, if std::ptr::eq(k, &DRIVER[0]) { "browser" } else { "" }),
             None if lines.is_empty() => Report::new(How::Well, "Ошибок в записях системы нет"),
