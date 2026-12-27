@@ -42,6 +42,9 @@ pub enum Message {
     Ctrl(bool),
     /// Ctrl нажали ради сочетания клавиш.
     Combo,
+    /// Показать строку ИИ: в запасном режиме клавиша приходит словом, а не нажатием.
+    Show,
+    Hide,
     Voice(Answer),
     AiState(ai::State),
     Settings(Option<ai::Settings>),
@@ -72,6 +75,10 @@ pub struct Home {
     ask: Option<Power>,
     power_failed: bool,
     english: bool,
+    /// Строка ИИ внизу. Её вызывает правый Ctrl, в остальное время главный экран без неё.
+    line: bool,
+    /// Строку открыло нажатие, которое ещё не кончилось.
+    fresh: bool,
     talk: Option<Talk>,
     listening: bool,
     /// Когда нажали правый Ctrl.
@@ -117,6 +124,8 @@ impl Home {
             ask: None,
             power_failed: false,
             english: false,
+            line: false,
+            fresh: false,
             talk: None,
             listening: false,
             ctrl: None,
@@ -315,6 +324,7 @@ impl Part for Home {
             "hold" => if arg == true { Message::Press(Hold::Button) } else { Message::Release(Hold::Button) },
             "ctrl" => Message::Ctrl(arg == true),
             "combo" => Message::Combo,
+            "hide" => Message::Hide,
             "wifi" => Message::Pick(text()?),
             "connect" => Message::Connect(text()?),
             "cancel" => Message::Cancel,
@@ -393,6 +403,8 @@ impl Part for Home {
                 self.ask = None;
                 self.power_failed = true;
             }
+            Message::Show => self.line = self.at_home(),
+            Message::Hide => self.line = false,
             Message::Clear => self.voice_note = None,
             Message::AiState(s) => self.ai = s,
             Message::Settings(s) => self.settings = s,
@@ -412,6 +424,8 @@ impl Part for Home {
                     self.opening = None;
                 }
                 self.windows = list;
+                // Набранное остаётся в строке до следующего вызова.
+                self.line &= self.at_home();
             }
             Message::Open(id) => {
                 self.failed = None;
@@ -433,6 +447,8 @@ impl Part for Home {
             Message::Ctrl(true) => {
                 self.ctrl = Some(Instant::now());
                 if self.at_home() {
+                    self.fresh = !self.line;
+                    self.line = true;
                     return self.update(Message::Press(Hold::Key));
                 }
             }
@@ -458,6 +474,9 @@ impl Part for Home {
                     return Task::none();
                 }
                 self.next = false;
+                if std::mem::take(&mut self.fresh) {
+                    self.line = false;
+                }
                 // Уже сказанную фразу сочетание не отменяет.
                 self.dropped = self.talk.as_ref().is_some_and(|t| !t.released).then_some(false);
                 if let Some(talk) = self.talk.as_mut().filter(|t| !t.released) {
@@ -545,6 +564,7 @@ impl Part for Home {
             "powerFailed": self.power_failed,
             "english": self.english,
             "talk": talk,
+            "line": self.line,
             "talking": self.talk.is_some(),
             "hint": hint,
             "hintTyped": typed,
@@ -577,6 +597,25 @@ mod tests {
         assert_eq!(calls(&mut home, vec![Message::Ctrl(true), Message::Combo, Message::Ctrl(false)]), 0);
         // Левый Ctrl с буквой к правому отношения не имеет.
         assert_eq!(calls(&mut home, vec![Message::Combo, Message::Ctrl(false)]), 0);
+    }
+
+    #[test]
+    fn the_line_comes_with_right_ctrl_and_leaves_with_a_window() {
+        let (mut home, _) = Home::new(channel().0);
+        let _ = home.update(Message::Windows(vec![]));
+        assert!(!home.line);
+        let _ = home.update(Message::Ctrl(true));
+        assert!(home.line);
+        let _ = home.update(Message::Combo);
+        assert!(!home.line);
+        for m in [Message::Show, Message::Ctrl(true), Message::Combo] {
+            let _ = home.update(m);
+        }
+        assert!(home.line, "строка была открыта до сочетания");
+        let _ = home.update(Message::Windows(vec![window("files", true)]));
+        assert!(!home.line);
+        let _ = home.update(Message::Ctrl(true));
+        assert!(!home.line, "над приложением строки нет");
     }
 
     #[test]

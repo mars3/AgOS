@@ -15,8 +15,8 @@ Float {
     fromY: 40
     pad: 0
     anchors { bottom: true; left: true; right: true }
-    // На домашнем экране полоска стоит над строкой ввода.
-    margins.bottom: Core.assist.home ? 122 : 14
+    // Над строкой ИИ главного экрана, если та открыта.
+    margins.bottom: Core.assist.home && Core.home.line ? 122 : 14
     implicitHeight: 280
     WlrLayershell.layer: Core.assist.full ? WlrLayer.Overlay : WlrLayer.Top
     WlrLayershell.namespace: "agos-assist"

@@ -1,13 +1,24 @@
-// Строка ввода внизу видна всегда, вместе с ней и знак открытого микрофона.
+// Строка ИИ внизу главного экрана. Её вызывает правый Ctrl, убирают Esc, щелчок мимо или время.
 import QtQuick
 import QtQuick.Layouts
 
 Rectangle {
     id: line
     readonly property var home: Core.home
+    readonly property bool shown: home.line === true
     readonly property bool listening: home.talk === "listening"
     implicitHeight: inside.implicitHeight + 28
     color: Qt.rgba(0, 0, 0, 0.35)
+
+    enabled: shown
+    onShownChanged: if (shown) field.input.forceActiveFocus(); else field.input.focus = false
+    // Забытая пустая строка уходит сама. Пока идёт разговор или человек что-то набрал, она на месте.
+    Timer {
+        interval: 10000
+        running: line.shown && !field.text && !line.home.talking && !Core.assist.strip && !over.hovered
+        onTriggered: Core.send("home", "hide")
+    }
+    HoverHandler { id: over }
 
     Connections {
         target: Core
@@ -27,7 +38,7 @@ Rectangle {
 
         RowLayout {
             spacing: 8
-            Field { id: field; Layout.fillWidth: true; hint: "Спросите или продиктуйте"; onEnter: Core.send("home", "send", text) }
+            Field { id: field; Layout.fillWidth: true; hint: "Спросите или продиктуйте"; onEnter: Core.send("home", "send", text); onLeave: Core.send("home", "hide") }
             Press { visible: !!field.text; label: "Очистить"; onAct: { field.text = ""; field.input.forceActiveFocus(); Core.send("home", "clear"); } }
             Press { visible: !!field.text; look: "accent"; label: "Спросить"; ready: line.home.ready === true; onAct: Core.send("home", "send", field.text) }
             Press { label: line.home.english ? "English" : "Русский"; ready: !line.home.talking; onAct: Core.send("home", "language") }

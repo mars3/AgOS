@@ -8,6 +8,7 @@ Rectangle {
     property string hint
     property bool secret
     signal enter()
+    signal leave()
 
     implicitHeight: 50
     radius: Style.radiusField
@@ -34,6 +35,7 @@ Rectangle {
         renderType: TextInput.NativeRendering
         echoMode: field.secret ? TextInput.Password : TextInput.Normal
         onAccepted: field.enter()
+        Keys.onEscapePressed: field.leave()
 
         Words {
             anchors.verticalCenter: parent.verticalCenter

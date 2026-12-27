@@ -262,20 +262,23 @@ def main():
     press("super")
     time.sleep(1)
     before = asked()
+    # Полоса ИИ приходит с правым Ctrl и сразу берёт клавиатуру, щелчок не нужен.
     press("ctrl_r", 1.5)
     time.sleep(1.5)
     check("удержание правого Ctrl диктует", "voice end" in asked()[len(before):], asked()[len(before):])
     shot("7-dictated")
 
-    # Мышь и набор на домашнем экране.
+    # Набор на домашнем экране.
     before = asked()
-    width, height = (lambda m: (m["width"], m["height"]))(json.loads(ctl("-j monitors"))[0])
-    click(width // 2 - 200, height - 74)
     for key in ("a", "b", "c", "d"):
         press(key)
     shot("8-typed")
     press("ret")
     wait("набранное ушло ИИ", lambda: "abcd" in asked()[len(before):])
+
+    press("esc")
+    time.sleep(0.5)
+    shot("15-line-gone")
 
     # Терминал с sudo, программа из Alpine и старая программа X11: просьба ветки терминала.
     sh("echo agos:secret1 | chpasswd")
@@ -345,6 +348,12 @@ def main():
         before = asked()
         press("ctrl_r")
         wait("правый Ctrl в запасном режиме", lambda: "voice start" in asked()[len(before):])
+        time.sleep(3)
+        for key in "abcd":
+            press(key)
+        shot("16-fallback-line")
+        press("ret")
+        wait("строка ИИ в запасном режиме берёт клавиатуру", lambda: "abcd" in asked()[len(before):], 5)
 
 
 try:

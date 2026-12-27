@@ -18,7 +18,12 @@ PanelWindow {
     color: Style.bg
     WlrLayershell.layer: WlrLayer.Bottom
     WlrLayershell.namespace: "agos-home"
-    WlrLayershell.keyboardFocus: main && shown ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: !main || !shown ? WlrKeyboardFocus.None : calling.running ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
+    // Строку вызвали клавишей: композитор отдаёт ей клавиатуру без щелчка. Держать её дольше нельзя,
+    // иначе новое окно осталось бы без клавиатуры.
+    readonly property bool called: home.line === true
+    onCalledChanged: if (called) calling.restart()
+    Timer { id: calling; interval: 300 }
 
     Image { anchors.fill: parent; source: Quickshell.env("AGOS_BACKDROP") ? "file://" + Quickshell.env("AGOS_BACKDROP") : ""; fillMode: Image.Stretch }
 
@@ -39,8 +44,12 @@ PanelWindow {
             readonly property bool wide: width >= 1080
 
             Scroll {
+                id: scroll
                 anchors { left: parent.left; right: parent.right; top: parent.top; bottom: line.top }
                 contentHeight: cards.height + cards.y * 2
+
+                // Щелчок мимо строки ИИ убирает её.
+                MouseArea { width: scroll.width; height: Math.max(scroll.height, scroll.contentHeight); enabled: line.shown; onClicked: Core.send("home", "hide") }
 
                 GridLayout {
                     id: cards
@@ -95,7 +104,12 @@ PanelWindow {
                     }
                 }
             }
-            Line { id: line; anchors { left: parent.left; right: parent.right; bottom: parent.bottom } }
+            Line {
+                id: line
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: shown ? 0 : -height }
+                visible: anchors.bottomMargin > -height
+                Behavior on anchors.bottomMargin { NumberAnimation { duration: Style.slide; easing.type: Easing.OutQuint } }
+            }
         }
     }
 }

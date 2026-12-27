@@ -68,9 +68,15 @@ fn screen() {
         }
     });
     control::serve({
-        let (to_strip, to_panel, to_bar) = (to_strip.clone(), to_panel.clone(), bar.0.clone());
+        let (to_strip, to_panel, to_bar, to_home) = (to_strip.clone(), to_panel.clone(), bar.0.clone(), home.0.clone());
         move |word, arg| match word {
-            "talk" => to_strip.send(assist::Message::Call).is_ok(),
+            "talk" => {
+                // `key`: правый Ctrl в запасном labwc. Hyprland отдаёт его прямо экрану.
+                if arg == "key" {
+                    let _ = to_home.send(home::Message::Show);
+                }
+                to_strip.send(assist::Message::Call).is_ok()
+            }
             "agents" => to_panel.send(panel::Message::Toggle).is_ok(),
             "main" => to_bar.send(bar::Message::AskMain).is_ok(),
             "open" => desk::launch(arg, None).is_ok(),
