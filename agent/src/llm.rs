@@ -280,11 +280,11 @@ pub struct Call {
 /// Больше модель за один ответ просить не может, остальное отбрасывается.
 const MAX_CALLS: usize = 3;
 
-/// Решение Марса от 2026-12-27: 0,4. Раньше был 0, чтобы одна и та же просьба всегда понималась одинаково
+/// Решение Марса от 2026-12-27: 0,2, после замеров 0,4 (ADR 0042). Раньше был 0, чтобы одна и та же просьба всегда понималась одинаково
 /// (ADR 0017, 0021). `AGOS_TEMPERATURE` есть только в проверке: она сравнивает ошибки.
 pub fn temperature() -> f64 {
     static SET: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *SET.get_or_init(|| std::env::var("AGOS_TEMPERATURE").ok().and_then(|t| t.parse().ok()).unwrap_or(0.4))
+    *SET.get_or_init(|| std::env::var("AGOS_TEMPERATURE").ok().and_then(|t| t.parse().ok()).unwrap_or(0.2))
 }
 
 /// Задаёт вопрос локальной модели и возвращает просьбы о вызовах.
