@@ -88,7 +88,7 @@ fn screen() {
     let mut doors = HashMap::new();
     let (part, start) = assist::Assist::new(to_strip.clone());
     doors.insert(assist::Assist::NAME, task::run(part, start, strip));
-    doors.insert(panel::Panel::NAME, task::run(panel::Panel::default(), task::Task::none(), panel));
+    doors.insert(panel::Panel::NAME, task::run(panel::Panel::new(to_strip.clone()), task::Task::none(), panel));
     let (part, start) = home::Home::new(to_strip.clone());
     doors.insert(home::Home::NAME, task::run(part, start, home));
     let (part, start) = bar::Bar::new(to_strip, to_panel);

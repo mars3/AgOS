@@ -18,9 +18,9 @@ PanelWindow {
     color: Style.bg
     WlrLayershell.layer: WlrLayer.Bottom
     WlrLayershell.namespace: "agos-home"
-    WlrLayershell.keyboardFocus: !main || !shown ? WlrKeyboardFocus.None : calling.running ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
+    WlrLayershell.keyboardFocus: !main || !shown ? WlrKeyboardFocus.None : calling.running || called && !Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
     // Строку вызвали клавишей: композитор отдаёт ей клавиатуру без щелчка. Держать её дольше нельзя,
-    // иначе новое окно осталось бы без клавиатуры.
+    // иначе новое окно осталось бы без клавиатуры. А labwc, если не держать, забирает её сразу.
     readonly property bool called: home.line === true
     onCalledChanged: if (called) calling.restart()
     Timer { id: calling; interval: 300 }

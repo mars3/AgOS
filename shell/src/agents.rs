@@ -202,7 +202,49 @@ fn append(path: Option<PathBuf>, line: &str) {
 /// Сбои, о которых человек ещё не знает.
 pub fn crashes() -> Vec<Crash> {
     let (seen, muted) = (lines(runtime("agos-crash-seen")), muted());
-    crash::load(&crash_dir()).into_iter().filter(|c| !seen.contains(&c.id) && !muted.contains(&c.program)).collect()
+    // О браузере уже говорит карточка с готовым советом.
+    let told = offer().is_some_and(|o| o.browser());
+    crash::load(&crash_dir()).into_iter().filter(|c| !seen.contains(&c.id) && !muted.contains(&c.program) && !(told && is_browser(c))).collect()
+}
+
+fn is_browser(c: &Crash) -> bool {
+    c.program.contains("firefox")
+}
+
+/// Готовое предложение, когда упал браузер или отпал Wi-Fi (ADR 0042). Пишет его agos-root.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Offer {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+    /// Просьбы своему ИИ. Второй может не быть.
+    pub ask: String,
+    pub fix: String,
+}
+
+impl Offer {
+    fn browser(&self) -> bool {
+        self.id.starts_with("browser")
+    }
+}
+
+fn offer() -> Option<Offer> {
+    let path = std::env::var_os("AGOS_TROUBLE").map_or_else(|| "/run/agos/trouble.json".into(), PathBuf::from);
+    serde_json::from_str::<Offer>(&fs::read_to_string(path).ok()?).ok().filter(|o| !o.id.is_empty() && !o.title.is_empty())
+}
+
+/// Предложение, которое человек ещё не скрыл.
+pub fn fresh_offer() -> Option<Offer> {
+    offer().filter(|o| !lines(runtime("agos-crash-seen")).contains(&o.id))
+}
+
+/// Человек скрыл предложение. Запись о том же сбое браузера следом не показывается.
+pub fn hide_offer(o: &Offer) {
+    if o.browser() {
+        crash::load(&crash_dir()).iter().filter(|c| is_browser(c)).for_each(|c| seen(&c.id));
+    }
+    seen(&o.id);
 }
 
 pub fn crash(id: &str) -> Option<Crash> {

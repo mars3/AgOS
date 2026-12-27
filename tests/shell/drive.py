@@ -311,6 +311,17 @@ def main():
     shot("14-x11")
     sh("pkill -x xeyes; pkill -x galculator")
 
+    # Предложение починить Wi-Fi пишет agos-root (ADR 0042), здесь вместо него сам файл.
+    before = asked()
+    with open("/run/agos/trouble.json", "w") as f:
+        json.dump({"id": "wifi-1", "title": "Wi‑Fi отпал", "text": "Модуль Wi‑Fi перестал отвечать компьютеру. Его можно запустить заново.",
+                   "ask": "Почему не работает Wi‑Fi?", "fix": "Почини Wi‑Fi"}, f)
+    time.sleep(3.5)
+    shot("17-fault")
+    click(1548, 166)
+    wait("«Починить» спрашивает свой ИИ", lambda: "Почини Wi‑Fi" in asked()[len(before):], 5)
+    os.remove("/run/agos/trouble.json")
+
     # Экран переживает падения, окна остаются.
     sh("pkill -x quickshell")
     time.sleep(1)

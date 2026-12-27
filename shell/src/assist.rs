@@ -14,6 +14,7 @@ use crate::say::Speech;
 use crate::sound::{self, Bell};
 use crate::task::{Part, Task, blocking};
 use crate::voice::{self, Answer, Hold};
+use agos_shell::agents::{self, Offer};
 use agos_shell::windows;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -46,6 +47,11 @@ pub enum Message {
     Ring(Ring),
     Silence,
     Later,
+    /// Упал браузер или отпал Wi-Fi, и что с этим сделать. `None`: уже неважно.
+    Fault(Option<Offer>),
+    /// Разобрать (`false`) или починить (`true`).
+    Solve(bool),
+    Hide,
     Tick,
 }
 
@@ -78,12 +84,27 @@ pub struct Assist {
     turns: usize,
     ring: Option<(Ring, Option<Bell>)>,
     later: Vec<(Instant, Ring)>,
+    fault: Option<Offer>,
 }
 
 impl Assist {
     /// `out`: сюда приходят звонки будильника.
     pub fn new(out: std::sync::mpsc::Sender<Message>) -> (Assist, Task<Message>) {
-        desk::serve(move |r| out.send(Message::Ring(r)).is_ok());
+        let ring = out.clone();
+        desk::serve(move |r| ring.send(Message::Ring(r)).is_ok());
+        std::thread::spawn(move || {
+            let mut last = None;
+            loop {
+                let now = agents::fresh_offer();
+                if now != last {
+                    last = now.clone();
+                    if out.send(Message::Fault(now)).is_err() {
+                        return;
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
         (Assist::default(), Task::none())
     }
 
@@ -203,6 +224,9 @@ impl Part for Assist {
             "close" => Message::Close,
             "silence" => Message::Silence,
             "later" => Message::Later,
+            "solve" => Message::Solve(false),
+            "fix" => Message::Solve(true),
+            "hide" => Message::Hide,
             // Адрес и вопрос берём из ответа, а не из просьбы: рисование решает только, что нажато.
             "visit" | "find" => {
                 let (Stage::Answering(talk) | Stage::Speaking(talk)) = &self.stage else { return None };
@@ -315,6 +339,24 @@ impl Part for Assist {
                 return quiet;
             }
             Message::Silence => self.ring = None,
+            Message::Fault(offer) => self.fault = offer,
+            Message::Solve(fix) => {
+                let Some(offer) = &self.fault else { return Task::none() };
+                let question = if fix { offer.fix.clone() } else { offer.ask.clone() };
+                if question.is_empty() {
+                    return Task::none();
+                }
+                // Чинится. Не вышло: служба напишет новый текст, и карточка вернётся.
+                if fix {
+                    self.fault = None;
+                }
+                return self.update(Message::Typed(question));
+            }
+            Message::Hide => {
+                if let Some(offer) = self.fault.take() {
+                    agents::hide_offer(&offer);
+                }
+            }
             Message::Later => {
                 if let Some((ring, _)) = self.ring.take() {
                     self.later.push((Instant::now() + SNOOZE, ring));
@@ -344,6 +386,7 @@ impl Part for Assist {
         json!({
             "strip": self.strip(),
             "alarm": self.alarm(),
+            "fault": self.fault.as_ref().map(|o| json!({ "title": o.title, "text": o.text, "ask": !o.ask.is_empty(), "fix": !o.fix.is_empty() })),
             // На домашнем экране полоска встаёт над строкой ввода.
             "home": front.is_none(),
             // Окно на весь экран закрывает обычный слой. В остальное время полоска ниже вопроса о правах.
@@ -382,6 +425,18 @@ mod tests {
     #[test]
     fn asked_permission_is_not_repeated() {
         assert_eq!(result("Нажать «Удалить». Жду вашего ответа\nГотово. Нажато «Удалить»\n"), "Готово. Нажато «Удалить»");
+    }
+
+    #[test]
+    fn a_fault_is_solved_with_its_own_words_only() {
+        let mut a = Assist::default();
+        let offer = Offer { id: "wifi-1".into(), title: "Wi‑Fi отпал".into(), ask: "Почему?".into(), ..Offer::default() };
+        let _ = a.update(Message::Fault(Some(offer)));
+        assert_eq!(a.view()["fault"]["fix"], false);
+        let _ = a.update(Message::Solve(true));
+        assert!(matches!(a.stage, Stage::Idle), "починки нет, спрашивать нечего");
+        let _ = a.update(Message::Fault(None));
+        assert!(a.view()["fault"].is_null());
     }
 
     #[test]

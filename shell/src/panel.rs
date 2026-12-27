@@ -1,12 +1,14 @@
 //! Панель агентов под полосой. Кто подключён, кто главный, сколько потрачено, что упало.
 //! Рисует её `shell/qml/Agents.qml`.
 
+use crate::assist;
 use crate::task::{Part, Task, blocking};
 use agos_shell::agents::cloud::{Agent, Ask, Reply, Spent};
 use agos_shell::agents::{self, OWN, Show, crash::Crash, rules};
 use agos_shell::code::{self, Account, Limits};
 use agos_shell::local;
 use serde_json::{Value, json};
+use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 #[derive(Clone, Debug)]
@@ -27,6 +29,8 @@ pub enum Message {
 
 #[derive(Default)]
 pub struct Panel {
+    /// Свой ИИ отвечает в полоске.
+    strip: Option<Sender<assist::Message>>,
     open: bool,
     agents: Vec<Agent>,
     trouble: Option<String>,
@@ -44,6 +48,10 @@ fn load() -> Task<Message> {
 }
 
 impl Panel {
+    pub fn new(strip: Sender<assist::Message>) -> Panel {
+        Panel { strip: Some(strip), ..Panel::default() }
+    }
+
     /// Всё, что лежит в файлах рядом: читается сразу.
     fn reread(&mut self) {
         (self.crashes, self.muted, self.accounts, self.running) = (agents::crashes(), agents::muted(), accounts(), local::running());
@@ -137,7 +145,14 @@ impl Part for Panel {
             }
             Message::Open(show) => {
                 if let Show::Crash(id) = &show {
+                    let program = self.crashes.iter().find(|c| c.id == *id).map(|c| c.program.clone());
                     agents::seen(id);
+                    self.open = false;
+                    // Внешнего агента нет или главный свой: разбирает он.
+                    if let (true, Some(program), Some(strip)) = (self.main == OWN, program, &self.strip) {
+                        let _ = strip.send(assist::Message::Typed(format!("Почему упала программа {program}?")));
+                        return Task::none();
+                    }
                 }
                 show.open();
                 self.open = false;

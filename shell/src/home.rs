@@ -423,9 +423,11 @@ impl Part for Home {
                 if self.opening.as_ref().and_then(|id| self.app(id)).is_some_and(|a| list.iter().any(|w| a.owns(&w.app))) {
                     self.opening = None;
                 }
+                // Набранное остаётся в строке до следующего вызова. Новое окно в labwc не станет активным,
+                // пока строка держит клавиатуру, поэтому его видно по числу окон.
+                let opened = list.len() > self.windows.len();
                 self.windows = list;
-                // Набранное остаётся в строке до следующего вызова.
-                self.line &= self.at_home();
+                self.line &= self.at_home() && !opened;
             }
             Message::Open(id) => {
                 self.failed = None;
