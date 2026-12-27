@@ -267,10 +267,15 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "read_file" => ("disk.read", arg("path")?, String::new(), true),
         // Программу запускают в папке «ИИ», поэтому и класть её надо туда, а не рядом.
         "write_file" => {
-            let path = arg("path")?;
+            let mut path = arg("path")?;
+            let q = question.to_lowercase();
+            let python = ["python", "питон", "пайтон"].iter().any(|w| q.contains(w));
+            // Имя модель тоже перенимает у прошлого файла: программа выходила «.txt».
+            if python && !q.contains("txt") && let Some(name) = path.strip_suffix(".txt") {
+                path = format!("{name}.py");
+            }
             let code = [".py", ".sh", ".js", ".c", ".rs", ".lua", ".pl"].iter().any(|e| path.ends_with(e));
             // Папку модель берёт и из прошлого разговора: верим ей, только если место назвал сам человек.
-            let q = question.to_lowercase();
             // Готовый файл правят там, где он лежит, а новый кладут в «ИИ».
             let placed = !["напиш", "созда", "сделай"].iter().any(|w| q.contains(w)) || ["папк", "документ", "загрузк", "рабоч", "каталог", "/"].iter().any(|w| q.contains(w));
             let name = path.strip_prefix("~/").or(path.strip_prefix("/home/agos/")).filter(|n| code && (!placed || !n.contains('/')));

@@ -134,6 +134,9 @@ fn new_program_lands_in_its_folder() {
         agos_agent::skills::translate(&call, q).unwrap().0.object
     };
     assert_eq!(put("Напиши программу на python"), "sum.py");
+    let call = agos_agent::llm::Call { name: "write_file".into(), arguments: r#"{"path":"~/сумма.txt","content":"1"}"#.into(), ..Default::default() };
+    let named = |q: &str| agos_agent::skills::translate(&call, q).unwrap().0.object;
+    assert_eq!((named("Напиши программу на python"), named("Запиши список про python в сумма.txt")), ("сумма.py".into(), "~/сумма.txt".into()));
     assert_eq!(put("Напиши программу в папку Документы"), "~/Документы/sum.py");
     assert_eq!(put("Исправь ошибку в sum.py"), "~/Документы/sum.py");
 }
