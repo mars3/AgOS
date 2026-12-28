@@ -293,7 +293,7 @@ impl Agent {
         out
     }
 
-    /// Ищет, читает страницы по одной и отвечает по заметкам (ADR 0043).
+    /// Ищет, читает страницы по одной и отвечает по заметкам (ADR 0044).
     /// Возвращает причину, если искать не вышло.
     fn search(&self, s: &mut UnixStream, question: &str, query: &str, task: u64, settings: Settings) -> io::Result<Option<String>> {
         let kept = self.reading.lock().unwrap().take().filter(|d| d.again(query));
