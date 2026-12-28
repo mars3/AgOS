@@ -11,7 +11,7 @@ chmod a+r "$weights"
 # SYS_ADMIN нужен, чтобы уйти из сети, SYS_NICE и SYS_PTRACE только проверке.
 docker run --rm -i --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
 	-v "$PWD:/repo:ro" -v "$CACHE:/cache" -v "$weights:/var/agos/models/llm/$(basename "$weights"):ro" \
-	-e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
+	-e AGOS_ONLY="${AGOS_ONLY:-}" -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
 	alpine:3.25.1 sh -eu <<'IN'
 apk add --no-cache -q curl cargo llama-server libggml-cpu python3 bubblewrap
 apk list -I 2>/dev/null | grep -E '^(llama|libggml)'
@@ -228,7 +228,8 @@ compare() {
 	again 'What is the capital of Kazakhstan?' 'Astana' "$2"
 }
 heat() { degree=$1; pkill agos-agent; sleep 1; AGOS_TEMPERATURE=$1 /usr/libexec/agos-agent & sleep 3; }
-heat 0.2; compare 5 14
+# AGOS_ONLY=web: быстрый прогон, когда меняется только поиск.
+[ "$AGOS_ONLY" = web ] || { heat 0.2; compare 5 14; }
 heat 0
 as_human "agos-ask 'Забудь всё'"
 # Обычный вопрос не превращается в действие.
@@ -283,6 +284,7 @@ if as_human agos-log | grep -q -i -e доллар -e алматы; then echo "О
 kill $fake
 
 # Коротко против подробно, на одних и тех же вопросах.
+if [ "$AGOS_ONLY" != web ]; then
 for short in 1 0; do
 	as_human "agos-ask --set short=$short"
 	: > /tmp/style-$short
@@ -295,6 +297,7 @@ done
 as_human 'agos-ask --set short=1'
 echo "знаков коротко: $(wc -m < /tmp/style-1), подробно: $(wc -m < /tmp/style-0)"
 [ $(($(wc -m < /tmp/style-1) * 10)) -lt $(($(wc -m < /tmp/style-0) * 8)) ] || { echo "ОШИБКА: короткие ответы не короче"; failed=1; }
+fi
 
 # Настоящий интернет. Чужие сайты могут не ответить, поэтому итог только показываем,
 # а проверяем, что служба честно говорит, чем кончилось.

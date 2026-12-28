@@ -10,7 +10,7 @@ use std::time::Duration;
 /// Ответ длиннее обрезается: на процессоре это уже около минуты.
 const MAX_ANSWER_TOKENS: u32 = 512;
 const MAX_WEB_TOKENS: u32 = 256;
-const MAX_NOTE_TOKENS: u32 = 140;
+const MAX_NOTE_TOKENS: u32 = 100;
 
 const SYSTEM: &str = "Ты помощник в AgOS. AgOS это операционная система на компьютере этого человека, на основе Linux (Alpine), не Windows. \
 Отвечай на языке вопроса простыми словами, обычным текстом без разметки. \
@@ -268,7 +268,7 @@ pub enum Length {
     Web,
     /// То же, но только первый абзац. Верный ответ стоит в нём, проверено на Qwen3.5-2B.
     Paragraph,
-    /// Заметка по одной странице: три строки.
+    /// Заметка по одной странице: одна фраза.
     Note,
 }
 
@@ -314,8 +314,9 @@ pub fn ask(socket: &Path, messages: &[Value], tools: &[Value], length: Length, o
     }
     if matches!(length, Length::Note) {
         body["max_tokens"] = MAX_NOTE_TOKENS.into();
+        body["stop"] = json!(["\n"]);
     }
-    if matches!(length, Length::Paragraph | Length::Note) {
+    if matches!(length, Length::Paragraph) {
         body["stop"] = json!(["\n\n"]);
     }
     if !tools.is_empty() {

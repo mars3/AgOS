@@ -356,7 +356,7 @@ const FOUND: &str = r#"{"done":{"said":"[{\"title\":\"Банк\",\"url\":\"https
 #[test]
 fn search_answers_with_sources_and_without_functions() {
     // Модель, которую страница уговорила что-то сделать.
-    let note = "Факты: курс банка\nОтвет: 512,4 тенге\nПодходит: да";
+    let note = "512,4 тенге";
     let b = bench("web", true, "200 OK", move |s| chunked(s, &(event(note) + &calls(&[("set_volume", r#"{"percent":100}"#)])), true));
     let asked = broker(&b, &[FOUND]);
     let (state, text) = b.call("ask\nНайди в интернете курс доллара");
@@ -380,10 +380,10 @@ fn found(texts: &[&str]) -> &'static [&'static str] {
 
 #[test]
 fn pages_are_read_one_by_one_and_only_once() {
-    let none = || words("Факты: нет\nОтвет: нет\nПодходит: нет");
+    let none = || words("Нет");
     let mut turns: Vec<String> = (0..5).map(|_| none()).collect();
-    turns.push(words("Факты: башня в Париже\nОтвет: 330 метров\nПодходит: да"));
-    turns.push(words("Факты: нет\nОтвет: 324 метра\nПодходит: да"));
+    turns.push(words("330 метров"));
+    turns.push(words("324 метра"));
     turns.push(words("Высота 330 метров. Её построили в 1889 году."));
     let b = script("pages", turns);
     let asked = broker(&b, found(&["а", "б", "в", "г", "д", "Высота 330 м", "Высота 324 м", "ж"]));
@@ -395,14 +395,6 @@ fn pages_are_read_one_by_one_and_only_once() {
     assert!(second.starts_with("Об этом уже искал, читаю следующие страницы.\n\nЧитаю: s5.kz\nЧитаю: s6.kz\n\nВысота 330 метров. \n\nИсточники:\nСайт 5\n"), "{second}");
     asked.recv().unwrap();
     assert!(asked.try_recv().is_err());
-}
-
-#[test]
-fn half_an_answer_is_said_to_be_unsure() {
-    let b = script("weak", vec![words("Факты: башня стоит в Париже\nОтвет: нет\nПодходит: да")]);
-    let _asked = broker(&b, found(&["Башня стоит в Париже"]));
-    let text = b.call("ask\nНайди высоту башни").1;
-    assert!(text.contains("Не уверен: прямого ответа на страницах нет. Там сказано: Башня стоит в Париже.\n\nИсточники:"), "{text}");
 }
 
 #[test]

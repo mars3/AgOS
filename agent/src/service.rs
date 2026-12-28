@@ -5,7 +5,7 @@
 
 use crate::llm::{Call, Length, Mode};
 use crate::memory::{self, Lesson, Memory, Said, Turn};
-use crate::reading::{self, Check, Desk, Verdict};
+use crate::reading::{self, Check, Desk};
 use crate::search::{self, Plan, Source};
 use crate::settings::{Settings, Store};
 use crate::skills::End;
@@ -323,7 +323,7 @@ impl Agent {
             writeln!(s, "Читаю: {}", search::site(&page.url))?;
             let mut said = String::new();
             // Функций нет, и вызовы, если модель их всё же придумает, никуда не идут.
-            llm::ask(&self.llm, &reading::messages(question, &page), &[], llm::Length::Note, |text| {
+            llm::ask(&self.llm, &reading::messages(query, &page), &[], llm::Length::Note, |text| {
                 if peer::gone(s) {
                     return Err(io::ErrorKind::BrokenPipe.into());
                 }
@@ -334,14 +334,14 @@ impl Agent {
             if std::env::var_os("AGOS_SHOW_NOTES").is_some() {
                 eprintln!("[{} мс] {}\n{said}\n", began.elapsed().as_millis(), page.url);
             }
-            desk.notes.push(reading::note(&said, question, page));
+            desk.notes.push(reading::note(&said, query, page));
             read += 1;
         }
         s.write_all(b"\n")?;
-        let (said, used) = self.answer_by(s, question, &desk, settings.short)?;
+        let (said, used) = self.answer_by(s, question, query, &desk, settings.short)?;
         let messages = vec![json!({"role": "user", "content": question}), json!({"role": "assistant", "content": said})];
         // «Не уверен» примером для обучения не бывает.
-        let learn = matches!(desk.verdict(), Verdict::Clear(_));
+        let learn = !desk.found().is_empty();
         self.memory.done(Turn { id: task, messages, web: true, short: settings.short, learn, model: self.model(), ..Turn::default() }, settings.memory);
         s.write_all(search::list(&used).as_bytes())?;
         drop(used);
@@ -350,21 +350,16 @@ impl Agent {
     }
 
     /// Отвечает и называет страницы, по которым ответил.
-    fn answer_by<'a>(&self, s: &mut UnixStream, question: &str, desk: &'a Desk, short: bool) -> io::Result<(String, Vec<&'a Source>)> {
-        let notes = match desk.verdict() {
-            Verdict::Clear(notes) => notes,
-            Verdict::Weak(note) => {
-                let said = format!("Не уверен: прямого ответа на страницах нет. Там сказано: {}", note.facts());
-                return s.write_all(said.as_bytes()).map(|()| (said, vec![&note.source]));
-            }
-            Verdict::Nothing => {
-                let said = "Не уверен: ответа на прочитанных страницах нет.".to_string();
-                return s.write_all(said.as_bytes()).map(|()| (said, desk.notes.iter().rev().take(reading::STEPS).map(|n| &n.source).collect()));
-            }
-        };
+    fn answer_by<'a>(&self, s: &mut UnixStream, question: &str, query: &str, desk: &'a Desk, short: bool) -> io::Result<(String, Vec<&'a Source>)> {
+        let notes = desk.found();
+        if notes.is_empty() {
+            let said = "Не уверен: ответа на прочитанных страницах нет.".to_string();
+            s.write_all(said.as_bytes())?;
+            return Ok((said, desk.notes.iter().rev().take(reading::STEPS).map(|n| &n.source).collect()));
+        }
         let used = notes.iter().map(|n| &n.source).collect();
         let mut said = String::new();
-        if reading::disagree(&notes) {
+        if reading::disagree(query, &notes) {
             said = "Не уверен: сайты пишут разное. ".into();
             s.write_all(said.as_bytes())?;
         }

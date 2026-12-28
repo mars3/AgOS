@@ -22,6 +22,10 @@ on:
       - tests/models_check.py
       - .github/workflows/ai.yml
   workflow_dispatch:
+    inputs:
+      only:
+        description: web, если менялся только поиск
+        default: ""
 
 permissions:
   contents: read
@@ -42,3 +46,5 @@ jobs:
       # Ubuntu запрещает обычным программам своё пространство имён, а в AgOS оно разрешено: без него нет запертых команд.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: make ai-check
+        env:
+          AGOS_ONLY: ${{ inputs.only }}
