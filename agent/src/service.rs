@@ -341,7 +341,7 @@ impl Agent {
         let (said, used) = self.answer_by(s, question, query, &desk, settings.short)?;
         let messages = vec![json!({"role": "user", "content": question}), json!({"role": "assistant", "content": said})];
         // «Не уверен» примером для обучения не бывает.
-        let learn = !desk.found().is_empty();
+        let learn = reading::group(query, &desk.found()).1;
         self.memory.done(Turn { id: task, messages, web: true, short: settings.short, learn, model: self.model(), ..Turn::default() }, settings.memory);
         s.write_all(search::list(&used).as_bytes())?;
         drop(used);
@@ -357,28 +357,30 @@ impl Agent {
             s.write_all(said.as_bytes())?;
             return Ok((said, desk.notes.iter().rev().take(reading::STEPS).map(|n| &n.source).collect()));
         }
-        let used = notes.iter().map(|n| &n.source).collect();
-        let mut said = String::new();
-        if reading::disagree(query, &notes) {
-            said = "Не уверен: сайты пишут разное. ".into();
+        let (notes, sure) = reading::group(query, &notes);
+        if !sure {
+            let notes = desk.found();
+            let said = reading::dispute(&notes);
             s.write_all(said.as_bytes())?;
+            return Ok((said, notes.iter().map(|n| &n.source).collect()));
         }
-        let one = reading::ready(query, &notes);
-        if let Some(one) = one.as_ref().filter(|_| short) {
-            s.write_all(one.as_bytes())?;
-            return Ok((said + one, used));
+        let used = notes.iter().map(|n| &n.source).collect();
+        if short {
+            let said = notes[0].answer();
+            s.write_all(said.as_bytes())?;
+            return Ok((said, used));
         }
         let mut check = Check::new(question, &notes);
-        llm::ask(&self.llm, &reading::answer(question, &notes, short), &[], if short { llm::Length::Paragraph } else { llm::Length::Web }, |text| {
+        llm::ask(&self.llm, &reading::answer(question, &notes), &[], llm::Length::Web, |text| {
             s.write_all(check.push(text).as_bytes())
         })?;
         s.write_all(check.finish().as_bytes())?;
         if check.said.trim().is_empty() {
             // Модель добавила своё: остаётся то, что стоит на лучшей странице.
-            check.said = reading::ready(query, &notes[..1]).unwrap_or_default();
+            check.said = notes[0].answer();
             s.write_all(check.said.as_bytes())?;
         }
-        Ok((said + check.said.trim_end(), used))
+        Ok((check.said.trim_end().to_string(), used))
     }
 
     pub fn serve(self: Arc<Agent>, listener: &UnixListener) {

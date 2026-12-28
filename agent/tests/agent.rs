@@ -384,15 +384,15 @@ fn pages_are_read_one_by_one_and_only_once() {
     let mut turns: Vec<String> = (0..5).map(|_| none()).collect();
     turns.push(words("В 1889 году"));
     turns.push(words("1887"));
-    turns.push(words("Построена в 1889 году. Закрыта в 1950 году."));
+    turns.push(none());
     let b = script("pages", turns);
     let asked = broker(&b, found(&["а", "б", "в", "г", "д", "Построена в 1889 году", "1887 год, начало", "ж"]));
     let first = b.call("ask\nНайди, когда построили башню").1;
     assert_eq!(first.matches("Читаю: ").count(), 5, "{first}");
     assert!(first.contains("\n\nНе уверен: ответа на прочитанных страницах нет.\n\nИсточники:\n"), "{first}");
-    // Та же просьба: в интернет не ходит, читает следующие страницы, выдуманное не показывает.
+    // Та же просьба: в интернет не ходит, читает следующие страницы. Они спорят, поэтому третья.
     let second = b.call("ask\nНайди, когда построили башню").1;
-    assert!(second.starts_with("Об этом уже искал, читаю следующие страницы.\n\nЧитаю: s5.kz\nЧитаю: s6.kz\n\nНе уверен: сайты пишут разное. Построена в 1889 году. \n\nИсточники:\nСайт 5\n"), "{second}");
+    assert!(second.starts_with("Об этом уже искал, читаю следующие страницы.\n\nЧитаю: s5.kz\nЧитаю: s6.kz\nЧитаю: s7.kz\n\nНе уверен: сайты пишут разное.\ns5.kz: В 1889 году.\ns6.kz: 1887.\n\nИсточники:\nСайт 5\n"), "{second}");
     asked.recv().unwrap();
     assert!(asked.try_recv().is_err());
 }
