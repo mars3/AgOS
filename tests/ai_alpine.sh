@@ -161,7 +161,7 @@ chown agos:agos /home/agos/Документы/встреча.txt
 /usr/libexec/agos-root &
 sleep 1
 want 'Какие характеристики у моего ПК?' 'Процессор:'
-want 'Какой у меня процессор?' "$(sed -n 's/^model name.*: \([A-Za-z]*\).*/\1/p' /proc/cpuinfo | head -n 1)"
+want 'Какой у меня процессор?' -i "$(sed -n 's/^model name.*: \([A-Za-z]*\).*/\1/p' /proc/cpuinfo | head -n 1)"
 want 'Прочитай файл встреча.txt в папке Документы и скажи, во сколько встреча' '15:40'
 want 'Напиши на python программу, которая печатает сумму чисел от 1 до 100, и запусти её' '5050'
 [ "$(find /home/agos/ИИ -name '*.py' | wc -l)" -gt 0 ] || { echo "ОШИБКА: программы в папке нет"; failed=1; }

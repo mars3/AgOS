@@ -382,17 +382,17 @@ fn found(texts: &[&str]) -> &'static [&'static str] {
 fn pages_are_read_one_by_one_and_only_once() {
     let none = || words("Нет");
     let mut turns: Vec<String> = (0..5).map(|_| none()).collect();
-    turns.push(words("330 метров"));
-    turns.push(words("324 метра"));
-    turns.push(words("Высота 330 метров. Её построили в 1889 году."));
+    turns.push(words("В 1889 году"));
+    turns.push(words("1887"));
+    turns.push(words("Построена в 1889 году. Закрыта в 1950 году."));
     let b = script("pages", turns);
-    let asked = broker(&b, found(&["а", "б", "в", "г", "д", "Высота 330 м", "Высота 324 м", "ж"]));
-    let first = b.call("ask\nНайди высоту башни").1;
+    let asked = broker(&b, found(&["а", "б", "в", "г", "д", "Построена в 1889 году", "1887 год, начало", "ж"]));
+    let first = b.call("ask\nНайди, когда построили башню").1;
     assert_eq!(first.matches("Читаю: ").count(), 5, "{first}");
     assert!(first.contains("\n\nНе уверен: ответа на прочитанных страницах нет.\n\nИсточники:\n"), "{first}");
-    // Та же просьба: в интернет не ходит, читает следующие страницы, выдуманный год не показывает.
-    let second = b.call("ask\nНайди высоту башни").1;
-    assert!(second.starts_with("Об этом уже искал, читаю следующие страницы.\n\nЧитаю: s5.kz\nЧитаю: s6.kz\n\nВысота 330 метров. \n\nИсточники:\nСайт 5\n"), "{second}");
+    // Та же просьба: в интернет не ходит, читает следующие страницы, выдуманное не показывает.
+    let second = b.call("ask\nНайди, когда построили башню").1;
+    assert!(second.starts_with("Об этом уже искал, читаю следующие страницы.\n\nЧитаю: s5.kz\nЧитаю: s6.kz\n\nНе уверен: сайты пишут разное. Построена в 1889 году. \n\nИсточники:\nСайт 5\n"), "{second}");
     asked.recv().unwrap();
     assert!(asked.try_recv().is_err());
 }

@@ -363,7 +363,7 @@ impl Agent {
             said = "Не уверен: сайты пишут разное. ".into();
             s.write_all(said.as_bytes())?;
         }
-        let one = reading::agreed(&notes);
+        let one = reading::ready(query, &notes);
         if let Some(one) = one.as_ref().filter(|_| short) {
             s.write_all(one.as_bytes())?;
             return Ok((said + one, used));
@@ -375,7 +375,7 @@ impl Agent {
         s.write_all(check.finish().as_bytes())?;
         if check.said.trim().is_empty() {
             // Модель добавила своё: остаётся то, что стоит на лучшей странице.
-            check.said = reading::agreed(&notes[..1]).unwrap_or_default();
+            check.said = reading::ready(query, &notes[..1]).unwrap_or_default();
             s.write_all(check.said.as_bytes())?;
         }
         Ok((said + check.said.trim_end(), used))

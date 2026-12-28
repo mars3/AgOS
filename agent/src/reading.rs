@@ -48,8 +48,12 @@ fn today() -> String {
 /// Чего на странице нет, в заметку не попадает.
 pub fn note(said: &str, query: &str, source: Source) -> Note {
     let said = said.trim().lines().next().unwrap_or("").trim().trim_matches('*').trim();
+    let page = Numbers::of(&[&source.title, &source.text, query]);
     let known = Numbers::of(&[&source.title, &source.text, query, &today()]);
-    let answer = if nothing(said) || !known.cover(said) { String::new() } else { said.to_string() };
+    // Сегодняшнюю дату модель знает от нас. Ответ из неё одной не со страницы: «Firefox вышел 28.12.2026».
+    let numbers = runs(said);
+    let ours = !numbers.is_empty() && !numbers.iter().any(|n| page.0.contains(n));
+    let answer = if nothing(said) || ours || !known.cover(said) { String::new() } else { said.to_string() };
     Note { source, answer }
 }
 
@@ -141,16 +145,23 @@ impl Desk {
     }
 }
 
-/// Все страницы сказали одно и то же: модель звать незачем.
-pub fn agreed(notes: &[&Note]) -> Option<String> {
-    let key = |n: &Note| { let r = runs(&n.answer); if r.is_empty() { vec![n.answer.to_lowercase()] } else { r } };
-    notes.iter().all(|n| key(n) == key(notes[0])).then(|| phrase(&notes[0].answer))
+fn about_time(query: &str) -> bool {
+    let low = query.to_lowercase();
+    ["когда", "год", "дат", "when", "year", "date"].iter().any(|w| low.contains(w))
+}
+
+/// Ответ прямо из заметки, модель ещё раз звать незачем: страницы сказали одно и то же
+/// или назвали свои числа. Курс и погода у всех чуть разные, верна первая страница поиска.
+pub fn ready(query: &str, notes: &[&Note]) -> Option<String> {
+    let numbers: Vec<_> = notes.iter().map(|n| runs(&n.answer)).collect();
+    let same = notes.iter().zip(&numbers).all(|(n, r)| *r == numbers[0] && (!r.is_empty() || n.answer.to_lowercase() == notes[0].answer.to_lowercase()));
+    let measured = !about_time(query) && numbers.iter().all(|r| !r.is_empty());
+    (same || measured).then(|| phrase(&notes[0].answer))
 }
 
 /// Спросили, когда, а годы на разных страницах не сходятся. Остальные числа расходятся и у верных: курс, погода.
 pub fn disagree(query: &str, notes: &[&Note]) -> bool {
-    let low = query.to_lowercase();
-    if !["когда", "год", "дат", "when", "year", "date"].iter().any(|w| low.contains(w)) {
+    if !about_time(query) {
         return false;
     }
     let years = |n: &Note| runs(&n.answer).into_iter().filter(|n| n.parse().is_ok_and(|y: u32| (1000..2100).contains(&y))).collect::<HashSet<_>>();
@@ -254,6 +265,9 @@ mod tests {
         let answer = |said: &str| note(said, "Курс доллара", page(1, "1 USD = 512,37 тенге")).answer;
         assert_eq!(answer("**1 USD = 512,37 тенге.**\nЕщё что-то"), "1 USD = 512,37 тенге.");
         assert_eq!(answer("Курс 498 тенге"), "", "число выдумано");
+        let date = today().replace("Сегодня ", "");
+        assert_eq!(answer(&date), "", "только сегодняшняя дата");
+        assert_ne!(answer(&format!("512,37 тенге на {date}")), "");
         for none in ["нет", "Нет.", "Да.", "На странице не указано, какой курс.", "Нет информации о курсе", "-", ""] {
             assert!(nothing(none), "{none}");
         }
@@ -294,7 +308,7 @@ mod tests {
             d.notes.push(note("Париж", "", s));
         }
         assert!(d.next(2, now, STEPS).is_none());
-        assert_eq!(agreed(&d.found()).as_deref(), Some("Париж."));
+        assert_eq!(ready("", &d.found()).as_deref(), Some("Париж."));
     }
 
     #[test]
@@ -303,8 +317,9 @@ mod tests {
         let (a, b, c) = (n("в 1889 году"), n("31 марта 1889 года"), n("в 1887 году"));
         assert!(!disagree("Когда построили", &[&a, &b]) && disagree("Когда построили", &[&a, &c]));
         assert!(!disagree("Кто президент", &[&a, &c]));
-        assert!(agreed(&[&a, &c]).is_none());
+        assert!(ready("Когда построили", &[&a, &c]).is_none());
         assert!(!disagree("когда", &[&n("512,37"), &n("514")]));
+        assert_eq!(ready("курс", &[&n("512,37"), &n("514")]).as_deref(), Some("512,37."));
     }
 
     #[test]
