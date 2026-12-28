@@ -5,6 +5,7 @@
 
 use crate::llm::{Call, Length, Mode};
 use crate::memory::{self, Lesson, Memory, Said, Turn};
+use crate::reading::{self, Check, Desk, Verdict};
 use crate::search::{self, Plan, Source};
 use crate::settings::{Settings, Store};
 use crate::skills::End;
@@ -50,13 +51,15 @@ pub struct Agent {
     /// Что предложили починить и когда.
     offered: Mutex<Option<(Instant, String)>>,
     waiting: Mutex<Option<Instant>>,
+    /// Последний поиск: та же просьба читает дальше, а не то же самое.
+    reading: Mutex<Option<Desk>>,
     pub(crate) talking: Mutex<()>,
 }
 
 impl Agent {
     pub fn new(client: u32, models: PathBuf, llm: PathBuf, broker: PathBuf, settings: PathBuf) -> Agent {
         let memory = Memory::open(settings.parent().map(Into::into).unwrap_or_default());
-        Agent { client, models, llm, broker, settings: Store::open(settings), memory, about: OnceLock::new(), offered: Mutex::default(), waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
+        Agent { client, models, llm, broker, settings: Store::open(settings), memory, about: OnceLock::new(), offered: Mutex::default(), reading: Mutex::default(), waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
     }
 
     pub fn state(&self) -> State {
@@ -94,7 +97,13 @@ impl Agent {
         if !find {
             let said = self.memory.command(&question, settings.memory).or_else(|| self.memory.judged(&question)).or_else(|| known(&question).map(Said::Answer));
             match said {
-                Some(Said::Answer(text)) => return write!(s, "{}\n{}\0", State::Ready.word(), text.replace('\0', "")),
+                Some(Said::Answer(text)) => {
+                    // «Забудь всё» и «новый разговор» забывают и прочитанные страницы.
+                    if self.memory.recent().is_empty() {
+                        *self.reading.lock().unwrap() = None;
+                    }
+                    return write!(s, "{}\n{}\0", State::Ready.word(), text.replace('\0', ""));
+                }
                 Some(Said::Again(fixed)) => question = fixed,
                 None => {}
             }
@@ -284,32 +293,97 @@ impl Agent {
         out
     }
 
-    /// Ищет и отвечает по найденному. Возвращает причину, если искать не вышло.
+    /// Ищет, читает страницы по одной и отвечает по заметкам (ADR 0043).
+    /// Возвращает причину, если искать не вышло.
     fn search(&self, s: &mut UnixStream, question: &str, query: &str, task: u64, settings: Settings) -> io::Result<Option<String>> {
-        // Человек видит, что именно уходит из компьютера.
-        writeln!(s, "Ищу в интернете: {query}\n")?;
-        let ask = search::request(query, skills::words(question));
-        let sources: Vec<Source> = match skills::request(&self.broker, &ask, true, s)? {
-            End::Said { text: why, .. } => return Ok(Some(why.trim_start_matches("Не получилось. ").into())),
-            End::Read(found) => match serde_json::from_str(&found) {
-                Ok(sources) => sources,
-                Err(e) => {
-                    eprintln!("agos-agent: ответ поиска: {e}");
-                    return Ok(Some("Непонятный ответ поиска".into()));
+        let kept = self.reading.lock().unwrap().take().filter(|d| d.again(query));
+        let mut desk = kept.unwrap_or_else(|| Desk::new(query));
+        if desk.unread.is_empty() {
+            // Человек видит, что именно уходит из компьютера.
+            writeln!(s, "Ищу в интернете: {query}\n")?;
+            let ask = search::request(query, skills::words(question));
+            match skills::request(&self.broker, &ask, true, s)? {
+                End::Said { text: why, .. } => return Ok(Some(why.trim_start_matches("Не получилось. ").into())),
+                End::Read(found) => match serde_json::from_str(&found) {
+                    Ok(found) => desk.add(found),
+                    Err(e) => {
+                        eprintln!("agos-agent: ответ поиска: {e}");
+                        return Ok(Some("Непонятный ответ поиска".into()));
+                    }
+                },
+            }
+            if desk.unread.is_empty() {
+                s.write_all("Новых страниц нет, отвечаю по прочитанным.\n".as_bytes())?;
+            }
+        } else {
+            s.write_all("Об этом уже искал, читаю следующие страницы.\n\n".as_bytes())?;
+        }
+        let (began, had, mut read) = (Instant::now(), desk.notes.len(), 0);
+        while let Some(page) = desk.next(read, began, had) {
+            writeln!(s, "Читаю: {}", search::site(&page.url))?;
+            let mut said = String::new();
+            // Функций нет, и вызовы, если модель их всё же придумает, никуда не идут.
+            llm::ask(&self.llm, &reading::messages(question, &page), &[], llm::Length::Note, |text| {
+                if peer::gone(s) {
+                    return Err(io::ErrorKind::BrokenPipe.into());
                 }
-            },
-        };
-        let (mut said, short) = (String::new(), settings.short);
-        // Функций нет, и вызовы, если модель их всё же придумает, никуда не идут.
-        llm::ask(&self.llm, &search::messages(question, &sources, short), &[], if short { llm::Length::Paragraph } else { llm::Length::Web }, |text| {
-            let text = if said.is_empty() { text.trim_start() } else { text };
-            said += text;
-            s.write_all(text.as_bytes())
-        })?;
+                said += text;
+                Ok(())
+            })?;
+            // Только в проверке: в журнал службы слова со страниц не попадают.
+            if std::env::var_os("AGOS_SHOW_NOTES").is_some() {
+                eprintln!("[{} мс] {}\n{said}\n", began.elapsed().as_millis(), page.url);
+            }
+            desk.notes.push(reading::note(&said, question, page));
+            read += 1;
+        }
+        s.write_all(b"\n")?;
+        let (said, used) = self.answer_by(s, question, &desk, settings.short)?;
         let messages = vec![json!({"role": "user", "content": question}), json!({"role": "assistant", "content": said})];
-        self.memory.done(Turn { id: task, messages, web: true, short, learn: true, model: self.model(), ..Turn::default() }, settings.memory);
-        s.write_all(search::list(&sources).as_bytes())?;
+        // «Не уверен» примером для обучения не бывает.
+        let learn = matches!(desk.verdict(), Verdict::Clear(_));
+        self.memory.done(Turn { id: task, messages, web: true, short: settings.short, learn, model: self.model(), ..Turn::default() }, settings.memory);
+        s.write_all(search::list(&used).as_bytes())?;
+        drop(used);
+        *self.reading.lock().unwrap() = Some(desk);
         Ok(None)
+    }
+
+    /// Отвечает и называет страницы, по которым ответил.
+    fn answer_by<'a>(&self, s: &mut UnixStream, question: &str, desk: &'a Desk, short: bool) -> io::Result<(String, Vec<&'a Source>)> {
+        let notes = match desk.verdict() {
+            Verdict::Clear(notes) => notes,
+            Verdict::Weak(note) => {
+                let said = format!("Не уверен: прямого ответа на страницах нет. Там сказано: {}", note.facts());
+                return s.write_all(said.as_bytes()).map(|()| (said, vec![&note.source]));
+            }
+            Verdict::Nothing => {
+                let said = "Не уверен: ответа на прочитанных страницах нет.".to_string();
+                return s.write_all(said.as_bytes()).map(|()| (said, desk.notes.iter().rev().take(reading::STEPS).map(|n| &n.source).collect()));
+            }
+        };
+        let used = notes.iter().map(|n| &n.source).collect();
+        let mut said = String::new();
+        if reading::disagree(&notes) {
+            said = "Не уверен: сайты пишут разное. ".into();
+            s.write_all(said.as_bytes())?;
+        }
+        let one = reading::agreed(&notes);
+        if let Some(one) = one.as_ref().filter(|_| short) {
+            s.write_all(one.as_bytes())?;
+            return Ok((said + one, used));
+        }
+        let mut check = Check::new(question, &notes);
+        llm::ask(&self.llm, &reading::answer(question, &notes, short), &[], if short { llm::Length::Paragraph } else { llm::Length::Web }, |text| {
+            s.write_all(check.push(text).as_bytes())
+        })?;
+        s.write_all(check.finish().as_bytes())?;
+        if check.said.trim().is_empty() {
+            // Модель добавила своё: остаётся то, что стоит на лучшей странице.
+            check.said = reading::agreed(&notes[..1]).unwrap_or_default();
+            s.write_all(check.said.as_bytes())?;
+        }
+        Ok((said + check.said.trim_end(), used))
     }
 
     pub fn serve(self: Arc<Agent>, listener: &UnixListener) {

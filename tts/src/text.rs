@@ -52,7 +52,8 @@ impl Reader {
             self.done = true;
             return;
         }
-        if self.code {
+        // Какие сайты читает ИИ, видно на экране, вслух это лишнее.
+        if self.code || line.starts_with("Читаю: ") {
             return;
         }
         let said = speakable(line);

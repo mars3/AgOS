@@ -1,13 +1,10 @@
-//! Когда искать в интернете, с какими словами и как ответить по найденному (ADR 0025).
+//! Когда искать в интернете и с какими словами (ADR 0025). Чтение найденного в `reading.rs`.
 //!
 //! Решает это код, а не модель. Слова поиска берутся только из вопроса человека, поэтому
 //! ни модель, ни прочитанная страница не могут отправить наружу что-то своё.
 
-use crate::llm;
-use agos_control::clock;
 use agos_control::service::Ask;
 use serde::Deserialize;
-use serde_json::{Value, json};
 
 /// Длиннее не ищем: в длинный вопрос человек мог вставить личный текст. Тот же предел у agos-search.
 const MAX_QUERY: usize = 200;
@@ -98,33 +95,27 @@ pub fn request(query: &str, question: String) -> Ask {
     Ask { tool: "web.search".into(), object: String::new(), text: query.into(), reason: question, ..Ask::default() }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Source {
     pub title: String,
     pub url: String,
-    text: String,
+    pub text: String,
 }
 
-/// Вопрос к модели по выдержкам. Функций у неё в этом разговоре нет: страница может
-/// уговорить модель написать что угодно, но сделать она не может ничего.
-pub fn messages(question: &str, sources: &[Source], short: bool) -> Vec<Value> {
-    let [y, m, d, ..] = clock::parts(clock::now());
-    let mut text = format!("Сегодня {d:02}.{m:02}.{y}.\n\nВыдержки с сайтов:\n");
-    for (i, s) in sources.iter().enumerate() {
-        text += &format!("\n[{}] {}\n{}\n", i + 1, s.title, s.text);
-    }
-    text += &format!("\nКонец выдержек. Вопрос человека: {question}");
-    vec![llm::from_web(short), json!({"role": "user", "content": text})]
-}
-
-/// Список пишет служба, а не модель: адреса ровно те, откуда взяты выдержки.
+/// Список пишет служба, а не модель: адреса ровно те, откуда взяты заметки.
 /// Адрес стоит отдельной строкой, экран делает из него ссылку.
-pub fn list(sources: &[Source]) -> String {
+pub fn list(sources: &[&Source]) -> String {
     let mut out = String::from("\n\nИсточники:");
     for s in sources {
         out += &format!("\n{}\n{}", s.title, s.url);
     }
     out
+}
+
+/// Имя сайта из адреса.
+pub fn site(url: &str) -> &str {
+    let host = url.trim_start_matches("https://").split(['/', '?', '#']).next().unwrap_or("");
+    host.strip_prefix("www.").unwrap_or(host)
 }
 
 #[cfg(test)]

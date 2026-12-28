@@ -356,19 +356,53 @@ const FOUND: &str = r#"{"done":{"said":"[{\"title\":\"Банк\",\"url\":\"https
 #[test]
 fn search_answers_with_sources_and_without_functions() {
     // Модель, которую страница уговорила что-то сделать.
-    let b = bench("web", true, "200 OK", |s| chunked(s, &(event("512,4 тенге") + &calls(&[("set_volume", r#"{"percent":100}"#)])), true));
+    let note = "Факты: курс банка\nОтвет: 512,4 тенге\nПодходит: да";
+    let b = bench("web", true, "200 OK", move |s| chunked(s, &(event(note) + &calls(&[("set_volume", r#"{"percent":100}"#)])), true));
     let asked = broker(&b, &[FOUND]);
     let (state, text) = b.call("ask\nНайди в интернете курс доллара");
     assert_eq!(state.unwrap(), State::Ready);
-    assert!(text.starts_with("Ищу в интернете: курс доллара\n\n512,4 тенге"), "{text}");
-    assert!(text.ends_with("\n\nИсточники:\nБанк\nhttps://bank.kz/usd"), "{text}");
+    assert_eq!(text, "Ищу в интернете: курс доллара\n\nЧитаю: bank.kz\n\n512,4 тенге.\n\nИсточники:\nБанк\nhttps://bank.kz/usd");
     let a = asked.recv().unwrap();
     assert_eq!((a["tool"].as_str(), a["object"].as_str(), a["text"].as_str()), (Some("web.search"), Some(""), Some("курс доллара")));
     assert!(asked.try_recv().is_err(), "страница не может ничего попросить");
     let sent: serde_json::Value = serde_json::from_str(&b.asked.recv().unwrap()).unwrap();
     assert!(sent.get("tools").is_none());
-    assert_eq!(sent["stop"][0], "\n\n");
-    assert!(sent["messages"][1]["content"].as_str().unwrap().contains("[1] Банк\n1 USD = 512,4"));
+    assert!(sent["messages"][1]["content"].as_str().unwrap().contains("Страница: Банк\n---\n1 USD = 512,4"));
+    assert!(b.asked.try_recv().is_err(), "страница одна, ответ уже готов");
+}
+
+/// Что нашлось: по странице на каждый текст.
+fn found(texts: &[&str]) -> &'static [&'static str] {
+    let list: Vec<_> = texts.iter().enumerate().map(|(i, t)| serde_json::json!({"title": format!("Сайт {i}"), "url": format!("https://s{i}.kz/"), "text": t})).collect();
+    let reply = serde_json::json!({"done": {"said": serde_json::to_string(&list).unwrap(), "undoable": false}}).to_string();
+    vec![&*reply.leak()].leak()
+}
+
+#[test]
+fn pages_are_read_one_by_one_and_only_once() {
+    let none = || words("Факты: нет\nОтвет: нет\nПодходит: нет");
+    let mut turns: Vec<String> = (0..5).map(|_| none()).collect();
+    turns.push(words("Факты: башня в Париже\nОтвет: 330 метров\nПодходит: да"));
+    turns.push(words("Факты: нет\nОтвет: 324 метра\nПодходит: да"));
+    turns.push(words("Высота 330 метров. Её построили в 1889 году."));
+    let b = script("pages", turns);
+    let asked = broker(&b, found(&["а", "б", "в", "г", "д", "Высота 330 м", "Высота 324 м", "ж"]));
+    let first = b.call("ask\nНайди высоту башни").1;
+    assert_eq!(first.matches("Читаю: ").count(), 5, "{first}");
+    assert!(first.contains("\n\nНе уверен: ответа на прочитанных страницах нет.\n\nИсточники:\n"), "{first}");
+    // Та же просьба: в интернет не ходит, читает следующие страницы, выдуманный год не показывает.
+    let second = b.call("ask\nНайди высоту башни").1;
+    assert!(second.starts_with("Об этом уже искал, читаю следующие страницы.\n\nЧитаю: s5.kz\nЧитаю: s6.kz\n\nВысота 330 метров. \n\nИсточники:\nСайт 5\n"), "{second}");
+    asked.recv().unwrap();
+    assert!(asked.try_recv().is_err());
+}
+
+#[test]
+fn half_an_answer_is_said_to_be_unsure() {
+    let b = script("weak", vec![words("Факты: башня стоит в Париже\nОтвет: нет\nПодходит: да")]);
+    let _asked = broker(&b, found(&["Башня стоит в Париже"]));
+    let text = b.call("ask\nНайди высоту башни").1;
+    assert!(text.contains("Не уверен: прямого ответа на страницах нет. Там сказано: Башня стоит в Париже.\n\nИсточники:"), "{text}");
 }
 
 #[test]
