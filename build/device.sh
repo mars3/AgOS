@@ -23,11 +23,10 @@ tool_sh "cd /peer && CARGO_HOME=/shell/cargo cargo build --release --locked"
 # ssh-tpm-agent в Alpine нет. Версия и суммы всех модулей закреплены в peer/tpm.
 tool_sh "cd /tpm && CGO_ENABLED=0 GOTOOLCHAIN=local GOPATH=/shell/go GOFLAGS=-mod=readonly go build -trimpath -ldflags='-s -w' -o out/ \
 	github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-agent \
-	github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-keygen \
-	github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-add"
+	github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-keygen
 
 install -m 0755 "$TOOL/peer/target/release/agos-link" "$ROOTFS/usr/libexec/agos-link"
-install -m 0755 -t "$ROOTFS/usr/bin" "$TOOL/tpm/out/"ssh-tpm-{agent,keygen,add}
+install -m 0755 -t "$ROOTFS/usr/bin" "$TOOL/tpm/out/"ssh-tpm-{agent,keygen}
 install -D -m 0644 peer/tpm/LICENSE.ssh-tpm-agent "$ROOTFS/usr/share/licenses/ssh-tpm-agent/LICENSE"
 
 install -m 0755 "$FILES/agos-platform" "$FILES/agos-device" "$ROOTFS/usr/sbin/"

@@ -3,7 +3,6 @@ module agos/tpm
 go 1.25.0
 
 tool (
-	github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-add
 	github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-agent
 	github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-keygen
 )
