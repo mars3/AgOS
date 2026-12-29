@@ -5,7 +5,6 @@
 set -eu
 
 dir=${AGOS_TRAIN_DIR:-$HOME/Обучение}
-root=${AGOS_UBUNTU:-/var/agos/ubuntu}
 # uv ставит свой Python и PyTorch в папку «Обучение», в систему ничего не добавляется.
 uv_url=https://files.pythonhosted.org/packages/68/ba/1a01887e40acfd13ac021213936e7d120ff6c3bc938b61a1a6bec2159a3a/uv-0.14.0-py3-none-musllinux_1_1_x86_64.whl
 uv_sum=f8931a38a233d76dcd5ce36056d53d5e9cd3d68b0eecbd8a4efdf059abdd731c
@@ -14,9 +13,9 @@ fail() { echo "$1" >&2; exit "${2:-1}"; }
 
 free_kb() { df -Pk "$HOME" | awk 'NR == 2 { print $4 }'; }
 
-if [ ! -x "$root/usr/bin/env" ]; then
+if ! agos-ubuntu ready; then
 	[ -t 0 ] || fail "Сначала один раз: откройте «Терминал» и введите agos учёба обучи" 3
-	echo "Ставлю среду Ubuntu, она нужна только для обучения и программ"
+	echo "Готовлю среду Ubuntu, она нужна для обучения и программ"
 	sudo agos-ubuntu setup || fail "Среда Ubuntu не поставилась" 3
 fi
 
