@@ -16,6 +16,7 @@
     <keybind key="Super_L" onRelease="yes"><action name="Execute" command="env XDG_RUNTIME_DIR=/run/user/1000 agos-shell home"/></keybind>
     <!-- Короткое нажатие, сочетания вроде Ctrl+C сюда не попадают. Удержание разбирает домашний экран. -->
     <keybind key="Control_R" onRelease="yes"><action name="Execute" command="env XDG_RUNTIME_DIR=/run/user/1000 agos-shell talk key"/></keybind>
+    <keybind key="W-l"><action name="Execute" command="env XDG_RUNTIME_DIR=/run/user/1000 agos-shell lock"/></keybind>
     <keybind key="W-space"><action name="Execute" command="env XDG_RUNTIME_DIR=/run/user/1000 agos-shell talk"/></keybind>
     <!-- Панель агентов и главный агент (ADR 0030). -->
     <keybind key="W-C-x"><action name="Execute" command="env XDG_RUNTIME_DIR=/run/user/1000 agos-shell agents"/></keybind>
@@ -35,5 +36,7 @@
     <allow>zwlr_layer_shell_v1</allow>
     <allow>zwlr_foreign_toplevel_manager_v1</allow>
     <allow>wp_security_context_manager_v1</allow>
+    <!-- Блокировка (ADR 0051). Программам этот список её не даёт: их вход ограничен отдельно. -->
+    <allow>ext_session_lock_manager_v1</allow>
   </privilegedInterfaces>
 </labwc_config>

@@ -45,6 +45,8 @@ pub enum Message {
     /// Показать строку ИИ: в запасном режиме клавиша приходит словом, а не нажатием.
     Show,
     Hide,
+    /// Заблокировать экран.
+    Lock,
     Voice(Answer),
     AiState(ai::State),
     Settings(Option<ai::Settings>),
@@ -325,6 +327,7 @@ impl Part for Home {
             "ctrl" => Message::Ctrl(arg == true),
             "combo" => Message::Combo,
             "hide" => Message::Hide,
+            "lock" => Message::Lock,
             "wifi" => Message::Pick(text()?),
             "connect" => Message::Connect(text()?),
             "cancel" => Message::Cancel,
@@ -405,6 +408,7 @@ impl Part for Home {
             }
             Message::Show => self.line = self.at_home(),
             Message::Hide => self.line = false,
+            Message::Lock => crate::desk::lock(),
             Message::Clear => self.voice_note = None,
             Message::AiState(s) => self.ai = s,
             Message::Settings(s) => self.settings = s,

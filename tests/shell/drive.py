@@ -160,7 +160,19 @@ def asked():
 
 
 def bars():
-    return len(sh("pidof quickshell")[1].split())
+    """Quickshell экрана, без экрана блокировки."""
+    return len(sh("pgrep -x -a quickshell | grep -v lock.qml")[1].splitlines())
+
+
+def locker():
+    return sh("pgrep -f 'quickshell -p /usr/share/agos/shell/lock.qml'")[0] == 0
+
+
+def unlock():
+    """Пароль человека, тот же, что при включении."""
+    time.sleep(1)
+    write("parol")
+    return wait("верный пароль открывает экран", lambda: not locker(), 10)
 
 
 def session():
@@ -333,6 +345,26 @@ def main():
     wait("«Починить» спрашивает свой ИИ", lambda: "Почини Wi‑Fi" in asked()[len(before):], 5)
     os.remove("/run/agos/trouble.json")
 
+    # Блокировка (ADR 0051). В образе пароль человеку задаёт image/init.
+    sh("echo agos:parol | chpasswd")
+    press("super+l")
+    wait("Super+L блокирует экран", locker, 10)
+    time.sleep(3)
+    shot("18-lock")
+    count = len(state()[0])
+    press("super+ret")
+    check("под блокировкой сочетания не работают", len(state()[0]) == count, state()[0])
+    write("chuzhoj")
+    time.sleep(4)
+    check("чужой пароль не открывает", locker(), sh(f"tail -n 20 {RUN}/desktop.log")[1])
+    shot("19-lock-wrong")
+    old = sh("pgrep -f shell/lock.qml")[1]
+    sh("pkill -KILL -f 'quickshell -p /usr/share/agos/shell/lock.qml'")
+    wait("упавшая блокировка запускается снова", lambda: locker() and sh("pgrep -f shell/lock.qml")[1] != old, 10)
+    time.sleep(2)
+    if unlock():
+        check("отметка о блокировке убрана", not os.path.exists(f"{RUN}/locked"))
+
     # Экран переживает падения, окна остаются.
     sh("pkill -x quickshell")
     time.sleep(1)
@@ -341,7 +373,7 @@ def main():
     time.sleep(1)
     wait("agos-shell поднялся", lambda: sh("pgrep -x -f /usr/bin/agos-shell && pidof quickshell")[0] == 0)
     time.sleep(3)
-    check("после падений полоса одна", bars() == 1, sh("ps -o pid,ppid,args | grep -E 'quickshell|agos-'")[1])
+    check("после падений полоса одна", bars() == 1, sh("ps -eo pid,ppid,rgid,etimes,args | grep -E 'quickshell|agos-'")[1])
     count = len(state()[0])
     press("super+ret")
     wait("после падения программы открываются", lambda: len(state()[0]) == count + 1)
@@ -349,7 +381,10 @@ def main():
     print(sh("ps -o pid,user,group,rss,args | grep -E 'Hyprland|quickshell|agos-|foot'")[1])
     print(sh(f"tail -n 30 {RUN}/desktop.log")[1])
 
-    # Слабая машина: agos-hwprobe пишет effects=less (ADR 0045).
+    # Слабая машина: agos-hwprobe пишет effects=less (ADR 0045). Заодно: композитор упал, пока экран
+    # был заблокирован, и новый экран должен открыться тоже заблокированным.
+    press("super+l")
+    wait("экран заблокирован перед перезапуском", locker, 10)
     sh("pkill -x foot; pkill -x Hyprland")
     started.wait(20)
     with open("/run/agos/tier", "w") as f:
@@ -360,6 +395,9 @@ def main():
     errors = ctl("configerrors").strip()
     check("настройки слабой машины без ошибок", errors in ("", "no errors"), errors)
     os.remove("/run/agos/tier")
+    wait("после перезапуска экран снова заблокирован", locker, 15)
+    time.sleep(3)
+    unlock()
 
     # Запасной режим без видеокарты.
     sh("pkill -x Hyprland")
@@ -371,7 +409,7 @@ def main():
     if wait("запасной labwc поднялся", lambda: sh("pidof labwc && pidof quickshell")[0] == 0, 30):
         time.sleep(6)
         shot("9-fallback")
-        check("в запасном режиме полоса одна", bars() == 1, sh("ps -o pid,ppid,args | grep -E 'quickshell|agos-'")[1])
+        check("в запасном режиме полоса одна", bars() == 1, sh("ps -eo pid,ppid,rgid,etimes,args | grep -E 'quickshell|agos-'")[1])
         program("agos-shell open agos-terminal")
         time.sleep(2.5)
         shot("10-fallback-terminal")
@@ -388,6 +426,11 @@ def main():
         shot("16-fallback-line")
         press("ret")
         wait("строка ИИ в запасном режиме берёт клавиатуру", lambda: "abcd" in asked()[len(before):], 5)
+        press("super+l")
+        if wait("Super+L блокирует и в запасном режиме", locker, 10):
+            time.sleep(4)
+            shot("20-fallback-lock")
+            unlock()
 
 
 try:

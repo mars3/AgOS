@@ -1,0 +1,66 @@
+#!/bin/sh
+# Сайт как отдельное приложение: своя плитка на экране, своё окно и свой профиль
+# браузера, так что куки и вход не смешиваются с другими. ADR 0046.
+#
+#   agos-site add АДРЕС [НАЗВАНИЕ]   печатает имя приложения
+#   agos-site list                   имя, название, адрес
+#   agos-site remove ИМЯ             удаляет и сохранённый вход
+set -eu
+
+home=${HOME:?}
+dir=$home/.local/share/agos/sites
+fail() { echo "agos-site: $*" >&2; exit 1; }
+valid() { case "$1" in ''|*[!a-z0-9-]*) fail "непонятное имя $1" ;; esac; }
+
+case "${1:-}" in
+add)
+	[ $# -ge 2 ] && [ $# -le 3 ] || fail "нужен адрес и, если хочется, название"
+	url=$2
+	case "$url" in *://*) ;; *) url=https://$url ;; esac
+	case "$url" in *[\"\\\|]*|*[[:space:]]*|*[[:cntrl:]]*) fail "в адресе есть пробел, кавычка или черта" ;; esac
+	case "$url" in http://?*|https://?*) ;; *) fail "нужен адрес сайта, а не $2" ;; esac
+	host=${url#*://}
+	host=${host%%[/?#]*}
+	host=${host##*@}
+	host=${host%%:*}
+	host=${host#www.}
+	[ -n "$host" ] || fail "в адресе нет имени сайта"
+	title=$(printf %s "${3:-$host}" | tr -d '\000-\037')
+	[ -n "$title" ] || title=$host
+	base=$(printf %s "$host" | tr 'A-Z.' 'a-z-' | tr -cd 'a-z0-9-' | cut -c1-40)
+	case "$base" in *[a-z0-9]*) ;; *) base=site ;; esac
+	mkdir -p "$dir"
+	# Список читают службы ИИ: без него они не откроют сайт по названию.
+	chmod 755 "$dir"
+	id=$base
+	n=1
+	# Тот же адрес остаётся тем же приложением со своим входом, меняется только название.
+	while [ -e "$dir/$id" ] && [ "$(head -n 1 "$dir/$id")" != "$url" ]; do
+		n=$((n + 1))
+		id=$base-$n
+	done
+	printf '%s\n%s\n' "$url" "$title" > "$dir/.new"
+	chmod 644 "$dir/.new"
+	mv -f "$dir/.new" "$dir/$id"
+	echo "agos-site-$id"
+	;;
+list)
+	for record in "$dir"/*; do
+		[ -f "$record" ] || continue
+		printf 'agos-site-%s\t%s\t%s\n' "${record##*/}" "$(sed -n 2p "$record")" "$(head -n 1 "$record")"
+	done
+	;;
+remove)
+	[ $# = 2 ] || fail "нужно имя из agos-site list"
+	id=${2#agos-site-}
+	valid "$id"
+	[ -f "$dir/$id" ] || fail "нет сайта $2"
+	lock=${XDG_RUNTIME_DIR:-/nonexistent}/agos-site-$id-watch/lock
+	[ ! -e "$lock" ] || flock -n "$lock" true || fail "сначала закройте его окно"
+	rm -rf -- "${home:?}/.local/share/agos-sites/${id:?}"
+	unlink "${dir:?}/${id:?}"
+	;;
+*)
+	fail "add АДРЕС [НАЗВАНИЕ] | list | remove ИМЯ"
+	;;
+esac

@@ -38,6 +38,12 @@ echo "данные файла" > file.bin
 echo '<!doctype html><meta charset=utf-8><title>Светлый сайт</title><link rel=stylesheet href=http://localhost:8000/far.css><h1>Светлый сайт</h1><p class=box>Стиль с чужого адреса</p>' > plain.html
 echo 'body { background: #fff; color: #222 } .box { background: #ffe9b0; padding: 20px }' > far.css
 echo '<!doctype html><meta charset=utf-8><title>Сайт с темой</title><style>:root { color-scheme: light dark } body { background: #f0fff0; color: #111; transition: background .3s } @media (prefers-color-scheme: dark) { body { background: #102030; color: #eee } }</style><h1>Сайт со своей тёмной темой</h1>' > own.html
+# Сообщает, что сайт видит о движении: по журналу сервера.
+cat > motion.html <<'H'
+<!doctype html><meta charset=utf-8><title>Движение</title>
+<style>@keyframes a { to { opacity: .5 } } #x { animation: a 100s infinite }</style><p id=x>Движется</p>
+<script>setTimeout(() => fetch('/motion-' + location.hash.slice(1) + '-' + matchMedia('(prefers-reduced-motion: reduce)').matches + '-' + getComputedStyle(x).animationIterationCount), 2000)</script>
+H
 python3 -m http.server -b 127.0.0.1 8000 > /tmp/http.log 2>&1 &
 # Видеокарты здесь нет: пустые устройства показывают только, что браузер их получает.
 mkdir -p /run/agos; echo /lib:/usr/local/lib:/usr/lib > /run/agos/ld.path
@@ -45,7 +51,7 @@ for part in 0 ctl -modeset -uvm; do [ -e /dev/nvidia$part ] || mknod -m 666 /dev
 cat > /tmp/session <<'S'
 cd; mkdir -p .local/share/agos-browser
 echo 'user_pref("devtools.console.stdout.chrome", true); user_pref("devtools.console.stdout.content", true);' > .local/share/agos-browser/user.js
-case $1 in old) drive=/tmp/drive-old ;; *) drive=/tmp/drive ;; esac
+case $1 in old) drive=/tmp/drive-old ;; weak) drive=/tmp/drive-weak ;; *) drive=/tmp/drive ;; esac
 export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 XKB_DEFAULT_LAYOUT=us __GLX_VENDOR_LIBRARY_NAME=nvidia
 mkdir -p Документы; echo секрет > Документы/тайна.txt
 # В системе программам нельзя нажимать клавиши и снимать экран. Проверке это нужно,
@@ -119,6 +125,13 @@ wlrctl pointer move -62 166; sleep 0.5; wlrctl pointer click; sleep 2; wtype -k 
 check "кнопка возвращает обычный вид одному сайту" is ffffff
 timeout 20 $b http://localhost:8000/plain.html; shot k-other 4
 check "другой сайт остаётся тёмным" is 07080d
+timeout 20 $b "$site/motion.html#usual"; sleep 4
+check "на обычном компьютере движение не тронуто" grep -q 'GET /motion-usual-false-infinite ' /tmp/http.log
+# Галочка «Меньше эффектов» под кнопкой тёмного вида.
+wlrctl pointer move -5000 -5000; sleep 0.3; wlrctl pointer move 1210 68; sleep 0.5; wlrctl pointer click; sleep 2
+wlrctl pointer move -125 260; sleep 0.5; wlrctl pointer click; shot n-less 2; wtype -k Escape; sleep 1
+timeout 20 $b "$site/motion.html#calm"; sleep 4
+check "галочка убирает движение на сайтах" grep -q 'GET /motion-calm-false-1 ' /tmp/http.log
 wtype -M ctrl o -m ctrl; shot b-filechooser 4; wtype -k Escape; sleep 1
 # Зависший браузер: окно мёртвое, адрес из другой программы ждёт. Firefox в таком случае просил перезагрузку.
 main=$(pgrep -o firefox-esr); kill -STOP "$main"
@@ -143,10 +156,54 @@ echo "проверка дошла до конца"
 grep -v '^\[' /tmp/browser.log | grep -v 'channel error' | cut -c1-400 | head -60
 labwc --exit
 S
-chmod +x /tmp/drive /tmp/drive-old; chmod 777 /out /out/shots
+cat > /tmp/drive-weak <<'S'
+#!/bin/sh
+exec > /out/weak.log 2>&1
+shot() { sleep "${2:-2}"; grim "/out/shots/$1.png"; }
+check() { what=$1; shift; if "$@"; then echo "хорошо: $what"; else echo "ПЛОХО: $what"; fi; }
+no() { ! "$@"; }
+b=/usr/bin/agos-browser
+site=http://127.0.0.1:8000
+windows() { wlrctl toplevel list | grep -c "^$1:"; }
+wtype -s 100000 -k Shift_L &
+$b > /tmp/weak-browser.log 2>&1 &
+sleep 12
+timeout 20 $b "$site/motion.html#weak"; sleep 4
+check "слабому компьютеру движение выключено" grep -q 'GET /motion-weak-true-1 ' /tmp/http.log
+main=$(pgrep -o firefox-esr)
+check "и видеокарта не дана" [ -z "$(ls -d "/proc/$main/root/dev/dri" "/proc/$main/root/dev/nvidiactl" 2>/dev/null)" ]
+id=$(agos-site add "$site/motion.html#site" "Мой сайт")
+check "сайт заведён" [ "$id" = agos-site-127-0-0-1 ]
+check "и виден в списке" sh -c 'agos-site list | grep -q "^agos-site-127-0-0-1.Мой сайт.http"'
+$b --site 127-0-0-1 > /tmp/site.log 2>&1 &
+shot m-site 14
+check "у сайта своё окно" [ "$(windows $id)" = 1 ]
+check "и открыт его адрес" grep -q 'GET /motion-site-true-1 ' /tmp/http.log
+own=$(for p in $(pgrep firefox-esr); do tr '\0' ' ' < /proc/$p/cmdline | grep -q -- "--name $id " && echo $p; done | head -n 1)
+check "сайту виден только его профиль" [ "$(ls -A "/proc/$own/root/home/agos/.local/share" | tr '\n' ' ')" = "agos-sites " ]
+check "а браузеру чужой не виден" [ ! -e "/proc/$main/root/home/agos/.local/share/agos-sites" ]
+check "открытый сайт не удалить" no agos-site remove $id
+check "второй запуск выходит сам" timeout 20 $b --site 127-0-0-1
+sleep 3
+check "и второго окна не делает" [ "$(windows $id)" = 1 ]
+pkill -f -- "--name $id "; sleep 4
+check "сайт удаляется вместе со входом" agos-site remove $id
+check "профиля не осталось" [ ! -e "$HOME/.local/share/agos-sites/127-0-0-1" ]
+check "чужой адрес не принят" no agos-site add 'file:///etc/passwd'
+pkill -o firefox-esr; sleep 3
+echo "проверка слабого компьютера дошла до конца"
+labwc --exit
+S
+chmod +x /tmp/drive /tmp/drive-old /tmp/drive-weak; chmod 777 /out /out/shots
 su agos -s /bin/sh -c 'timeout 40 sh /tmp/session old' || true
 cp /tmp/new.ja $omni; cp /tmp/new.build /usr/share/agos/browser/build
-su agos -s /bin/sh -c 'timeout 330 sh /tmp/session new' || true
-cat /out/drive.log; tail -5 /tmp/labwc.log
+su agos -s /bin/sh -c 'timeout 360 sh /tmp/session new' || true
+# Старый компьютер (ADR 0045).
+printf 'effects=less\ngpu=nvidia-old\n' > /run/agos/tier
+su agos -s /bin/sh -c 'timeout 150 sh /tmp/session weak' || true
+unlink /run/agos/tier
+cat /out/drive.log /out/weak.log; tail -5 /tmp/labwc.log
+grep -q "проверка слабого компьютера дошла до конца" /out/weak.log
 grep -q "проверка дошла до конца" /out/drive.log
-! grep -q "ПЛОХО" /out/drive.log
+# Строка с «!» роняет проверку, только когда она последняя.
+! grep -q "ПЛОХО" /out/drive.log /out/weak.log

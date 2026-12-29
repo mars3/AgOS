@@ -3,7 +3,7 @@ export LANG=C.UTF-8
 mount -t tmpfs tmpfs /run -o mode=755
 # Устройства назвал udev самой машины, свой здесь не нужен.
 ln -s /udev /run/udev
-apk add -q bash python3 openrc seatd seatd-openrc hyprland labwc jemalloc qt6-qtbase qt6-qtbase-x11 qt6-qtdeclarative qt6-qtsvg qt6-qtwayland \
+apk add -q bash python3 openrc seatd seatd-openrc hyprland linux-pam labwc jemalloc qt6-qtbase qt6-qtbase-x11 qt6-qtdeclarative qt6-qtsvg qt6-qtwayland \
 	mesa-dri-gallium mesa-egl mesa-gbm mesa-gles xwayland xkeyboard-config icu-data-full font-liberation foot dbus doas doas-sudo-shim libxkbcommon \
 	grim wayland-utils procps-ng wtype || exit 1
 export ROOTFS=/ BUILT=/out/target/release

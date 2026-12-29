@@ -36,7 +36,7 @@ fn main() {
     let ok = match words.first().map(String::as_str) {
         None => return screen(),
         Some("say") => say::aloud(&words[1..].join(" ")),
-        Some("talk" | "home" | "close" | "next" | "agents" | "main" | "raise" | "open" | "new") => control::tell(&words.join(" ")),
+        Some("lock" | "talk" | "home" | "close" | "next" | "agents" | "main" | "raise" | "open" | "new") => control::tell(&words.join(" ")),
         Some(name) => {
             eprintln!("agos-shell: не знаю «{name}»");
             std::process::exit(2);
@@ -78,6 +78,10 @@ fn screen() {
                 }
                 to_strip.send(assist::Message::Call).is_ok()
             }
+            "lock" => {
+                desk::lock();
+                true
+            }
             "agents" => to_panel.send(panel::Message::Toggle).is_ok(),
             "main" => to_bar.send(bar::Message::AskMain).is_ok(),
             "open" => desk::launch(arg, None).is_ok(),
@@ -97,6 +101,12 @@ fn screen() {
 
     let (part, start) = first::First::new();
     doors.insert(first::First::NAME, task::run(part, start, task::post()));
+
+    // Композитор упал, пока экран был заблокирован: новый не должен открыться без пароля.
+    if guard::runtime().is_some_and(|run| run.join("locked").exists()) {
+        desk::lock();
+    }
+
     let socket = private.join("agos-ui.sock");
     if let Err(e) = link::serve(&socket, doors) {
         eprintln!("{}: {e}", socket.display());

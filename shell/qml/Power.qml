@@ -11,6 +11,7 @@ Card {
     RowLayout {
         spacing: 8
         visible: !card.ask
+        Press { label: "Заблокировать"; onAct: Core.send("home", "lock") }
         Press { label: "Выключить"; onAct: Core.send("home", "power", "off") }
         Press { label: "Перезагрузить"; onAct: Core.send("home", "power", "reboot") }
     }
