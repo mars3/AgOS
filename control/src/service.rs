@@ -236,6 +236,9 @@ impl Service {
         if ask.tool == "model.learned" {
             return self.learned(ask);
         }
+        if ask.tool == "harness.changed" {
+            return self.tuned(ask);
+        }
         let Ok(one) = self.one.try_lock() else { return Reply::Denied("Предыдущая просьба ещё не закончена".into()) };
         let mut request = Request { case: None, tool: ask.tool.clone(), object: ask.object.clone(), object_to: None, reason: ask.reason.clone() };
         // Чего ИИ нельзя никогда, до инструмента не доходит. Остальное готовит инструмент.
@@ -429,6 +432,15 @@ impl Service {
         }
         let level = registry::find("model.learned").map_or(1, |t| t.level);
         self.note(Record { actor: "learn".into(), tool: "model.learned".into(), object: ask.object.clone(), level, decision: Some("told".into()), note: "Модель выучила ваши примеры".into(), ..Record::default() })
+    }
+
+    /// Подключённый ИИ поменял указания или навыки локальной модели (ADR 0065). Здесь только запись.
+    fn tuned(&self, ask: &Ask) -> Reply {
+        if ask.by.is_empty() || ask.object.chars().count() > 120 {
+            return Reply::Denied("Непонятно, что записать".into());
+        }
+        let level = registry::find("harness.changed").map_or(1, |t| t.level);
+        self.note(Record { actor: "outside".into(), tool: "harness.changed".into(), object: ask.object.clone(), level, decision: Some("told".into()), note: ask.by.clone(), ..Record::default() })
     }
 
     fn note(&self, record: Record) -> Reply {

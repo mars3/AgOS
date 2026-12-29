@@ -1,5 +1,6 @@
 //! Разговор с `llama-server` по HTTP через сокет Unix.
 
+use crate::harness;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Error, ErrorKind, Read, Write};
@@ -309,8 +310,9 @@ const MAX_CALLS: usize = 3;
 /// Решение Марса от 2026-12-27: 0,2, после замеров 0,4 (ADR 0042). Раньше был 0, чтобы одна и та же просьба всегда понималась одинаково
 /// (ADR 0017, 0021). `AGOS_TEMPERATURE` есть только в проверке: она сравнивает ошибки.
 pub fn temperature() -> f64 {
-    static SET: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *SET.get_or_init(|| std::env::var("AGOS_TEMPERATURE").ok().and_then(|t| t.parse().ok()).unwrap_or(0.2))
+    static SET: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    let set = *SET.get_or_init(|| std::env::var("AGOS_TEMPERATURE").ok().and_then(|t| t.parse().ok()));
+    set.or_else(|| harness::read(harness::HARNESS.as_ref()).temperature).unwrap_or(0.2)
 }
 
 /// Задаёт вопрос локальной модели и возвращает просьбы о вызовах.
@@ -320,7 +322,7 @@ pub fn ask(socket: &Path, messages: &[Value], tools: &[Value], length: Length, o
     let mut body = json!({
         "messages": messages,
         "stream": true,
-        "max_tokens": MAX_ANSWER_TOKENS,
+        "max_tokens": harness::read(harness::HARNESS.as_ref()).max_tokens.unwrap_or(MAX_ANSWER_TOKENS),
         "temperature": temperature(),
         "chat_template_kwargs": {"enable_thinking": false},
     });

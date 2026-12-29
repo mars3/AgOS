@@ -4,6 +4,10 @@
 #[allow(dead_code)]
 mod shared;
 
+#[path = "../../agent/src/harness.rs"]
+#[allow(dead_code)]
+pub mod harness;
+
 pub use shared::{Ask, PACKED, Pair, View, bring, folder, pack};
 
 pub fn ask(what: &Ask) -> Result<View, String> {

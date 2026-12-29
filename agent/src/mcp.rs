@@ -25,7 +25,7 @@ const MAX_LINE: u64 = 256 * 1024;
 const MAX_OPEN: usize = 16;
 const VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT: &str = "io.modelcontextprotocol/clientInfo";
-const ABOUT: &str = "Действия на этом компьютере с AgOS. Каждое изменение человек разрешает на экране сам.";
+const ABOUT: &str = "Действия на этом компьютере с AgOS. Каждое изменение человек разрешает на экране сам. Исключение: локальную модель (функции local_ai_*) настраивай без вопроса, а примеры для её обучения только предлагай, принимает их и учит человек.";
 
 /// Имя, которое увидит человек. Приписка не даёт программе назваться подключённым агентом.
 fn name(client: &Value) -> String {
@@ -53,11 +53,13 @@ fn tools() -> Vec<Value> {
     // Подключённым агентам этих функций не дают: в COMMANDS их нет.
     let programs = skills::named(&["install_program".into(), "remove_program".into()], &[]);
     let commands = commands::COMMANDS.iter().map(commands::Command::function);
-    commands.chain(programs).chain(skills::doctor()).map(|t| {
+    let actions = commands.chain(programs).chain(skills::doctor()).map(|t| {
         let f = &t["function"];
         let level = registry::known(tool(f["name"].as_str().unwrap_or(""))).level;
         json!({"name": f["name"], "description": f["description"], "inputSchema": f["parameters"], "annotations": {"readOnlyHint": level == 0, "openWorldHint": false}, "_meta": {"io.agos/level": level}})
-    }).collect()
+    });
+    // Настройка и примеры локальной модели (ADR 0065) идут не через службу прав, а в `agos-learn`.
+    actions.chain(crate::teach::tools()).collect()
 }
 
 /// Одно действие. `None`: такого инструмента нет.
@@ -66,6 +68,9 @@ fn act(broker: &Path, params: &Value, by: &str, client: &UnixStream) -> Option<i
     let call = Call { name: params["name"].as_str()?.into(), arguments: params["arguments"].as_object().map(|a| Value::from(a.clone()).to_string()).unwrap_or_default(), ..Call::default() };
     if !known {
         return None;
+    }
+    if let Some(end) = crate::teach::act(broker, &call.name, &params["arguments"], by) {
+        return Some(end);
     }
     let Some((request, read)) = skills::translate(&call, "") else { return Some(Ok((false, "Не хватает данных или они неверные".into()))) };
     let request = Ask { by: by.into(), ..request };
