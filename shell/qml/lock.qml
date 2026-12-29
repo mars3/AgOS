@@ -18,6 +18,9 @@ ShellRoot {
         pam.start();
     }
 
+    // Композитор не дал замок: не делать вид, что экран закрыт.
+    Timer { interval: 3000; running: true; onTriggered: if (!lock.secure) Qt.exit(1) }
+
     Timer { interval: 1000; running: true; repeat: true; onTriggered: root.now = new Date() }
 
     PamContext {
