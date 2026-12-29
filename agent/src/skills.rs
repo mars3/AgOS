@@ -9,6 +9,7 @@ use agos_control::apps::App;
 use agos_control::service::{Ask, Reply};
 use agos_control::{keys, wire};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -16,6 +17,22 @@ use std::time::Duration;
 
 /// Как часто проверяем, что человек ещё ждёт ответа.
 const TICK: Duration = Duration::from_millis(300);
+
+thread_local! {
+    /// Просьба, по которой в этом потоке человека спрашивали: только там он мог сказать «одно да».
+    static ASKED: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Просьба человека кончилась: если спрашивали, служба прав забирает «одно да» (ADR 0038).
+pub fn finished(broker: &Path) {
+    let Some(task) = ASKED.take() else { return };
+    let Ok(s) = UnixStream::connect(broker) else { return };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
+    if wire::send(&s, &Ask { tool: "task.done".into(), task, ..Ask::default() }).is_ok() {
+        let _: io::Result<Reply> = wire::receive(&mut BufReader::new(&s));
+    }
+}
 
 /// Какие функции показать модели на этот вопрос.
 ///
@@ -152,7 +169,7 @@ fn work() -> Vec<Value> {
     ]
 }
 
-/// Доктор для программ через MCP (ADR 0047). Модели эти функции не показывают: её просьбы
+/// Доктор для программ через MCP (ADR 0048). Модели эти функции не показывают: её просьбы
 /// разбирает `faults::doctor` по словам человека.
 pub fn doctor() -> Vec<Value> {
     let what = json!({"what": {"type": "string", "enum": ["wifi", "browser"], "description": "wifi: запустить модуль Wi‑Fi и сеть заново. browser: закрыть браузер и открывать без видеокарты"}});
@@ -382,6 +399,7 @@ pub fn request(broker: &Path, request: &Ask, read: bool, human: &mut UnixStream)
     loop {
         return Ok(match wire::receive(&mut lines) {
             Ok(Reply::Waiting { what, details }) => {
+                ASKED.set(Some(request.task));
                 let about = if details.is_empty() { what } else { details };
                 writeln!(human, "{about}. Жду вашего ответа")?;
                 continue;

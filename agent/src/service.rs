@@ -161,7 +161,7 @@ impl Agent {
         s.write_all(&[0])
     }
 
-    /// Доктор (ADR 0047). Отчёт проверки человек видит как есть, без пересказа моделью.
+    /// Доктор (ADR 0048). Отчёт проверки человек видит как есть, без пересказа моделью.
     fn doctor(&self, s: &mut UnixStream, question: &str, tool: &str, settings: Settings) -> io::Result<()> {
         let task = self.memory.next();
         let request = Ask { tool: tool.into(), reason: skills::words(question), task, ..Ask::default() };
@@ -411,6 +411,7 @@ impl Agent {
                 if let Err(e) = me.answer(s) {
                     eprintln!("agos-agent: {e}");
                 }
+                skills::finished(&me.broker);
             });
         }
     }

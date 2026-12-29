@@ -93,7 +93,7 @@ fn closed_program_withdraws_its_question() {
     assert_eq!(asked.recv_timeout(Duration::from_secs(5)).unwrap(), "отозвано");
 }
 
-/// Доктор доступен программам как инструменты MCP (ADR 0047).
+/// Доктор доступен программам как инструменты MCP (ADR 0048).
 #[test]
 fn doctor_is_offered_to_programs() {
     let (mut s, mut r, asked) = bench("doctor", OK);
