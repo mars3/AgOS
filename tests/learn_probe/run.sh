@@ -22,6 +22,7 @@ alpine() {
 		PYTHONDONTWRITEBYTECODE=1 python3 /repo/tests/learn_probe/serve.py $what' sh "$@"
 }
 alpine fold
+[ -z "${PACK_ONLY:-}" ] || exit 0
 command -v uv > /dev/null || pip install -q --break-system-packages uv
 n=0
 for keys; do
