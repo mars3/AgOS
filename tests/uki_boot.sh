@@ -66,7 +66,10 @@ for pair in "agos-a/agos.efi agos.slot=a" "agos-b/agos.efi agos.slot=b" "agos-b/
 	grep -q "$want" "$WORK/cmdline" || die "в $file нет $want"
 done
 tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader agos-a agos-b ::/"
-tool_sh "mksquashfs /work/rootfs /work/system.img -comp zstd -noappend -no-progress -quiet -wildcards -e 'boot/*'"
+# Прошивки лежат в корне при сборке initramfs, чтобы было чему в него не попасть.
+# Самой проверочной системе они не нужны и в раздел не помещаются.
+tool_sh "mksquashfs /work/rootfs /work/system.img -comp zstd -noappend -no-progress -quiet -wildcards -e 'boot/*' 'lib/firmware/*' 'usr/lib/firmware/*'"
+[ "$(stat -c %s "$WORK/system.img")" -le $((512 << 20)) ] || die "проверочная система не помещается в раздел"
 
 truncate -s 6G "$WORK/disk.img"
 tool_sh "printf '%s\n' 'label: gpt' 'size=512MiB, type=uefi, name=\"esp\"' 'size=512MiB, type=linux, name=\"agos-a\"' \
