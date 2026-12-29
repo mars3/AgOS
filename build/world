@@ -49,3 +49,6 @@ curl
 foot
 git
 onnxruntime
+nftables
+wireguard-tools-wg
+openssh-client-default

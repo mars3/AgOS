@@ -1,7 +1,7 @@
 # AgOS, этап 1. Закрыты вехи M0–M4.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m2-check m3-check speed-check build-check shell-check voice-check tts-check ai-check browser-check openers-check office-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: m0-check m2-check m3-check speed-check build-check device-check shell-check voice-check tts-check ai-check browser-check openers-check office-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
@@ -98,3 +98,9 @@ broker-check:
 .PHONY: trust-check
 trust-check:
 	cargo test --locked --manifest-path trust/Cargo.toml
+
+# Платформа и свои устройства (ADR 0048). Туннелю нужны root, wg и nft, ключу ssh-tpm-agent с CGO.
+.PHONY: device-check
+device-check:
+	cargo test --locked --manifest-path peer/Cargo.toml
+	python3 tests/test_device.py

@@ -1,0 +1,263 @@
+#!/bin/sh
+# Свои устройства: прямой WireGuard между ними и модель с другого устройства
+# (ADR 0048). Без облака и без посредника. Карточку переносит человек.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 022
+
+WG_PORT=51820
+MODEL_PORT=7747
+PREFIX=fd61:676f:7300:0
+IFACE=agos0
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+root=${root%/}
+state=$root/var/agos/device
+
+die() {
+	echo "agos-device: $*" >&2
+	exit 1
+}
+
+usage() {
+	cat >&2 <<'END'
+Вызов: agos-device <дело>
+  card                 карточка этого устройства, её добавляют на другом
+  add '<карточка>'     добавить своё устройство
+  list                 какие устройства добавлены
+  remove <имя>         забыть устройство: больше оно не подключится
+  share on|off         отдавать свою модель ИИ своим устройствам
+  use <имя>|off        отвечать моделью другого своего устройства
+  name <имя>           как зовут это устройство
+Всё, кроме list, нужно запускать через sudo.
+END
+	exit 2
+}
+
+need_root() {
+	[ "$(id -u)" = 0 ] || die "нужен sudo"
+}
+
+good_name() {
+	case "$1" in '' | *[!a-z0-9-]* | -*) return 1 ;; esac
+	[ ${#1} -le 32 ]
+}
+
+# Ключ WireGuard: 32 байта в base64.
+good_key() {
+	case "$1" in *[!A-Za-z0-9+/=]*) return 1 ;; esac
+	[ ${#1} = 44 ] && case "$1" in *=) ;; *) return 1 ;; esac
+}
+
+good_endpoint() {
+	[ "$1" = - ] && return 0
+	case "$1" in *[!A-Za-z0-9.:\[\]-]*) return 1 ;; esac
+	case "$1" in ?*:[0-9]*) ;; *) return 1 ;; esac
+	port=${1##*:}
+	case "$port" in *[!0-9]*) return 1 ;; esac
+	[ "$port" -ge 1 ] && [ "$port" -le 65535 ]
+}
+
+# Адрес внутри туннеля выводится из открытого ключа: договариваться не о чем,
+# и чужой адрес устройство занять не может.
+address_of() {
+	hex=$(printf %s "$1" | sha256sum | cut -c1-16)
+	printf '%s:%s:%s:%s:%s\n' "$PREFIX" \
+		"$(echo "$hex" | cut -c1-4)" "$(echo "$hex" | cut -c5-8)" \
+		"$(echo "$hex" | cut -c9-12)" "$(echo "$hex" | cut -c13-16)"
+}
+
+init() {
+	[ -s "$state/key" ] && return 0
+	need_root
+	mkdir -p "$state/devices"
+	chmod 755 "$state" "$state/devices"
+	(umask 077; wg genkey > "$state/key.new")
+	mv "$state/key.new" "$state/key"
+	[ -s "$state/name" ] || echo "pc-$(wg pubkey < "$state/key" | sha256sum | cut -c1-6)" > "$state/name"
+}
+
+field() {
+	sed -n "s/^$2=//p" "$state/devices/$1" | head -n 1
+}
+
+devices() {
+	for file in "$state/devices/"*; do
+		[ -f "$file" ] && echo "${file##*/}"
+	done
+	return 0
+}
+
+used() {
+	[ -s "$state/use" ] && name=$(cat "$state/use") && [ -f "$state/devices/$name" ] && echo "$name"
+}
+
+# Правила брандмауэра. Наружу открыто только то, что включил человек.
+rules() {
+	nft flush chain inet agos peers
+	[ -e "$state/share" ] && [ -n "$(devices)" ] || return 0
+	nft add rule inet agos peers udp dport $WG_PORT accept
+	nft add rule inet agos peers iifname "$IFACE" tcp dport $MODEL_PORT accept
+}
+
+link_up() {
+	ip link show "$IFACE" > /dev/null 2>&1 || ip link add dev "$IFACE" type wireguard
+	conf=$(mktemp)
+	{
+		printf '[Interface]\nPrivateKey = %s\nListenPort = %s\n' "$(cat "$state/key")" "$WG_PORT"
+		for name in $(devices); do
+			key=$(field "$name" key)
+			printf '[Peer]\nPublicKey = %s\nAllowedIPs = %s/128\n' "$key" "$(address_of "$key")"
+			endpoint=$(field "$name" endpoint)
+			[ "$endpoint" = - ] || printf 'Endpoint = %s\nPersistentKeepalive = 25\n' "$endpoint"
+		done
+	} > "$conf"
+	wg setconf "$IFACE" "$conf" || { rm -f "$conf"; die "WireGuard не принял настройки"; }
+	rm -f "$conf"
+	# У busybox ip нет replace. Проверки повторного адреса на таком интерфейсе нет.
+	ip -6 addr flush dev "$IFACE"
+	ip -6 addr add "$(address_of "$(wg pubkey < "$state/key")")/64" dev "$IFACE"
+	ip link set "$IFACE" up
+}
+
+# Приводит туннель, брандмауэр и службы к тому, что записано.
+apply() {
+	if [ -z "$(devices)" ]; then
+		ip link del "$IFACE" 2>/dev/null || true
+	else
+		link_up
+	fi
+	rules
+	command -v rc-service > /dev/null 2>&1 || return 0
+	for service in agos-share agos-borrow; do
+		rc-service "$service" stop > /dev/null 2>&1 || true
+	done
+	[ ! -e "$state/share" ] || rc-service agos-share start
+	[ -z "$(used || true)" ] || rc-service agos-borrow start
+}
+
+card() {
+	init
+	key=$(wg pubkey < "$state/key")
+	at=$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+	endpoint=-
+	[ -z "$at" ] || endpoint=$at:$WG_PORT
+	ssh=
+	[ ! -r "$root/home/agos/.ssh/id_agos.pub" ] || ssh=$(awk 'NR==1 {print $1, $2}' "$root/home/agos/.ssh/id_agos.pub")
+	echo "agos1 $(cat "$state/name") $key $endpoint${ssh:+ $ssh}"
+}
+
+add() {
+	init
+	set -f
+	# shellcheck disable=SC2086
+	set -- $1
+	set +f
+	[ $# = 4 ] || [ $# = 6 ] || die "это не карточка AgOS"
+	[ "$1" = agos1 ] || die "это не карточка AgOS"
+	good_name "$2" || die "неверное имя в карточке"
+	good_key "$3" || die "неверный ключ в карточке"
+	good_endpoint "$4" || die "неверный адрес в карточке"
+	ssh=
+	if [ $# = 6 ]; then
+		case "$5" in ssh-ed25519 | ssh-rsa | ecdsa-sha2-nistp256 | ecdsa-sha2-nistp384 | ecdsa-sha2-nistp521) ;; *) die "неверный ключ SSH в карточке" ;; esac
+		case "$6" in *[!A-Za-z0-9+/=]*) die "неверный ключ SSH в карточке" ;; esac
+		ssh="$5 $6"
+	fi
+	[ "$3" != "$(wg pubkey < "$state/key")" ] || die "это карточка этого же устройства"
+	[ "$2" != "$(cat "$state/name")" ] || die "так зовут это устройство, переименуйте одно из них"
+	for name in $(devices); do
+		[ "$name" = "$2" ] || [ "$(field "$name" key)" != "$3" ] || die "это устройство уже добавлено под именем $name"
+	done
+	printf 'key=%s\nendpoint=%s\nssh=%s\n' "$3" "$4" "$ssh" > "$state/devices/$2"
+	apply
+	echo "Добавлено: $2. Чтобы связь работала, добавьте и там карточку этого устройства."
+}
+
+[ $# -ge 1 ] || usage
+what=$1
+shift
+case "$what" in
+card)
+	[ $# = 0 ] || usage
+	need_root
+	card
+	;;
+add)
+	[ $# = 1 ] || usage
+	need_root
+	add "$1"
+	;;
+list)
+	[ $# = 0 ] || usage
+	for name in $(devices); do
+		mark=
+		[ "$name" != "$(used || true)" ] || mark=", отвечает её модель"
+		echo "$name $(address_of "$(field "$name" key)")$mark"
+	done
+	[ -n "$(devices)" ] || echo "Своих устройств пока нет."
+	[ ! -e "$state/share" ] || echo "Своя модель открыта этим устройствам."
+	;;
+remove)
+	[ $# = 1 ] || usage
+	need_root
+	good_name "$1" && [ -f "$state/devices/$1" ] || die "такого устройства нет"
+	[ "$1" != "$(used || true)" ] || rm -f "$state/use"
+	rm -f "$state/devices/$1"
+	apply
+	echo "Забыто: $1."
+	;;
+share)
+	[ $# = 1 ] || usage
+	need_root
+	init
+	case "$1" in
+	on) touch "$state/share" ;;
+	off) rm -f "$state/share" ;;
+	*) usage ;;
+	esac
+	apply
+	;;
+use)
+	[ $# = 1 ] || usage
+	need_root
+	init
+	if [ "$1" = off ]; then
+		rm -f "$state/use"
+	else
+		good_name "$1" && [ -f "$state/devices/$1" ] || die "такого устройства нет"
+		echo "$1" > "$state/use"
+	fi
+	apply
+	;;
+name)
+	[ $# = 1 ] || usage
+	need_root
+	init
+	good_name "$1" || die "имя: строчные латинские буквы, цифры и дефис, до 32 знаков"
+	[ ! -e "$state/devices/$1" ] || die "так зовут одно из добавленных устройств"
+	echo "$1" > "$state/name"
+	;;
+# Для служб.
+rules)
+	need_root
+	rules
+	;;
+up)
+	need_root
+	[ -z "$(devices)" ] || { link_up; rules; }
+	;;
+own-address)
+	[ -s "$state/key" ] || die "устройство ещё не настроено"
+	need_root
+	address_of "$(wg pubkey < "$state/key")"
+	;;
+used-address)
+	name=$(used) || die "чужая модель не выбрана"
+	address_of "$(field "$name" key)"
+	;;
+*)
+	usage
+	;;
+esac

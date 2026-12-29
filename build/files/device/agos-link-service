@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+# Туннель до своих устройств (ADR 0048). Пока устройств нет, ничего не делает.
+
+description="Связь со своими устройствами"
+
+depend() {
+	need localmount agos-firewall
+	after networkmanager
+}
+
+start() {
+	ebegin "Поднимаю связь со своими устройствами"
+	/usr/sbin/agos-device up
+	eend $?
+}
+
+stop() {
+	ip link del agos0 2>/dev/null
+	return 0
+}

@@ -227,6 +227,12 @@ pub struct Call {
     pub arguments: String,
 }
 
+/// Чужая модель подменяет только местную службу, а не любой переданный сокет.
+pub fn borrowed(socket: &Path) -> Option<&'static Path> {
+    let other = Path::new(crate::BORROWED_SOCKET);
+    (socket == Path::new(crate::LLM_SOCKET) && other.exists()).then_some(other)
+}
+
 /// Больше модель за один ответ просить не может, остальное отбрасывается.
 const MAX_CALLS: usize = 3;
 
@@ -257,7 +263,13 @@ pub fn ask(socket: &Path, messages: &[Value], tools: &[Value], length: Length, o
 /// Отправляет готовый запрос и читает ответ по мере готовности. Ошибка из `on_text` прекращает
 /// генерацию: на той стороне видят закрытый сокет.
 pub fn stream(socket: &Path, body: &Value, wait: Duration, mut on_text: impl FnMut(&str) -> io::Result<()>) -> io::Result<Vec<Call>> {
-    let (code, mut r) = http(socket, "POST /v1/chat/completions", &body.to_string(), wait)?;
+    let (request, body) = ("POST /v1/chat/completions", body.to_string());
+    // Сначала модель другого своего устройства, если человек её выбрал. Не ответила: своя.
+    let other = borrowed(socket).and_then(|s| http(s, request, &body, wait).ok()).filter(|(code, _)| *code == 200);
+    let (code, mut r) = match other {
+        Some(answered) => answered,
+        None => http(socket, request, &body, wait)?,
+    };
     if code != 200 {
         let mut why = String::new();
         let _ = r.take(500).read_to_string(&mut why);

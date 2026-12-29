@@ -2,8 +2,6 @@
 # Возвращает своей копии системы попытку загрузки, когда экран работает.
 # Без этого загрузчик в следующий раз выберет другую копию (ADR 0023).
 # Полная проверка служб и перезагрузка через пять минут — веха M7.
-. /usr/share/agos/boot.sh
-
 slot=
 for word in $(cat /proc/cmdline); do
 	case "$word" in
@@ -40,8 +38,8 @@ else
 	done
 fi
 
-part=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
-if set_tries "$(disk_of "${part##*/}")" "$slot" +1; then
+# Как вернуть попытку, зависит от платформы и её загрузчика (ADR 0048).
+if /usr/sbin/agos-platform boot-good; then
 	touch /run/agos-boot-ok
 	logger -t agos-health "копия $slot: загрузка удачная"
 else
