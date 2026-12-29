@@ -26,7 +26,7 @@ echo "agos: ИИ-служба"
 tool_sh "apk add --no-cache cargo"
 mkdir -p "$TOOL/agent"
 rm -rf "$TOOL/agent/src"
-cp -r agent/Cargo.toml agent/Cargo.lock agent/src "$TOOL/agent/"
+cp -r agent/Cargo.toml agent/Cargo.lock agent/src agent/usual.json agent/exam.json agent/models.json "$TOOL/agent/"
 tool_sh "cd /agent && CARGO_HOME=/shell/cargo cargo build --release --locked"
 install -D -m 0755 -t "$ROOTFS/usr/libexec" "$TOOL/agent/target/release/"{agos-llm,agos-models,agos-learn,agos-agent,agos-yield,agos-warm}
 install -m 0755 "$TOOL/agent/target/release/agos-ask" "$TOOL/agent/target/release/agos" "$ROOTFS/usr/bin/"
