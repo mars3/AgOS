@@ -3,6 +3,7 @@
 //! Дело в несколько шагов идёт по кругу: модель просит, служба делает и показывает ей результат,
 //! пока дело не кончится (ADR 0038).
 
+use crate::router;
 use crate::llm::{Call, Length, Mode};
 use crate::memory::{self, Lesson, Memory, Said, Turn};
 use crate::reading::{self, Check, Desk};
@@ -259,6 +260,24 @@ impl Agent {
         }
         more.retain(|n| !functions.iter().any(|f| skills::name(f) == n));
         functions.extend(skills::named(&more, apps));
+        if functions.is_empty() && !find && router::worth(question) {
+            match router::route(&self.llm, question, apps) {
+                Ok(Some(call)) => {
+                    let (text, done) = match skills::ask(&self.broker, &call, question, task, s)? {
+                        End::Said { text, done } => (text, done),
+                        End::Read(text) => (text, true),
+                    };
+                    s.write_all(text.as_bytes())?;
+                    let mut turn = Turn { id: task, messages: vec![json!({"role": "user", "content": question})], failed: !done, ..Turn::default() };
+                    turn.messages.extend(exchange(&call, 0, &text));
+                    self.memory.done(turn, settings.memory);
+                    return Ok(());
+                }
+                Ok(None) => {}
+                // Не вышло спросить: обычный путь скажет об этом сам.
+                Err(e) => eprintln!("agos-agent: ступень 2: {e}"),
+            }
+        }
         let mut job = Job { agent: self, question, task, settings, past, lesson, functions, window: llm::window(&self.llm), retry: skills::can_retry(question), orders: skills::orders(question) };
         let mut turn = Turn { id: task, short: settings.short, learn: true, model: self.model(), ..Turn::default() };
         if !job.run(s, &mut turn)? {
