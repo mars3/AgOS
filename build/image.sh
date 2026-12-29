@@ -79,7 +79,7 @@ EOF
 cat > "$ROOTFS/etc/agos-release" <<EOF
 NAME=AgOS
 MILESTONE=M4
-VERSION=пробная 0.7
+VERSION=пробная 0.8
 EOF
 cat > "$ROOTFS/etc/fstab" <<EOF
 # Всё подключает image/init: корень, /etc, /var, /home и /tmp.

@@ -120,13 +120,13 @@ jobs:
       # Rufus открывает такой zip сам, распаковывать не нужно.
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-0.7
+          name: agos-image-0.8
           path: agos.img
           retention-days: 90
           compression-level: 6
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-0.7-info
+          name: agos-image-0.8-info
           path: |
             agos.sha256
             password.png
