@@ -73,6 +73,16 @@ fn bench(name: &str, model: bool, health: &'static str, reply: impl Fn(&mut Unix
             assert!(head.starts_with("POST /v1/chat/completions "));
             let mut body = vec![0; len];
             r.read_exact(&mut body).unwrap();
+            // Ступень 2 (ADR 0046): уверенный вызов только на «режет», иначе «дальше». Проверки разговора её не видят.
+            if String::from_utf8_lossy(&body).contains("\"logprobs\":true") {
+                let said = if String::from_utf8_lossy(&body).contains("режет") {
+                    r#"{"choices":[{"message":{"tool_calls":[{"function":{"name":"set_brightness","arguments":"{\"percent\":\"-20\"}"}}]},"logprobs":{"content":[{"logprob":-0.05}]}}]}"#
+                } else {
+                    r#"{"choices":[{"message":{"content":"дальше"}}]}"#
+                };
+                write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{said}", said.len()).unwrap();
+                continue;
+            }
             tx.send(String::from_utf8(body).unwrap()).unwrap();
             let reply = reply.clone();
             thread::spawn(move || reply.lock().unwrap()(&mut s));
@@ -678,4 +688,15 @@ fn unknown_fault_is_read_by_the_model_as_a_guess() {
     let asked = doer(&b, |_| report("well", "", ""));
     assert!(!b.call("ask\nПочини Wi‑Fi").1.contains("Скажите"));
     assert_eq!(asked.try_iter().count(), 1);
+}
+
+#[test]
+fn a_phrase_without_known_words_goes_through_the_small_step() {
+    let b = script("router", vec![]);
+    let asked = doer(&b, |_| done("Яркость 60 %"));
+    assert_eq!(b.call("ask\nчто-то глаза режет").1, "Готово. Яркость 60 %");
+    let ask = asked.recv().unwrap();
+    assert_eq!((ask["tool"].as_str(), ask["object"].as_str()), (Some("display.brightness"), Some("-20")));
+    // Без уверенного вызова идёт обычный разговор.
+    assert_eq!(b.call("ask\nскучно что-то мне").1, "Больше нечего");
 }

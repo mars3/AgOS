@@ -157,9 +157,12 @@ impl Tools {
                 let [id, kind, name] = found.splitn(3, '\t').collect::<Vec<_>>()[..] else { return Err("Экран ответил непонятно".into()) };
                 // Важное ждёт «да» (ADR 0029). Найденное по счёту это заголовок статьи или ролика со ссылкой:
                 // «Как удалить…» там обычные слова. В журнал идёт номер: названия на странице бывают личными.
-                let tool = if serious(name) && !(said.starts_with('@') && kind == "go") { "window.press_serious" } else if job.tool == "window.press" || kind != "go" { "window.press" } else { "window.follow" };
+                let headline = said.starts_with('@') && kind == "go";
+                let tool = if serious(name) && !headline { "window.press_serious" } else if job.tool == "window.press" || kind != "go" { "window.press" } else { "window.follow" };
                 let app = self.front().map_or(String::new(), |f| format!(" в «{}»", f.1));
-                Ok(Reply::Ready { job: Job { tool: tool.into(), object: id.into(), text: String::new() }, details: format!("Нажать «{name}»{app}. Отменить это AgOS не сможет"), reversible: false })
+                // Надпись нужна брокеру для второй проверки. В журнал `text` не пишется.
+                let label = if headline { String::new() } else { name.to_string() };
+                Ok(Reply::Ready { job: Job { tool: tool.into(), object: id.into(), text: label }, details: format!("Нажать «{name}»{app}. Отменить это AgOS не сможет"), reversible: false })
             }
             "window.type" => {
                 let text = tidy(&job.text)?;

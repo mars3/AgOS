@@ -25,6 +25,7 @@ pub mod openai;
 pub mod search;
 pub mod outside;
 pub mod reading;
+pub mod router;
 pub mod rules;
 pub mod service;
 pub mod settings;

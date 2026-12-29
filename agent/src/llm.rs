@@ -185,6 +185,15 @@ pub fn get(socket: &Path, path: &str) -> Option<String> {
     (code == 200).then_some(text)
 }
 
+/// Один короткий ответ целиком, без передачи по частям.
+pub fn once(socket: &Path, body: &Value) -> io::Result<Value> {
+    let (code, r) = http(socket, "POST /v1/chat/completions", &body.to_string(), Duration::from_secs(60))?;
+    if code != 200 {
+        return Err(Error::other(Refused { code, why: String::new() }));
+    }
+    serde_json::from_reader(r.take(1 << 20)).map_err(|e| bad(e.to_string()))
+}
+
 /// Модель загружена и готова отвечать.
 pub fn ready(socket: &Path) -> bool {
     matches!(http(socket, "GET /health", "", Duration::from_secs(5)), Ok((200, _)))

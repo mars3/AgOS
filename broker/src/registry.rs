@@ -134,6 +134,9 @@ pub const TOOLS: &[Tool] = &[
     t("program.find", "Найти программу для установки", 0, Nothing),
     whole(t("program.install", "Установить программу", 3, Nothing)),
     whole(t("program.remove", "Удалить программу", 3, Nothing)),
+    // Сайт как отдельное приложение (ADR 0046). Убрать значит стереть и сохранённый вход.
+    small(t("site.add", "Сделать сайт приложением", 1, Nothing)),
+    whole(t("site.remove", "Удалить приложение сайта", 2, Nothing)),
     text("message.send_email", "Отправить письмо", 2, Right),
     t("phone.call", "Позвонить", 2, Right),
     text("phone.sms", "Отправить SMS", 2, Right),
