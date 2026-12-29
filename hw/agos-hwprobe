@@ -1,0 +1,87 @@
+#!/bin/sh
+# Ступень железа, ADR 0045: что этому компьютеру по силам. Пишет /run/agos/tier строками ИМЯ=значение.
+# Его читают agos-llm, agos-stt, agos-tts и экран. Только читает /proc и /sys, ничего не настраивает.
+# Списки старых видеокарт взяты из Gleam OS (MIT), см. THIRD_PARTY_NOTICES.md.
+# Вручную в строке ядра: agos.tier=none|small|large, agos.effects=full|less, agos.idle=секунды.
+set -eu
+
+# Для проверки: другой корень вместо настоящих /proc и /sys.
+sys=${AGOS_SYSROOT:-}
+out=${1:-/run/agos/tier}
+
+read_one() { cat "$1" 2>/dev/null || true; }
+
+ram_mb=$(awk '/^MemTotal:/ { print int($2 / 1024) }' "$sys/proc/meminfo")
+
+vm=0
+if grep -qiE 'VirtualBox|VMware|QEMU|KVM|Bochs|Parallels|Hyper-V|Virtual Machine' \
+	"$sys/sys/class/dmi/id/sys_vendor" "$sys/sys/class/dmi/id/product_name" 2>/dev/null; then
+	vm=1
+fi
+
+# Лучшая из найденных видеокарт: modern важнее old, в ноутбуке их часто две.
+gpu=none
+old=
+modern=
+for dev in "$sys"/sys/bus/pci/devices/*; do
+	case "$(read_one "$dev/class")" in 0x03*) ;; *) continue ;; esac
+	vendor=$(read_one "$dev/vendor")
+	device=$(read_one "$dev/device")
+	case "$vendor" in
+	0x8086)
+		case "$device" in
+		0x0042 | 0x0046 | 0x2a* | 0x2e* | 0x29* | 0x010* | 0x011* | 0x012* | 0x0f31 | 0x22b0 | 0x22b1) old=intel ;;
+		*) modern=intel ;;
+		esac
+		;;
+	0x10de)
+		case "$device" in
+		0x04* | 0x06* | 0x08* | 0x0a* | 0x0c* | 0x0e* | 0x10* | 0x11* | 0x12*) old=nvidia ;;
+		*) modern=nvidia ;;
+		esac
+		;;
+	0x1002) modern=amd ;;
+	0x80ee | 0x1234 | 0x15ad | 0x1b36 | 0x1af4) gpu=virtual vm=1 ;;
+	esac
+done
+if [ -n "$modern" ]; then
+	gpu=$modern
+elif [ -n "$old" ]; then
+	gpu=$old-old
+fi
+
+battery=0
+for supply in "$sys"/sys/class/power_supply/BAT*; do
+	[ -e "$supply" ] && battery=1
+done
+
+# Пороги те же, что у моделей: 3500 МиБ в agent/model.json, 7000 у самой малой из agent/models.json.
+if [ "$ram_mb" -lt 3500 ]; then
+	tier=none
+elif [ "$ram_mb" -lt 7000 ]; then
+	tier=small
+else
+	tier=large
+fi
+
+# Размытие и анимации выключаются там, где их некому рисовать.
+effects=full
+case "$gpu" in none | virtual | *-old) effects=less ;; esac
+[ "$ram_mb" -ge 3500 ] || effects=less
+
+# Столько секунд без просьб, и модель ИИ, распознавание и голос уходят из памяти.
+idle=300
+
+for word in $(read_one "$sys/proc/cmdline"); do
+	case "$word" in
+	agos.tier=none | agos.tier=small | agos.tier=large) tier=${word#*=} ;;
+	agos.effects=full | agos.effects=less) effects=${word#*=} ;;
+	agos.idle=*[!0-9]* | agos.idle=) ;;
+	agos.idle=*) idle=${word#*=} ;;
+	esac
+done
+
+mkdir -p "$(dirname "$out")"
+printf '%s\n' "tier=$tier" "effects=$effects" "idle=$idle" "ram_mb=$ram_mb" "gpu=$gpu" "vm=$vm" "battery=$battery" > "$out.new"
+chmod 0644 "$out.new"
+mv "$out.new" "$out"

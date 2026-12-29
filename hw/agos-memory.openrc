@@ -1,0 +1,33 @@
+#!/sbin/openrc-run
+# Защита памяти (ADR 0045): сжатая подкачка в самой памяти и многопоколенный LRU. На диск ничего не пишется.
+
+name="Защита памяти"
+
+depend() {
+	need localmount
+	after modules sysctl
+}
+
+start() {
+	ebegin "Включаю сжатую подкачку"
+	modprobe zram 2>/dev/null
+	if [ -e /sys/block/zram0 ]; then
+		# Размер по памяти: занимает он только то, что реально записано, и в сжатом виде.
+		kib=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
+		echo zstd > /sys/block/zram0/comp_algorithm
+		echo "${kib}K" > /sys/block/zram0/disksize
+		mkswap /dev/zram0 > /dev/null && swapon -p 100 /dev/zram0
+		# Подкачка в памяти дешёвая: читать по одной странице и пользоваться ею охотнее.
+		sysctl -q -w vm.swappiness=100 vm.page-cluster=0 vm.watermark_boost_factor=0 vm.watermark_scale_factor=125
+	else
+		ewarn "zram недоступен"
+	fi
+	[ ! -w /sys/kernel/mm/lru_gen/enabled ] || echo y > /sys/kernel/mm/lru_gen/enabled
+	eend 0
+}
+
+stop() {
+	swapoff /dev/zram0 2>/dev/null
+	echo 1 > /sys/block/zram0/reset 2>/dev/null
+	return 0
+}

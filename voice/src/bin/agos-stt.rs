@@ -1,7 +1,7 @@
 //! Распознавание речи. Без сети, без микрофона, под своим пользователем.
 
 use agos_voice::wire::{self, Lang, Reply};
-use agos_voice::{MODEL, STT_SOCKET, peer, speech};
+use agos_voice::{MODEL, STT_SOCKET, idle, peer, speech};
 use std::ffi::{CStr, CString, c_char, c_float, c_int};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -131,29 +131,34 @@ fn run() -> io::Result<()> {
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
     }
 
-    let mut model = Model::open(&path);
-    if model.is_none() {
-        eprintln!("agos-stt: модели нет или она не читается: {}", path.display());
+    if !path.is_file() {
+        eprintln!("agos-stt: модели нет: {}", path.display());
     }
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
+    // Модель читается по первой просьбе и уходит из памяти после простоя (ADR 0045).
+    let mut model = None;
+    loop {
+        if model.is_some() && idle::limit().is_some_and(|limit| !idle::asked(&listener, limit)) {
+            model = None;
+            continue;
+        }
+        let Ok((stream, _)) = listener.accept() else { continue };
         if peer::uid_of(&stream).ok() != Some(client.uid) {
             continue;
         }
-        // Модель могли поставить уже после запуска.
-        if model.is_none() {
-            model = Model::open(&path);
-        }
-        let _ = answer(stream, model.as_mut());
+        let _ = answer(stream, &mut model, &path);
     }
-    Ok(())
 }
 
-fn answer(mut stream: UnixStream, model: Option<&mut Model>) -> io::Result<()> {
+fn answer(mut stream: UnixStream, model: &mut Option<Model>, path: &Path) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let (lang, pcm) = wire::read_request(&mut stream)?;
-    let reply = match model {
+    // Запись принята целиком, теперь можно читать модель. Пустая просьба только для этого:
+    // `agos-voice` шлёт её, когда нажали клавишу, и модель готова к концу фразы.
+    if model.is_none() {
+        *model = Model::open(path);
+    }
+    let reply = match model.as_mut() {
         None => Reply::NoModel,
         // Короче 0,1 секунды whisper.cpp не принимает.
         Some(_) if pcm.len() < 1600 => Reply::Empty,

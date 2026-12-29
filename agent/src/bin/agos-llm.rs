@@ -3,14 +3,16 @@
 //! Есть подходящая видеокарта: слои модели уходят на неё, сколько войдёт. Не вышло: считает процессор (ADR 0036).
 
 use agos_agent::local::{self, Computer, Running};
+use agos_agent::tier::{Hw, Tier};
 use agos_agent::gpu::{self, Gpu, Tries};
 use agos_agent::{LLM_DIR, LLM_SOCKET, MODELS, aside, llm, model, peer};
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::os::unix::process::CommandExt;
 use std::fs::File;
+use std::os::unix::process::ExitStatusExt;
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, thread};
@@ -20,6 +22,9 @@ const GPU_PATIENCE: Duration = Duration::from_secs(900);
 
 /// Компьютер выключают или службу останавливают.
 static ENOUGH: AtomicBool = AtomicBool::new(false);
+
+/// Столько ждём после того, как модель закрыли из-за нехватки памяти: сразу запущенная, она вытеснит то же самое.
+const AFTER_EVICTION: Duration = Duration::from_secs(60);
 
 extern "C" fn enough(_: libc::c_int) {
     ENOUGH.store(true, Ordering::Relaxed);
@@ -34,6 +39,10 @@ fn main() {
 
 fn run() -> io::Result<()> {
     let model = model::find(Path::new(MODELS)).map_err(|s| io::Error::other(format!("модель не запускается: {}", s.word())))?;
+    let hw = Hw::read();
+    if hw.tier == Tier::None {
+        return Err(io::Error::other("модель не запускается: мало памяти"));
+    }
     if env::args().nth(1).as_deref() == Some("--check") {
         return Ok(());
     }
@@ -100,6 +109,21 @@ fn run() -> io::Result<()> {
                 stop(&mut server)?;
             }
             if let Some(how) = server.try_wait()? {
+                // Закрыл earlyoom или ядро: карта и модель не виноваты (ADR 0045).
+                if evicted(how) {
+                    println!("agos-llm: {} закрыта, не хватило памяти ({how})", now.name);
+                    if card.is_some() {
+                        tries.forget();
+                    }
+                    let until = Instant::now() + AFTER_EVICTION;
+                    while Instant::now() < until && !ENOUGH.load(Ordering::Relaxed) {
+                        thread::sleep(Duration::from_secs(1));
+                    }
+                    if ENOUGH.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    break;
+                }
                 // Сначала виновата видеокарта: та же модель пробуется на процессоре.
                 if card.take().is_some() {
                     println!("agos-llm: {} на видеокарте {} не работает ({how}), считает процессор", now.name, now.gpu);
@@ -140,9 +164,19 @@ fn run() -> io::Result<()> {
 
 /// Выбранная модель, если она скачана целиком и ей хватит памяти.
 fn chosen(id: &str) -> Option<(String, PathBuf)> {
+    // На этой ступени только встроенная.
+    if Hw::read().tier != Tier::Large {
+        return None;
+    }
     let m = local::catalog().into_iter().find(|m| m.id == id)?;
     let weights = local::weights(&m).filter(|_| Computer::look().fits(&m))?;
     Some((m.name, weights))
+}
+
+/// `llama-server` сам не выходит. Выход по просьбе (earlyoom просит SIGTERM) или SIGKILL ядра
+/// при живой службе значит, что память отобрали. Сбой видеокарты это другой сигнал или код ошибки.
+fn evicted(how: ExitStatus) -> bool {
+    how.success() || matches!(how.signal(), Some(libc::SIGTERM | libc::SIGKILL))
 }
 
 fn tell(note: &mut File, what: &Running) {
@@ -173,6 +207,12 @@ fn serve(weights: &Path, card: Option<&Gpu>) -> io::Result<Child> {
         .args(["--load-mode", if weights.starts_with(local::MEMORY) { "mmap" } else { "none" }])
         .args(["--reasoning", "off", "--offline", "--no-ui", "--no-slots"])
         .current_dir("/");
+    // Без просьб модель и разговор уходят из памяти, следующая просьба возвращает их (ADR 0045).
+    // `/health` при этом отвечает и модель не будит.
+    let idle = Hw::read().idle_s;
+    if idle > 0 {
+        c.args(["--sleep-idle-seconds", &idle.to_string()]);
+    }
     match card {
         // Сколько слоёв войдёт, движок считает сам. Экрану на той же карте остаётся 400 МиБ.
         Some(g) => c.args(["--device", &g.id, "--gpu-layers", "auto", "--fit", "on", "--fit-target", "400"]),
@@ -190,4 +230,17 @@ fn serve(weights: &Path, card: Option<&Gpu>) -> io::Result<Child> {
     let pid = server.id();
     thread::spawn(move || aside::watch(pid));
     Ok(server)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_taken_is_not_a_crash() {
+        // Как отдаёт ядро: сигнал в младшем байте, код выхода в следующем.
+        assert!(evicted(ExitStatus::from_raw(0)));
+        assert!(evicted(ExitStatus::from_raw(libc::SIGTERM)) && evicted(ExitStatus::from_raw(libc::SIGKILL)));
+        assert!(!evicted(ExitStatus::from_raw(libc::SIGSEGV)) && !evicted(ExitStatus::from_raw(1 << 8)));
+    }
 }

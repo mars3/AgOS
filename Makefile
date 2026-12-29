@@ -1,7 +1,7 @@
 # AgOS, этап 1. Закрыты вехи M0–M4.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m2-check m3-check speed-check build-check shell-check voice-check tts-check ai-check browser-check openers-check office-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: memory-check m0-check m2-check m3-check speed-check build-check shell-check voice-check tts-check ai-check browser-check openers-check office-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
@@ -23,6 +23,11 @@ speed-check: tests/speed/target/x86_64-unknown-linux-musl/release/agos-speed
 .PHONY: speed-tool
 speed-tool tests/speed/target/x86_64-unknown-linux-musl/release/agos-speed:
 	cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path tests/speed/Cargo.toml
+
+# Ступени железа, выгрузка модели в простое, earlyoom и zram (ADR 0045). Нужны Docker и sudo.
+memory-check:
+	tests/hwprobe_check.sh
+	tests/memory_alpine.sh
 
 # Диктовка под Alpine вместе с настоящей моделью. Нужен Docker.
 voice-check:

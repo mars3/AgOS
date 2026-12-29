@@ -28,6 +28,7 @@ pub mod rules;
 pub mod service;
 pub mod settings;
 pub mod skills;
+pub mod tier;
 pub mod wire;
 
 /// Тот же код, что у диктовки: кто на другом конце сокета и отказ от прав.

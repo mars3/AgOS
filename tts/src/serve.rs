@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::{Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Больше одному ответу не нужно.
 const MAX_TEXT: u64 = 64 * 1024;
@@ -24,22 +24,49 @@ pub trait Voice: Send + 'static {
     fn say(&mut self, text: &str, out: &mut dyn FnMut(&[f32]) -> bool);
 }
 
-pub fn serve<V: Voice>(listener: UnixListener, client: u32, voice: Option<V>) -> io::Result<()> {
-    let voice: &'static Mutex<Option<V>> = Box::leak(Box::new(Mutex::new(voice)));
+/// Голос и когда им в последний раз читали.
+struct Held<V> {
+    voice: Option<V>,
+    used: Instant,
+}
+
+/// `open` читает голос по первой просьбе, `idle` без просьб, и он уходит из памяти (ADR 0045).
+pub fn serve<V: Voice>(listener: UnixListener, client: u32, open: impl Fn() -> Option<V> + Send + Sync + 'static, idle: Option<Duration>) -> io::Result<()> {
+    let held: &'static Mutex<Held<V>> = Box::leak(Box::new(Mutex::new(Held { voice: None, used: Instant::now() })));
+    let open: &'static (dyn Fn() -> Option<V> + Send + Sync) = Box::leak(Box::new(open));
+    if let Some(idle) = idle {
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep((idle / 4).max(Duration::from_millis(10)));
+                let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
+                if held.used.elapsed() >= idle {
+                    held.voice = None;
+                }
+            }
+        });
+    }
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         if peer::uid_of(&stream).ok() == Some(client) {
             std::thread::spawn(move || {
-                let _ = speak(stream, voice);
+                let _ = speak(stream, held, open);
             });
         }
     }
     Ok(())
 }
 
-fn speak<V: Voice>(mut out: UnixStream, voice: &Mutex<Option<V>>) -> io::Result<()> {
-    let lock = || voice.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(rate) = lock().as_ref().map(V::rate) else { return Ok(()) };
+fn speak<V: Voice>(mut out: UnixStream, held: &Mutex<Held<V>>, open: &dyn Fn() -> Option<V>) -> io::Result<()> {
+    // Берёт голос, читая его заново, если он уже ушёл из памяти.
+    let lock = || {
+        let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
+        held.used = Instant::now();
+        if held.voice.is_none() {
+            held.voice = open();
+        }
+        held
+    };
+    let Some(rate) = lock().voice.as_ref().map(V::rate) else { return Ok(()) };
     out.set_read_timeout(Some(WAIT))?;
     out.set_write_timeout(Some(WAIT))?;
     let (tx, sentences) = mpsc::channel();
@@ -51,11 +78,15 @@ fn speak<V: Voice>(mut out: UnixStream, voice: &Mutex<Option<V>>) -> io::Result<
     for sentence in sentences {
         let mut there = !peer::gone(&out);
         // Модель занята только на одно предложение: новая речь не ждёт конца прежней.
-        if there && let Some(v) = lock().as_mut() {
-            v.say(&sentence, &mut |pcm| {
-                there = out.write_all(&bytes(pcm)).is_ok();
-                there
-            });
+        if there {
+            let mut held = lock();
+            if let Some(v) = held.voice.as_mut() {
+                v.say(&sentence, &mut |pcm| {
+                    there = out.write_all(&bytes(pcm)).is_ok();
+                    there
+                });
+            }
+            held.used = Instant::now();
         }
         if !there || out.write_all(&pause).is_err() {
             break;
@@ -124,7 +155,8 @@ mod tests {
         let path = std::env::temp_dir().join(format!("agos-tts-{}-{name}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
-        std::thread::spawn(move || serve(listener, peer::me().uid, voice));
+        let said = voice.map(|v| v.0);
+        std::thread::spawn(move || serve(listener, peer::me().uid, move || said.clone().map(Fake), None));
         path
     }
 
@@ -156,6 +188,36 @@ mod tests {
         drop(s);
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(said.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn voice_leaves_memory_and_comes_back() {
+        let path = std::env::temp_dir().join(format!("agos-tts-{}-idle", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let opened = Arc::<AtomicUsize>::default();
+        let count = opened.clone();
+        std::thread::spawn(move || {
+            serve(listener, peer::me().uid, move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Some(Fake(Arc::default()))
+            }, Some(Duration::from_millis(100)))
+        });
+        let read = || {
+            let mut s = UnixStream::connect(&path).unwrap();
+            s.write_all("Да.".as_bytes()).unwrap();
+            s.shutdown(Shutdown::Write).unwrap();
+            let mut all = Vec::new();
+            s.read_to_end(&mut all).unwrap();
+            assert!(all.len() > 5);
+        };
+        assert_eq!(opened.load(Ordering::SeqCst), 0);
+        read();
+        read();
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        std::thread::sleep(Duration::from_millis(400));
+        read();
+        assert_eq!(opened.load(Ordering::SeqCst), 2);
     }
 
     #[test]

@@ -302,14 +302,12 @@ pub fn ask(socket: &Path, messages: &[Value], tools: &[Value], length: Length, o
         "temperature": temperature(),
         "chat_template_kwargs": {"enable_thinking": false},
     });
-    let mut wait = Duration::from_secs(120);
+    // Спавшая модель сначала читается заново, большая с флешки читается минуты (ADR 0045).
+    // Столько же молчит процессор над длинным выводом команды.
+    let wait = Duration::from_secs(600);
     match length {
         Length::Usual | Length::Note => {}
-        Length::Long(n) => {
-            body["max_tokens"] = n.into();
-            // Длинный вывод команды процессор читает минутами, и всё это время молчит.
-            wait = Duration::from_secs(600);
-        }
+        Length::Long(n) => body["max_tokens"] = n.into(),
         Length::Web | Length::Paragraph => body["max_tokens"] = MAX_WEB_TOKENS.into(),
     }
     if matches!(length, Length::Note) {
