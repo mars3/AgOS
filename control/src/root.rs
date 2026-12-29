@@ -22,7 +22,7 @@ type Res<T> = std::result::Result<T, String>;
 
 /// Всё, что умеет эта служба. Остальные просьбы брокер относит в `agos-tools`.
 pub fn ours(tool: &str) -> bool {
-    tool.starts_with("disk.") || tool.starts_with("shell.") || tool.starts_with("program.") || ["system.run", "log.read", "system.repair"].contains(&tool)
+    tool.starts_with("disk.") || tool.starts_with("shell.") || tool.starts_with("program.") || tool.starts_with("site.") || ["system.run", "log.read", "system.repair"].contains(&tool)
 }
 
 /// Сколько ждать дела. Скачать большую программу на медленной сети это минуты.
@@ -43,13 +43,15 @@ pub struct Root {
     pub program: PathBuf,
     /// Починка Wi‑Fi и браузера.
     pub fix: PathBuf,
+    /// Сайты как приложения (`agos-site`), запускается от человека.
+    pub site: PathBuf,
     /// Кто такой человек. `None`: служба уже работает от него, так в тестах и в `--as-human`.
     pub human: Option<User>,
 }
 
 impl Default for Root {
     fn default() -> Root {
-        Root { home: "/home/agos".into(), bwrap: "/usr/bin/bwrap".into(), program: "/usr/sbin/agos-program".into(), fix: "/usr/sbin/agos-fix".into(), human: None }
+        Root { home: "/home/agos".into(), bwrap: "/usr/bin/bwrap".into(), program: "/usr/sbin/agos-program".into(), fix: "/usr/sbin/agos-fix".into(), site: "/usr/bin/agos-site".into(), human: None }
     }
 }
 
@@ -70,6 +72,16 @@ impl Root {
 
     fn disk(&self) -> Disk {
         Disk { home: self.home.clone() }
+    }
+
+    fn site_command(&self, args: &[&str]) -> Res<String> {
+        let mut c = Command::new(&self.site);
+        c.args(args);
+        let said = self.shell(c, true, "site", &|| false)?;
+        match said.strip_prefix("Код ошибки ") {
+            Some(why) => Err(why.trim().lines().last().unwrap_or("").trim_start_matches("agos-site: ").to_string()),
+            None => Ok(said),
+        }
     }
 
     /// Что произойдёт, словами для человека. Ничего не меняет.
@@ -108,6 +120,23 @@ impl Root {
                 let details = if job.tool == "program.install" { format!("Установить: {names}") } else { format!("Удалить: {names}") };
                 ready(names, String::new(), &details)
             }
+            "site.add" => {
+                let (url, title) = (job.object.trim(), job.text.trim());
+                let plain = |s: &str| s.chars().count() <= 200 && !s.starts_with('-') && !s.chars().any(|c| hidden(c) || c == '\n');
+                if url.is_empty() || !url.contains('.') || url.contains(char::is_whitespace) || !plain(url) || !plain(title) {
+                    return Err("Нужен адрес сайта, например mail.kz".into());
+                }
+                ready(url.into(), title.into(), &format!("Добавить сайт {url} как приложение"))
+            }
+            "site.remove" => {
+                // Человек называет сайт своим именем, а удаляется запись.
+                let said = job.object.trim().to_lowercase();
+                let list = self.site_command(&["list"])?;
+                let found = list.lines().filter_map(|l| l.split_once('\t')).find(|(id, rest)| *id == said || rest.split('\t').next().is_some_and(|n| n.to_lowercase() == said));
+                let Some((id, rest)) = found else { return Err("Такого сайта среди приложений нет".into()) };
+                let name = rest.split('\t').next().unwrap_or(id);
+                ready(id.into(), String::new(), &format!("Удалить приложение «{name}» вместе с сохранённым входом на сайт. Отменить это AgOS не сможет"))
+            }
             _ => self.as_human(&Ask::Prepare(job.clone())),
         }
     }
@@ -126,6 +155,16 @@ impl Root {
                 let said = self.shell(c, false, "system.repair", &|| false)?;
                 let last = said.trim().lines().last().unwrap_or("").to_string();
                 if said.starts_with("Код ошибки ") || said.starts_with("Остановлено") { Err(last) } else { done(last) }
+            }
+            "site.add" => {
+                let mut args = vec!["add", &job.object];
+                args.extend(Some(job.text.as_str()).filter(|t| !t.is_empty()));
+                let id = self.site_command(&args)?;
+                done(format!("Сайт {} теперь приложение на экране ({})", job.object, id.trim()))
+            }
+            "site.remove" => {
+                self.site_command(&["remove", &job.object])?;
+                done("Приложение удалено".into())
             }
             "program.find" => {
                 let mut c = Command::new(&self.program);
@@ -190,6 +229,10 @@ impl Root {
                 }
                 Ok(())
             });
+        }
+        // По замку в этой папке `agos-site` видит, что окно сайта открыто.
+        if human && let Some(u) = self.human {
+            c.env("XDG_RUNTIME_DIR", format!("/run/user/{}", u.uid));
         }
         command::finish(c, out, patience(tool), gone)
     }
@@ -313,6 +356,20 @@ mod tests {
         assert!(act(&r, "program.install", "bad", "").unwrap_err().ends_with("Нет места"));
         for bad in ["", "--root=/x", "a;b", "../x", "крита"] {
             assert!(act(&r, "program.install", bad, "").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sites_become_apps() {
+        let r = root("site");
+        let site = r.home.join("site");
+        fs::write(&site, "#!/bin/sh\n[ $1 = add ] && echo agos-site-mail-kz && exit\n[ $1 = list ] && printf 'agos-site-mail-kz\\tПочта\\thttps://mail.kz\\n' && exit\n[ $2 = agos-site-mail-kz ]\n").unwrap();
+        fs::set_permissions(&site, fs::Permissions::from_mode(0o755)).unwrap();
+        let r = Root { site, ..r };
+        assert_eq!(act(&r, "site.add", "mail.kz", "Почта").unwrap(), "Сайт mail.kz теперь приложение на экране (agos-site-mail-kz)");
+        assert_eq!(act(&r, "site.remove", "почта", "").unwrap(), "Приложение удалено");
+        for bad in [("site.add", "--x.kz"), ("site.add", "два слова.kz"), ("site.remove", "нет такого")] {
+            assert!(act(&r, bad.0, bad.1, "").is_err(), "{bad:?}");
         }
     }
 

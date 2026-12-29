@@ -694,7 +694,7 @@ fn unknown_fault_is_read_by_the_model_as_a_guess() {
 fn a_phrase_without_known_words_goes_through_the_small_step() {
     let b = script("router", vec![]);
     let asked = doer(&b, |_| done("Яркость 60 %"));
-    assert_eq!(b.call("ask\nчто-то глаза режет").1, "Яркость 60 %");
+    assert_eq!(b.call("ask\nчто-то глаза режет").1, "Готово. Яркость 60 %");
     let ask = asked.recv().unwrap();
     assert_eq!((ask["tool"].as_str(), ask["object"].as_str()), (Some("display.brightness"), Some("-20")));
     // Без уверенного вызова идёт обычный разговор.

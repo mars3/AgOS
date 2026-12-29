@@ -51,6 +51,9 @@ pub fn functions(question: &str, apps: &[App]) -> Vec<Value> {
         if install || about(&["программ", "пакет"]) && (remove || about(&["найд", "есть", "какие"])) {
             names.extend(PROGRAMS);
         }
+        if about(&["сайт"]) && about(&["приложени", "программ", "ярлык", "плитк"]) {
+            names.extend(SITES);
+        }
         if about(SHELL) || about(SYSTEM) && (about(DO) || remove || make) {
             // Просят прямо от root: запертая run_command рядом только сбивает модель.
             let root = about(&["root", "рут", "sudo"]);
@@ -104,6 +107,7 @@ const PAST: &[&str] = &["помнишь", "вспомни", "говорил", "�
 const FILES: &[&str] = &["list_files", "find_files", "read_file", "write_file", "rename_file", "delete_file", "change_files"];
 const CODING: &[&str] = &["write_file", "read_file", "run_command"];
 const PROGRAMS: &[&str] = &["find_program", "install_program", "remove_program"];
+const SITES: &[&str] = &["add_site", "remove_site"];
 const SYSTEMS: &[&str] = &["run_command", "system_command", "read_file", "pc_specs"];
 /// С чем модель заходит второй раз, если отказалась от того, что умеет.
 pub const CORE: &[&str] = &["list_files", "find_files", "read_file", "write_file", "run_command", "system_command", "find_program", "install_program", "pc_specs"];
@@ -121,7 +125,7 @@ pub fn name(function: &Value) -> &str {
 
 /// Рабочие шаги: их результат возвращается модели, и она решает, что дальше.
 pub fn is_work(name: &str) -> bool {
-    FILES.iter().chain(CODING).chain(PROGRAMS).chain(SYSTEMS).chain(&["search_memory", "remember"]).any(|n| *n == name)
+    FILES.iter().chain(CODING).chain(PROGRAMS).chain(SYSTEMS).chain(SITES).chain(&["search_memory", "remember"]).any(|n| *n == name)
 }
 
 fn function(name: &str, about: &str, args: Value) -> Value {
@@ -146,6 +150,8 @@ fn work() -> Vec<Value> {
         f("find_program", "Найти программу, которую можно установить", json!({"name": text("Название или назначение латиницей, например gimp или image editor")})),
         f("install_program", "Установить программу. Имя сначала узнай через find_program", json!({"name": text("Точное имя из find_program, несколько через пробел")})),
         f("remove_program", "Удалить установленную программу", json!({"name": text("Точное имя")})),
+        f("add_site", "Сделать сайт отдельным приложением на экране", json!({"address": text("Адрес сайта, например mail.kz"), "title": text("Название приложения. Пусто, если человек его не назвал")})),
+        f("remove_site", "Убрать приложение сайта вместе с входом на него", json!({"name": text("Название приложения")})),
         f("pc_specs", "Узнать характеристики этого компьютера: модель, процессор, видеокарта, память, диски, экран", json!({})),
         f("search_memory", "Найти, о чём человек говорил с тобой раньше", json!({"words": text("Главные слова")})),
         f("remember", "Запомнить о человеке то, что он просит", json!({"fact": text("Одна короткая фраза")})),
@@ -167,6 +173,8 @@ pub fn step(call: &Call) -> String {
         "find_program" => format!("Ищу программу {}", arg("name")),
         "install_program" => format!("Устанавливаю {}", arg("name")),
         "remove_program" => format!("Удаляю программу {}", arg("name")),
+        "add_site" => format!("Делаю сайт {} приложением", arg("address")),
+        "remove_site" => format!("Удаляю приложение {}", arg("name")),
         _ => String::new(),
     }
 }
@@ -290,6 +298,8 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "find_program" => ("program.find", arg("name")?, String::new(), true),
         "install_program" => ("program.install", arg("name")?, String::new(), true),
         "remove_program" => ("program.remove", arg("name")?, String::new(), true),
+        "add_site" => ("site.add", arg("address")?, arg("title").unwrap_or_default(), true),
+        "remove_site" => ("site.remove", arg("name")?, String::new(), true),
         "pc_specs" => ("system.specs", String::new(), String::new(), true),
         "read_journal" => ("journal.read", String::new(), String::new(), true),
         _ => return None,

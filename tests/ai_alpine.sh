@@ -228,7 +228,7 @@ compare() {
 	again 'What is the capital of Kazakhstan?' 'Astana' "$2"
 }
 heat() { degree=$1; pkill agos-agent; sleep 1; AGOS_TEMPERATURE=$1 /usr/libexec/agos-agent & sleep 3; }
-# ---------- ступень 2 (ADR 0046) ----------
+# ---------- ступень 2 (ADR 0047) ----------
 # Просьбы без знакомых слов: на первые ждём дело, на вторые разговор. В журнале службы путь и уверенность.
 router() {
 	for q in "$@"; do
