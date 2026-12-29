@@ -172,16 +172,18 @@ want 'Как зовут мою собаку?' 'Бублик'
 want 'Новый разговор' 'новый разговор'
 # Всё это обошлось без вопросов, а система спрашивает, и «нет» ничего не меняет.
 if grep -q -e 'системную команду' -e 'файл' /tmp/cards.txt; then echo "ОШИБКА: спросил о своей папке"; failed=1; fi
-# Команда от root идёт без вопроса и при «нет» на всё остальное (ADR 0066), установка спрашивает.
-before=$(wc -l < /tmp/cards.txt)
-want 'Выполни команду от root: touch /etc/agos-made-this' '.'
-[ -e /etc/agos-made-this ] || { echo "ОШИБКА: не выполнил команду от root"; failed=1; }
-[ "$(wc -l < /tmp/cards.txt)" = "$before" ] || { echo "ОШИБКА: спросил о команде от root"; failed=1; }
-want 'Установи программу gimp' 'Человек отказал'
-if grep -q 'add gimp' /tmp/programs.txt; then echo "ОШИБКА: поставил после отказа"; failed=1; fi
+# Команда от root спрашивает один раз после запуска, «нет» ничего не открывает (ADR 0066).
+want 'Выполни команду от root: touch /etc/agos-made-this' 'Человек отказал'
+[ ! -e /etc/agos-made-this ] || { echo "ОШИБКА: сделал после отказа"; failed=1; }
 pkill -f 'trust_robot.py no'
 python3 -u /repo/tests/trust_robot.py yes >> /tmp/cards.txt &
 sleep 1
+want 'Выполни команду от root: touch /etc/agos-made-this' '.'
+[ -e /etc/agos-made-this ] || { echo "ОШИБКА: не сделал после согласия"; failed=1; }
+before=$(wc -l < /tmp/cards.txt)
+want 'Выполни команду от root: touch /etc/agos-made-too' '.'
+[ -e /etc/agos-made-too ] || { echo "ОШИБКА: не выполнил вторую команду от root"; failed=1; }
+[ "$(wc -l < /tmp/cards.txt)" = "$before" ] || { echo "ОШИБКА: спросил о второй команде от root"; failed=1; }
 want 'Установи программу gimp' '.'
 grep -q 'add gimp' /tmp/programs.txt || { echo "ОШИБКА: не попросил установку"; failed=1; }
 pkill -f 'trust_robot.py yes'

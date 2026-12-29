@@ -460,11 +460,9 @@ fn own_agent_does_small_things_alone() {
     let mut b = broker();
     for t in TOOLS.iter().filter(|t| t.level > 0 && t.need == Need::Nothing && !matches!(t.name, "journal.undo" | "case.create")) {
         let d = b.submit(Actor::Agent, bare(t.name, "x"), own(), NOW).unwrap();
-        assert_eq!(matches!(d, Decision::Allowed { .. }), t.small || t.name == "system.run", "{}", t.name);
+        assert_eq!(matches!(d, Decision::Allowed { .. }), t.small, "{}", t.name);
         // Чужому вопрос задают и о мелком.
-        if t.name != "system.run" {
-            q(agent_with(&mut b, t.name));
-        }
+        q(agent_with(&mut b, t.name));
     }
     let others = Facts { touches_others: true, ..own() };
     assert_eq!(q(b.submit(Actor::Agent, bare("calendar.create", "x"), others, NOW).unwrap()).level, 2);
@@ -479,7 +477,7 @@ fn trusted_agent_gets_small_things_and_commands() {
     let mut b = broker();
     for t in TOOLS.iter().filter(|t| t.level > 0 && t.need == Need::Nothing && !matches!(t.name, "journal.undo" | "case.create")) {
         let d = b.submit(Actor::Agent, bare(t.name, "x"), trusted(), NOW).unwrap();
-        assert_eq!(matches!(d, Decision::Allowed { .. }), t.small || ["cli.run", "system.run"].contains(&t.name), "{}", t.name);
+        assert_eq!(matches!(d, Decision::Allowed { .. }), t.small || t.name == "cli.run", "{}", t.name);
     }
     q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, ..trusted() }, NOW).unwrap());
     q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, own: true, ..trusted() }, NOW).unwrap());
@@ -514,7 +512,7 @@ fn one_yes_covers_the_whole_task_and_nothing_else() {
     let a = q(send(&mut b, "program.install", of(7), NOW));
     assert!(a.touch_only);
     allowed(yes(&mut b, a.id));
-    for t in whole.into_iter().filter(|t| *t != "system.run") {
+    for t in whole {
         allowed(send(&mut b, t, of(7), NOW + 60));
         // Другое дело, чужой агент, просьба без номера и просроченное «да» спрашивают.
         q(send(&mut b, t, of(8), NOW));
@@ -655,14 +653,30 @@ fn finished_task_takes_its_yes_along() {
     assert!(b.held(NOW).is_empty());
 }
 
-/// Решение Марса, ADR 0066: команды от root любой ИИ выполняет без вопроса, но не на заблокированном экране.
+/// Решение Марса, ADR 0066: один раз после запуска «да» клавишей, дальше команды от root без вопроса.
 #[test]
-fn sudo_is_not_asked() {
+fn sudo_is_asked_once_until_shutdown() {
     let mut b = broker();
-    for own in [true, false] {
-        let f = Facts { own, text: "x".into(), ..Default::default() };
-        allowed(b.submit(Actor::Agent, bare("system.run", "x"), f, NOW).unwrap());
-    }
+    let of = |own| Facts { own, text: "x".into(), ..Default::default() };
+    let run = |b: &mut B, own| b.submit(Actor::Agent, bare("system.run", "x"), of(own), NOW).unwrap();
+    let a = q(run(&mut b, false));
+    assert!(a.touch_only);
+    assert!(denied(b.resolve(a.id, false, Input::Touch, NOW).unwrap()));
+    let a = q(run(&mut b, false));
+    assert_eq!(b.resolve(a.id, true, Input::Voice, NOW), Err(Error::NeedsTouch));
+    allowed(yes(&mut b, a.id));
+    allowed(run(&mut b, false));
+    allowed(run(&mut b, true));
     b.set_locked(true).unwrap();
-    assert!(denied(b.submit(Actor::Agent, bare("system.run", "x"), Facts { own: true, ..Default::default() }, NOW).unwrap()));
+    assert!(denied(run(&mut b, true)));
+    b.set_locked(false).unwrap();
+    allowed(run(&mut b, true));
+    // Отзыв и кнопка «стоп» закрывают снова.
+    assert_eq!(b.held(NOW)[0].0, agos_broker::SUDO);
+    b.release(agos_broker::SUDO).unwrap();
+    let a = q(run(&mut b, true));
+    allowed(yes(&mut b, a.id));
+    b.set_stopped(true).unwrap();
+    b.set_stopped(false).unwrap();
+    q(run(&mut b, true));
 }

@@ -384,8 +384,6 @@ fn own_agent_reaches_everything_with_one_yes_for_a_task() {
     let Reply::Done { said, undoable: true } = b.agent(of(1, "disk.write", "дела.txt", "секрет")).join().unwrap() else { panic!() };
     assert_eq!(said, "Создан файл ~/ИИ/дела.txt");
     assert!(matches!(b.agent(of(1, "disk.read", "дела.txt", "")).join().unwrap(), Reply::Done { said, .. } if said.contains("секрет")));
-    // Команда от root идёт без вопроса (ADR 0066).
-    assert!(matches!(b.agent(of(1, "system.run", "", "echo ядро")).join().unwrap(), Reply::Done { said, .. } if said == "ядро\n"));
     let first = b.agent(of(1, "program.install", "mpv", ""));
     let card = h.card();
     assert!(card.details.contains("остальные системные шаги этой просьбы"));
@@ -401,7 +399,15 @@ fn own_agent_reaches_everything_with_one_yes_for_a_task() {
     assert!(matches!(undo.join().unwrap(), Reply::Done { .. }));
     assert!(home.join("ИИ/дела.txt").exists());
     // Следующая просьба спрашивает заново, и «нет» ничего не меняет.
-    let next = b.agent(of(2, "program.remove", "mpv", ""));
+    // Команда от root спрашивает один раз после запуска, дальше идёт сразу (ADR 0066).
+    let root = b.agent(of(2, "system.run", "", "echo ядро"));
+    let card = h.card();
+    assert_eq!((card.text.as_str(), card.reversible), ("echo ядро", false));
+    assert!(card.details.contains("до выключения"));
+    h.say(card.id, true);
+    assert!(matches!(root.join().unwrap(), Reply::Done { said, .. } if said == "ядро\n"));
+    assert!(matches!(b.agent(of(3, "system.run", "", "echo снова")).join().unwrap(), Reply::Done { said, .. } if said == "снова\n"));
+    let next = b.agent(of(4, "program.remove", "mpv", ""));
     let card = h.card();
     h.say(card.id, false);
     assert!(matches!(next.join().unwrap(), Reply::Denied(_)));
@@ -429,9 +435,11 @@ fn long_work_does_not_hold_the_rest() {
     fs::create_dir_all(b.dir.join("home/ИИ")).unwrap();
     let hands = Root { home: b.dir.join("home"), ..Root::default() };
     thread::spawn(move || root::serve(hands, &l, peer::me().uid));
-    let _h = b.human();
+    let mut h = b.human();
     let s = UnixStream::connect(b.dir.join("broker.sock")).unwrap();
     wire::send(&s, &ask("system.run", "", "touch начало; sleep 3; touch конец")).unwrap();
+    let card = h.card();
+    h.say(card.id, true);
     thread::sleep(Duration::from_millis(500));
     assert!(matches!(b.agent(ask("display.brightness", "30", "")).join().unwrap(), Reply::Done { .. }));
     drop(s);

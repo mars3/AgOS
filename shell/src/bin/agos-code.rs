@@ -367,7 +367,7 @@ fn run(a: &Account, task: &[String]) -> Result<()> {
         sign_in(a, &program, &links);
     }
     link_shared(a)?;
-    println!("{} работает в самой системе: видит ваши файлы, а команды с sudo выполняет без вопроса. Они записываются в журнал.", a.kind.name);
+    println!("{} работает в самой системе: видит ваши файлы, а sudo спрашивает один раз после включения компьютера, клавишей. Команды записываются в журнал.", a.kind.name);
     let end = full(a, &program).args(options(a.kind.id, task.as_deref())).status();
     let _ = fs::remove_dir_all(&links);
     if a.kind.id == "codex" {
