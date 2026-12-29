@@ -1,6 +1,7 @@
 //! Запуск официальных программ Claude Code и Codex (ADR 0031).
 //!
-//! `run АГЕНТ [new | game | crash НОМЕР]` в окне терминала: ставит программу, если её нет, помогает войти и открывает в песочнице.
+//! `run АГЕНТ [new | game | crash НОМЕР]` в окне терминала: ставит программу, если её нет, помогает войти и открывает в самой системе, с sudo (ADR 0066).
+//! Вход, пределы и `exec` идут в песочнице.
 //! `limits АГЕНТ`: узнать пределы подписки у Codex. `install ПРОГРАММА`: только поставить.
 //! `exec АГЕНТ СЛОВА`: то же без окна, для проверки.
 //! Внутри песочницы: `told` перед каждой командой пишет в журнал, `status` для строки состояния Claude Code и `browse АДРЕС` вместо браузера.
@@ -226,14 +227,43 @@ fn sandbox(a: &Account, program: &Path, links: Option<&Path>) -> Vec<OsString> {
     all
 }
 
+/// Рабочий запуск: без bwrap, от имени человека, со всей системой (ADR 0066). Домашняя папка остаётся
+/// папкой аккаунта, поэтому вход и история те же, что после входа в песочнице.
+fn full(a: &Account, program: &Path) -> Command {
+    let file = program.join(source(a.kind.id).file);
+    let path = format!("/usr/libexec/agos/full:{}:{}", file.parent().expect("папка есть").display(), env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into()));
+    let human = PathBuf::from(env::var_os("HOME").unwrap_or_else(|| HOME.into()));
+    let mut c = Command::new(&file);
+    c.current_dir(human.join(WORK)).env("HOME", a.dir()).env("PATH", path).env("SHELL", "/bin/bash").env("BROWSER", "/usr/bin/agos-browser").env("DISABLE_UPDATES", "1");
+    c
+}
+
+/// Общие правила и навыки под их обычными именами. В песочнице их подключает bwrap, снаружи это ссылки.
+fn link_shared(a: &Account) -> Result<()> {
+    let human = PathBuf::from(env::var_os("HOME").unwrap_or_else(|| HOME.into()));
+    let shared = a.dir().join(".agents");
+    fs::create_dir_all(shared.join("skills"))?;
+    let link = |to: &Path, at: PathBuf| {
+        let _ = fs::remove_file(&at);
+        symlink(to, at)
+    };
+    link(&human.join(".agents/AGENTS.md"), shared.join("AGENTS.md"))?;
+    let folders = [PathBuf::from("/usr/share/agos/skills"), human.join(".agents/skills")];
+    for skill in folders.iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten().filter(|s| s.path().join("SKILL.md").is_file()) {
+        link(&skill.path(), shared.join("skills").join(skill.file_name()))?;
+    }
+    Ok(())
+}
+
 /// Что добавить самой программе. Её настройки в папке аккаунта остаются человеку.
 fn options(kind: &str, task: Option<&str>) -> Vec<String> {
     let mut all: Vec<String> = if kind == "claude" {
         let servers = json!({"mcpServers": {"agos": {"command": "/usr/bin/agos", "args": ["mcp"]}}});
-        let line = json!({"statusLine": {"type": "command", "command": "/usr/bin/agos-code status"}});
+        // Свой вопрос перед sudo программа тоже не задаёт: человек выбрал «без вопросов».
+        let line = json!({"statusLine": {"type": "command", "command": "/usr/bin/agos-code status"}, "permissions": {"allow": ["Bash(sudo:*)", "mcp__agos__system_command"]}});
         vec!["--mcp-config".into(), servers.to_string(), "--settings".into(), line.to_string()]
     } else {
-        ["mcp_servers.agos.command=\"/usr/bin/agos\"", "mcp_servers.agos.args=[\"mcp\"]", "check_for_update_on_startup=false"].iter().flat_map(|o| ["-c".to_string(), o.to_string()]).collect()
+        ["mcp_servers.agos.command=\"/usr/bin/agos\"", "mcp_servers.agos.args=[\"mcp\"]", "check_for_update_on_startup=false", "sandbox_mode=\"danger-full-access\""].iter().flat_map(|o| ["-c".to_string(), o.to_string()]).collect()
     };
     if let Some(task) = task {
         all.extend(["--".into(), task.into()]);
@@ -336,7 +366,9 @@ fn run(a: &Account, task: &[String]) -> Result<()> {
     if !signed_in(a, &program) {
         sign_in(a, &program, &links);
     }
-    let end = Command::new("bwrap").args(sandbox(a, &program, Some(&links))).args(options(a.kind.id, task.as_deref())).status();
+    link_shared(a)?;
+    println!("{} работает в самой системе: видит ваши файлы, а команды с sudo выполняет без вопроса. Они записываются в журнал.", a.kind.name);
+    let end = full(a, &program).args(options(a.kind.id, task.as_deref())).status();
     let _ = fs::remove_dir_all(&links);
     if a.kind.id == "codex" {
         let _ = codex_limits(a);
@@ -534,6 +566,16 @@ mod tests {
         let l = windows(&codex).unwrap();
         assert_eq!((l.hours.unwrap().used, l.week.unwrap().used), (25.0, 60.0));
         assert_eq!(windows(&json!({"rateLimits": {"primary": null}})), None);
+    }
+
+    #[test]
+    fn work_has_sudo_and_the_account_as_home() {
+        let a = Account::from_id("claude:Личный").unwrap();
+        let c = full(&a, Path::new("/p"));
+        let of = |name: &str| c.get_envs().find(|(n, _)| *n == name).and_then(|(_, v)| v).unwrap().to_string_lossy().into_owned();
+        assert_eq!(c.get_program(), "/p/claude");
+        assert!(of("PATH").starts_with("/usr/libexec/agos/full:/p:"));
+        assert!(of("HOME").ends_with("accounts/claude/Личный"));
     }
 
     #[test]

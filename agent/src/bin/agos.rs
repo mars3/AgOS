@@ -20,6 +20,8 @@ const REST: &str = "\
 agos агенты              подключённые внешние ИИ
 agos спроси [-a ИМЯ] ВОПРОС   без имени отвечает главный агент
 agos учёба               чему учится локальная модель и что с этим можно сделать
+agos sudo КОМАНДА        команда от root без вопроса, с записью в журнал
+agos локальная ВОПРОС    спросить локальную модель
 agos mcp                 сервер MCP через stdin и stdout, для программ с поддержкой MCP
 ";
 
@@ -153,6 +155,9 @@ fn run(words: &[String]) -> io::Result<(bool, String)> {
             all => all.iter().map(|a| format!("{}  {}", a.name, a.model)).collect::<Vec<_>>().join("\n"),
         })),
         "спроси" | "ask" => ask(rest),
+        // Слова команды склеиваются пробелами: сложную команду берут в кавычки целиком.
+        "sudo" if !rest.is_empty() => act("system_command", json!({"command": rest.join(" ")})),
+        "локальная" | "local" if !rest.is_empty() => act("ask_local", json!({"question": rest.join(" ")})),
         "учёба" | "учеба" | "learn" => Ok(study(rest)),
         "help" | "-h" | "--help" | "помощь" => Ok((true, usage())),
         word => match commands::by_word(word).map(|c| (c.name, c.arg.as_ref())) {

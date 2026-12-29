@@ -6,7 +6,7 @@
 
 use crate::llm::Call;
 use crate::skills::{self, End};
-use crate::{commands, peer};
+use crate::{LLM_SOCKET, commands, llm, peer};
 use agos_control::command::{hidden, program};
 use agos_control::service::{Ask, Reply};
 use agos_control::wire;
@@ -25,7 +25,8 @@ const MAX_LINE: u64 = 256 * 1024;
 const MAX_OPEN: usize = 16;
 const VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT: &str = "io.modelcontextprotocol/clientInfo";
-const ABOUT: &str = "Действия на этом компьютере с AgOS. Каждое изменение человек разрешает на экране сам.";
+const ABOUT: &str = include_str!("../access.md");
+const LOCAL: &str = "ask_local";
 
 /// Имя, которое увидит человек. Приписка не даёт программе назваться подключённым агентом.
 fn name(client: &Value) -> String {
@@ -38,6 +39,7 @@ fn name(client: &Value) -> String {
 /// Инструмент брокера за функцией: уровень риска берётся только из реестра.
 fn tool(name: &str) -> &str {
     match name {
+        "system_command" => "system.run",
         "install_program" => "program.install",
         "remove_program" => "program.remove",
         "check_system" => "system.doctor.check",
@@ -51,13 +53,31 @@ fn tool(name: &str) -> &str {
 fn tools() -> Vec<Value> {
     // Окно «Программы» ставит и удаляет через этот же вход, доктор (ADR 0061) тоже.
     // Подключённым агентам этих функций не дают: в COMMANDS их нет.
-    let programs = skills::named(&["install_program".into(), "remove_program".into()], &[]);
+    let programs = skills::named(&["system_command".into(), "install_program".into(), "remove_program".into()], &[]);
     let commands = commands::COMMANDS.iter().map(commands::Command::function);
-    commands.chain(programs).chain(skills::doctor()).map(|t| {
+    let local = json!({"type": "function", "function": {"name": LOCAL, "description": "Задать вопрос локальной модели AgOS на этом компьютере. Отвечает она словами, ничего не делает", "parameters": {"type": "object", "properties": {"question": {"type": "string", "description": "Вопрос целиком: прошлых вопросов модель не помнит"}}, "required": ["question"]}}});
+    commands.chain(programs).chain(skills::doctor()).chain([local]).map(|t| {
         let f = &t["function"];
-        let level = registry::known(tool(f["name"].as_str().unwrap_or(""))).level;
+        let name = f["name"].as_str().unwrap_or("");
+        let level = if name == LOCAL { 0 } else { registry::known(tool(name)).level };
         json!({"name": f["name"], "description": f["description"], "inputSchema": f["parameters"], "annotations": {"readOnlyHint": level == 0, "openWorldHint": false}, "_meta": {"io.agos/level": level}})
     }).collect()
+}
+
+/// Вопрос локальной модели без функций: так подключённый агент видит, что она отвечает (ADR 0066).
+fn ask_local(socket: &Path, question: &str) -> (bool, String) {
+    if question.trim().is_empty() {
+        return (false, "Вопрос пустой".into());
+    }
+    let body = json!({"messages": [{"role": "user", "content": question}], "max_tokens": 512, "temperature": llm::temperature(), "chat_template_kwargs": {"enable_thinking": false}});
+    let socket = llm::borrowed(socket).filter(|b| llm::ready(b)).unwrap_or(socket);
+    match llm::once(&socket, &body) {
+        Ok(said) => match said["choices"][0]["message"]["content"].as_str().map(str::trim) {
+            Some(text) if !text.is_empty() => (true, text.into()),
+            _ => (false, "Локальная модель ответила пусто".into()),
+        },
+        Err(_) => (false, "Локальная модель не отвечает: ещё загружается или выключена".into()),
+    }
 }
 
 /// Одно действие. `None`: такого инструмента нет.
@@ -66,6 +86,9 @@ fn act(broker: &Path, params: &Value, by: &str, client: &UnixStream) -> Option<i
     let call = Call { name: params["name"].as_str()?.into(), arguments: params["arguments"].as_object().map(|a| Value::from(a.clone()).to_string()).unwrap_or_default(), ..Call::default() };
     if !known {
         return None;
+    }
+    if call.name == LOCAL {
+        return Some(Ok(ask_local(LLM_SOCKET.as_ref(), params["arguments"]["question"].as_str().unwrap_or(""))));
     }
     let Some((request, read)) = skills::translate(&call, "") else { return Some(Ok((false, "Не хватает данных или они неверные".into()))) };
     let request = Ask { by: by.into(), ..request };
