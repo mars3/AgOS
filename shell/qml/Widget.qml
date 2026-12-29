@@ -1,5 +1,5 @@
 // Виджет по готовому лекалу (ADR 0065): только данные, своего кода у него нет.
-// Какие лекала и поля бывают: docs/interface.md, проверяет их shell/src/look.rs.
+// Какие лекала и поля бывают: shell/src/interface.md, проверяет их shell/src/look.rs.
 import QtQuick
 import QtQuick.Layouts
 
