@@ -1,6 +1,7 @@
 // Состояние: общий вид и сайты, для которых человек выбрал другой.
-// { dark: true, sites: { "example.com": false } }
-const state = { dark: true, sites: {} };
+// { dark: true, sites: { "example.com": false }, less: null }
+// less: меньше эффектов на сайтах. null — как решил компьютер (слабому их уже выключил запуск).
+const state = { dark: true, sites: {}, less: null };
 const FILES = [{ file: "engine.js" }, { file: "page.js" }];
 let registered = null;
 let queue = Promise.resolve();
@@ -37,6 +38,35 @@ async function register() {
       matchAboutBlank: true,
       runAt: "document_start",
     });
+  }
+}
+
+// Без движения и размытия: сайты меньше нагружают слабый компьютер.
+const CALM = `*, *::before, *::after {
+  animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important;
+  transition-duration: 0s !important; scroll-behavior: auto !important; backdrop-filter: none !important;
+}`;
+const lessByDefault = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const isLess = () => state.less ?? lessByDefault;
+const calm = { code: CALM, allFrames: true, matchAboutBlank: true, cssOrigin: "user" };
+let calmed = null;
+
+async function reduce() {
+  calmed?.unregister();
+  calmed = null;
+  const less = isLess();
+  if (less) {
+    calmed = await browser.contentScripts.register({
+      matches: ["<all_urls>"], css: [{ code: CALM }], allFrames: true, matchAboutBlank: true, runAt: "document_start",
+    });
+    await browser.browserSettings.imageAnimationBehavior.set({ value: "once" });
+  } else {
+    await browser.browserSettings.imageAnimationBehavior.clear({});
+  }
+  for (const tab of await browser.tabs.query({})) {
+    if (isPage(tab.url ?? "")) {
+      await (less ? browser.tabs.insertCSS(tab.id, calm) : browser.tabs.removeCSS(tab.id, calm)).catch(console.warn);
+    }
   }
 }
 
@@ -107,8 +137,9 @@ async function load(url) {
   return response.blob();
 }
 
-const ready = browser.storage.local.get(state).then(saved => {
+const ready = browser.storage.local.get(state).then(async saved => {
   Object.assign(state, saved);
+  await reduce().catch(console.error);
   return apply();
 });
 
@@ -117,12 +148,17 @@ browser.runtime.onMessage.addListener(async message => {
   if (message.load) {
     return load(message.load);
   }
+  if ("less" in message) {
+    state.less = message.less;
+    await browser.storage.local.set(state);
+    await reduce();
+  }
   if ("dark" in message) {
     await choose(message.site, message.dark);
   }
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   const site = hostOf(tab?.url);
-  return { dark: state.dark, site, siteDark: isDark(tab?.url) };
+  return { dark: state.dark, site, siteDark: isDark(tab?.url), less: isLess() };
 });
 browser.commands.onCommand.addListener(() => ready.then(() => choose("", !state.dark)));
 

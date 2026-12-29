@@ -19,3 +19,5 @@ span:hover { background: var(--agos-surface-hover); }
 input:checked + span { background: var(--agos-accent); color: var(--agos-on-accent); font-weight: var(--agos-weight-medium); }
 input:focus-visible + span { outline: 2px solid var(--agos-text); outline-offset: 2px; }
 p { margin: 0; color: var(--agos-muted); }
+.less { display: block; margin-top: var(--agos-gap); }
+.less input:checked + span::before { content: "✓ "; }

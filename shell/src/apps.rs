@@ -44,14 +44,56 @@ impl App {
 /// Поставленные программы стоят после своих.
 const FOREIGN: u32 = 1000;
 
-/// Когда список менялся: программу поставили или удалили.
+/// Сайты, заведённые как приложения (`agos-site`, ADR 0046): файл на сайт, адрес и название.
+fn sites_dir() -> PathBuf {
+    let home = std::env::var_os("HOME").unwrap_or_default();
+    Path::new(&home).join(".local/share/agos/sites")
+}
+
+/// Когда список менялся: программу или сайт добавили или удалили.
 pub fn changed() -> Option<SystemTime> {
-    std::fs::metadata(std::env::var("AGOS_APPS").unwrap_or_else(|_| DIR.into())).ok()?.modified().ok()
+    let when = |path: &Path| std::fs::metadata(path).ok()?.modified().ok();
+    let apps = std::env::var("AGOS_APPS").unwrap_or_else(|_| DIR.into());
+    when(Path::new(&apps)).max(when(&sites_dir()))
 }
 
 pub fn load() -> Vec<App> {
     // Другой каталог нужен проверке на обычном Linux.
-    from(Path::new(&std::env::var("AGOS_APPS").unwrap_or_else(|_| DIR.into())))
+    let mut apps = from(Path::new(&std::env::var("AGOS_APPS").unwrap_or_else(|_| DIR.into())));
+    apps.extend(sites(&sites_dir()));
+    apps.sort_by(|a, b| (a.order, &a.name).cmp(&(b.order, &b.name)));
+    apps
+}
+
+/// Команду берём не из файла: в нём только данные, запускается всегда браузер.
+fn sites(dir: &Path) -> Vec<App> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| {
+            let site = f.file_name().into_string().ok()?;
+            if site.is_empty() || !site.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+                return None;
+            }
+            let text = std::fs::read_to_string(f.path()).ok()?;
+            let mut lines = text.lines();
+            let (url, name) = (lines.next()?, lines.next().filter(|n| !n.is_empty())?);
+            let host = url.split_once("://")?.1.split(['/', '?', '#']).next()?;
+            let id = format!("agos-site-{site}");
+            Some(App {
+                window: id.clone(),
+                id,
+                name: name.into(),
+                note: host.into(),
+                exec: ["agos-browser", "--site", &site].map(String::from).to_vec(),
+                icon: "grid".into(),
+                words: vec![host.trim_start_matches("www.").into()],
+                order: 200,
+                ..App::default()
+            })
+        })
+        .collect()
 }
 
 pub fn from(dir: &Path) -> Vec<App> {
@@ -328,5 +370,21 @@ mod tests {
         let names: Vec<_> = from(&dir).into_iter().map(|a| a.name).collect();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(names, ["Браузер", "Файлы"]);
+    }
+
+    #[test]
+    fn sites_are_apps() {
+        let dir = std::env::temp_dir().join(format!("agos-sites-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mail-kz"), "https://www.mail.kz/in\nПочта\n").unwrap();
+        std::fs::write(dir.join(".new"), "https://x.kz\nнедописанный\n").unwrap();
+        std::fs::write(dir.join("bad"), "не адрес\nимя\n").unwrap();
+        let apps = sites(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!((apps[0].id.as_str(), apps[0].name.as_str()), ("agos-site-mail-kz", "Почта"));
+        assert_eq!(apps[0].exec, ["agos-browser", "--site", "mail-kz"]);
+        assert_eq!(apps[0].words, ["mail.kz"]);
+        assert!(apps[0].owns("agos-site-mail-kz") && !apps[0].owns("agos-browser"));
     }
 }

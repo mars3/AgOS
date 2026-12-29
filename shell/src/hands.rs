@@ -385,7 +385,7 @@ fn kept(id: &str) -> Res<(App, Found)> {
     let app = App::open(&app)?;
     app.unchanged(&f, SETTLE)?;
     // Человек думал над вопросом, и вопрос закрывал окно.
-    if app.id == "agos-browser" && since.elapsed() > Duration::from_secs(1) {
+    if browser(&app.id) && since.elapsed() > Duration::from_secs(1) {
         app.fresh(&f)?;
         app.unchanged(&f, Duration::ZERO)?;
     }
@@ -506,9 +506,14 @@ fn soon(done: impl Fn() -> bool) -> bool {
     })
 }
 
+/// Окно браузера: самого или сайта-приложения (ADR 0046).
+fn browser(id: &str) -> bool {
+    id == "agos-browser" || id.starts_with("agos-site-")
+}
+
 /// Имя сайта, который открыт в браузере перед человеком.
 pub fn site() -> Option<String> {
-    let app = App::front().ok().filter(|a| a.id == "agos-browser")?;
+    let app = App::front().ok().filter(|a| browser(&a.id))?;
     let page = app.pages().into_iter().next()?;
     let url: String = app.at(&page, "org.a11y.atspi.Document").ok()?.call("GetAttributeValue", &("DocURL",)).ok()?;
     let host = url.strip_prefix("https://")?.split(['/', '?', '#', ':']).next()?;
@@ -548,7 +553,7 @@ pub fn seek(text: &str) -> Res<String> {
     let work = || -> zbus::Result<bool> {
         let part = app.at(&f.place, "org.a11y.atspi.EditableText")?;
         // Браузер сам выделяет прошлые слова и пишет вместо них, остальным помогаем.
-        if app.id != "agos-browser" {
+        if !browser(&app.id) {
             let _ = part.call::<_, _, bool>("DeleteText", &(0i32, now()?.chars().count() as i32));
         }
         let _: bool = part.call("InsertText", &(0i32, text, text.len() as i32))?;
@@ -564,7 +569,7 @@ pub fn write(id: &str, text: &str) -> Res<String> {
     let work = || -> zbus::Result<bool> {
         let _ = app.at(&f.place, "org.a11y.atspi.Component")?.call::<_, _, bool>("GrabFocus", &());
         // Браузер пишет туда, где курсор (`browser/typing.c`). Без курсора текст ушёл бы в чужое поле.
-        if !soon(|| app.state(&f.place).is_ok_and(|s| has(s, FOCUSED))) && app.id == "agos-browser" {
+        if !soon(|| app.state(&f.place).is_ok_and(|s| has(s, FOCUSED))) && browser(&app.id) {
             return Ok(false);
         }
         let had = count()?;

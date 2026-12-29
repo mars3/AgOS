@@ -1,4 +1,8 @@
-function show({ dark, site, siteDark }) {
+const less = document.getElementById("less");
+less.addEventListener("change", async () => show(await browser.runtime.sendMessage({ less: less.checked })));
+
+function show({ dark, site, siteDark, less: calm }) {
+  less.checked = calm;
   document.querySelector(`#all input[value="${dark ? 1 : ""}"]`).checked = true;
   const group = document.getElementById("site");
   group.hidden = !site;
