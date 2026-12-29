@@ -80,11 +80,18 @@ build-check:
 run:
 	build/run.sh
 
+# Настоящие службы прав в оверлее без QEMU и приёмочные сценарии словами (ADR 0049).
+# Секунды вместо часа. Нужны root и Rust с целью x86_64-unknown-linux-musl.
+.PHONY: overlay-check
+overlay-check:
+	python3 tests/overlay_check.py
+
 # Ворота перед выпуском (ADR 0047). Без собранного образа проверяются исходники,
 # с ним ещё права, службы и группы внутри него. Нужен shellcheck.
 .PHONY: verify-invariants
 verify-invariants:
 	python3 tests/test_invariants.py
+	cargo test --locked --manifest-path agent/Cargo.toml --test commands
 	python3 tests/verify_invariants.py $(INVARIANTS)
 
 # Подписывать нечего, пока ворота не пройдены на собранном образе.
