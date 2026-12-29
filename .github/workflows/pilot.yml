@@ -3,7 +3,7 @@ name: Стол агента
 on:
   push:
     # Ветка здесь, пока у неё нет PR: PR запускает сборку образа, а её Марс попросил подождать (2026-12-26).
-    branches: [main, claude/project-thread-vqvvoz]
+    branches: [main]
   pull_request:
     paths:
       - shell/**

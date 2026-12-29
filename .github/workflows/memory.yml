@@ -3,7 +3,7 @@ name: Память
 # Образ не собирается.
 on:
   push:
-    branches: [claude/project-thread-pjqiqy]
+    branches: [main]
   pull_request:
     paths:
       - hw/**

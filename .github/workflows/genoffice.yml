@@ -2,7 +2,7 @@ name: Офис
 
 on:
   push:
-    branches: [main, claude/project-thread-hzapk7]
+    branches: [main]
   pull_request:
     paths:
       - apps/genoffice/**

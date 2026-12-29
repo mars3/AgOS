@@ -2,7 +2,7 @@ name: Драйвер NVIDIA
 
 on:
   push:
-    branches: [main, claude/project-thread-qy996i]
+    branches: [main]
     paths: &paths
       - gpu/**
       - build/gpu.sh

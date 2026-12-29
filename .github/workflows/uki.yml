@@ -3,7 +3,7 @@ name: UKI и быстрые тесты
 # Образ здесь не собирается.
 on:
   push:
-    branches: [main, claude/project-thread-6geeb1]
+    branches: [main]
     paths: &paths
       - image/**
       - build/esp.sh

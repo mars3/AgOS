@@ -2,7 +2,7 @@ name: Адаптер Wi-Fi
 
 on:
   push:
-    branches: [main, claude/project-thread-oqj8l9]
+    branches: [main]
     paths: &paths
       - wifi/**
       - tests/wifi*
