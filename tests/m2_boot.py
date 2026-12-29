@@ -188,8 +188,8 @@ class Machine:
         self.expect("# ", 10)
         return code, out.split("\n", 1)[1]
 
-    def ok(self, command: str) -> str:
-        code, out = self.run(command)
+    def ok(self, command: str, seconds: int = 60) -> str:
+        code, out = self.run(command, seconds)
         assert code == 0, f"«{command}» вернула {code}:\n{out}"
         return out
 
@@ -798,16 +798,16 @@ def hands(vm: Machine) -> None:
 def programs(vm: Machine) -> None:
     """Программа Linux ставится в систему, терминал открывается, root только с паролем (ADR 0037)."""
     seat = "su -s /bin/sh agos -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 HOME=/home/agos {}'"
-    print(vm.ok("agos-program add galculator"))
-    vm.ok("test -x /usr/bin/galculator")
-    vm.refused("test -e /run/agos-base/usr/bin/galculator")
+    print(vm.ok("agos-program add galculator", 900))
+    vm.ok("test -x /var/agos/ubuntu/root/usr/bin/galculator")
+    vm.refused("test -e /usr/bin/galculator")
     vm.refused("su -s /bin/sh agos -c 'doas -n id'")
     vm.ok("grep '^agos:[$]6' /etc/shadow")
-    for command, window in (("agos-terminal", "foot"), ("agos-programs", "agos-programs"), ("galculator", "galculator")):
-        vm.ok(seat.format(f"{command} > /run/user/1000/{command}.log 2>&1 &"))
+    for command, window in (("agos-terminal", "foot"), ("agos-programs", "agos-programs"), ("agos-ubuntu run galculator", "galculator")):
+        vm.ok(seat.format(f"{command} > /run/user/1000/{window}.log 2>&1 &"))
         time.sleep(8)
         vm.ok(f"pidof {window}")
-        vm.monitor(f"screendump /work/{command.removeprefix('agos-')}.ppm")
+        vm.monitor(f"screendump /work/{command.split()[-1].removeprefix('agos-')}.ppm")
         vm.ok(f"pkill -x {window}")
 
 
@@ -912,7 +912,7 @@ def second_slot() -> None:
         check_layout(vm, "/dev/sda3")
         for path in ("/home/agos/note", "/var/agos/note", "/etc/agos/note"):
             assert vm.ok(f"cat {path}") == MARKER + "\n", f"{path} потерян"
-        vm.ok("agos-program list | grep '^galculator'; test -x /usr/bin/galculator")
+        vm.ok("agos-program list | grep '^galculator' && test -x /var/agos/ubuntu/root/usr/bin/galculator")
         boot_ok(vm)
         kept = vm.ok("agos-log проверить; agos-log | wc -l")
         assert "журнал цел" in kept and int(kept.split()[-1]) > 5, f"журнал не пережил перезагрузку: {kept}"

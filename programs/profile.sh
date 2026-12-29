@@ -12,6 +12,6 @@ export EDITOR=${EDITOR:-nano}
 if [ -n "$AGOS_TERMINAL" ]; then
 	unset AGOS_TERMINAL
 	echo 'Это сама система. Права root: sudo КОМАНДА или sudo -i, пароль как при включении.'
-	echo 'Программы: agos-program find СЛОВО, потом sudo agos-program add ИМЯ. Или обычный sudo apk.'
+	echo 'Программы из Ubuntu: agos-program find СЛОВО, потом sudo agos-program add ИМЯ. Системные пакеты Alpine: sudo apk.'
 	echo
 fi
