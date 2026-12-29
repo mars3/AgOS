@@ -94,7 +94,8 @@ fn screen() {
                 desk::lock();
                 true
             }
-            "settings" => to_setup.send(setup::Message::Open).is_ok(),
+            // Клавиша открывает и закрывает, просьба и плитка только открывают.
+            "settings" => to_setup.send(if arg == "toggle" { setup::Message::Toggle } else { setup::Message::Open }).is_ok(),
             "config" => arg.split_once(' ').is_some_and(|(key, value)| setup::valid(key, value) && to_setup.send(setup::Message::Set(key.into(), value.into())).is_ok()),
             "agents" => to_panel.send(panel::Message::Toggle).is_ok(),
             "main" => to_bar.send(bar::Message::AskMain).is_ok(),

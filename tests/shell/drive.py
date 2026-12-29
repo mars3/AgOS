@@ -360,6 +360,7 @@ def main():
     saved = sh("cat /home/agos/.config/agos/system.conf")[1]
     check("в файле только подтверждённое", "layouts=us,kz" in saved and "scale" not in saved, saved)
     program("agos-shell config layouts us,ru")
+    # Смена масштаба открыла панель сама: Super+I её закрывает.
     press("super+i")
     time.sleep(0.5)
 

@@ -148,6 +148,18 @@ fn monitors(text: &str) -> Vec<Monitor> {
     found
 }
 
+/// Режим, который стоит сейчас: `1920x1080@60.00`. С `preferred` масштаб ложился бы на другой размер.
+fn current(screen: &Monitor) -> String {
+    let now = format!("{}x{}@{:.2}", screen.width, screen.height, screen.rate);
+    if screen.width > 0 && screen.height > 0 && screen.rate > 0.0 { now } else { "preferred".into() }
+}
+
+/// Hyprland берёт только масштаб, при котором экран делится на целые точки.
+fn fits(screen: &Monitor, scale: f64) -> bool {
+    let whole = |side: u64| (side as f64 / scale - (side as f64 / scale).round()).abs() < 0.01;
+    whole(screen.width) && whole(screen.height)
+}
+
 /// Команды композитору. Главный экран не выключается никогда.
 fn commands(config: &Config, screens: &[Monitor]) -> Vec<[String; 3]> {
     let get = |key: &str| config.get(key).map(String::as_str);
@@ -156,7 +168,7 @@ fn commands(config: &Config, screens: &[Monitor]) -> Vec<[String; 3]> {
     if let Some(main) = screens.first() {
         let scale = get("scale").unwrap_or("1");
         if get("scale").is_some() || get("mode").is_some() {
-            all.push(keyword("monitor", format!("{},{},auto,{scale}", main.name, get("mode").unwrap_or("preferred"))));
+            all.push(keyword("monitor", format!("{},{},auto,{scale}", main.name, get("mode").map_or_else(|| current(main), String::from))));
         }
         for other in &screens[1..] {
             let Some(second) = get("second") else { break };
@@ -278,6 +290,16 @@ fn facts() -> Facts {
     }
 }
 
+/// Новый вид экрана ждёт «оставить».
+struct Pending {
+    /// Что было выбрано до него: это и лежит в файле.
+    before: Config,
+    /// Что стояло на самом деле: это возвращается на экран.
+    shown: Config,
+    /// Сколько секунд осталось.
+    left: u8,
+}
+
 #[derive(Clone, Debug)]
 pub enum Message {
     Tick,
@@ -297,8 +319,7 @@ pub struct Setup {
     open: bool,
     config: Config,
     facts: Facts,
-    /// Прежние настройки экрана и сколько секунд осталось, чтобы оставить новые.
-    pending: Option<(Config, u8)>,
+    pending: Option<Pending>,
     trouble: Option<&'static str>,
     applied: Vec<String>,
 }
@@ -327,7 +348,7 @@ impl Setup {
     fn store(&mut self) {
         // Пока вид экрана не подтверждён, в файл идёт прежний: выключение не должно запомнить чёрный экран.
         let saved = match &self.pending {
-            Some((before, _)) => with_screen_of(&self.config, before),
+            Some(p) => with_screen_of(&self.config, &p.before),
             None => self.config.clone(),
         };
         if save(&self.path, &saved).is_err() {
@@ -353,8 +374,8 @@ impl Setup {
             _ => {
                 let screen = SCREEN.contains(&key.as_str());
                 if screen {
-                    let before = self.pending.take().map_or_else(|| self.config.clone(), |p| p.0);
-                    self.pending = Some((before, CONFIRM));
+                    let (before, shown) = self.pending.take().map_or_else(|| (self.config.clone(), self.on_screen()), |p| (p.before, p.shown));
+                    self.pending = Some(Pending { before, shown, left: CONFIRM });
                     // Без открытой панели подтвердить было бы нечем.
                     self.open = true;
                 }
@@ -365,15 +386,22 @@ impl Setup {
         }
     }
 
+    /// Что стоит на экране сейчас, словами настроек.
+    fn on_screen(&self) -> Config {
+        let mut all = self.config.clone();
+        if let Some(main) = self.facts.screens.first() {
+            all.insert("scale".into(), main.scale.to_string());
+            all.insert("mode".into(), current(main));
+        }
+        all.entry("second".into()).or_insert_with(|| "right".into());
+        all
+    }
+
     fn back(&mut self) -> Task<Message> {
-        let Some((before, _)) = self.pending.take() else { return Task::none() };
-        self.config = with_screen_of(&self.config, &before);
+        let Some(pending) = self.pending.take() else { return Task::none() };
+        self.config = with_screen_of(&self.config, &pending.before);
         self.store();
-        // Чего в прежних настройках не было, то возвращается явно.
-        let mut back = self.config.clone();
-        back.entry("scale".into()).or_insert_with(|| "1".into());
-        back.entry("second".into()).or_insert_with(|| "right".into());
-        on_screens(back)
+        on_screens(with_screen_of(&self.config, &pending.shown))
     }
 
     fn rows(&self) -> Value {
@@ -395,7 +423,7 @@ impl Setup {
             screen.push(stepper("brightness", "Яркость", now, 5));
         }
         if let Some(main) = self.facts.screens.first() {
-            let scale = SCALES.iter().map(|(id, name)| chip("scale", id, name, id.parse() == Ok(main.scale))).collect();
+            let scale = SCALES.iter().filter(|(id, _)| id.parse().is_ok_and(|s| fits(main, s))).map(|(id, name)| chip("scale", id, name, id.parse() == Ok(main.scale))).collect();
             screen.push(chips("Масштаб", scale));
             let size = format!("{}x{}@", main.width, main.height);
             // Мониторы называют десятки режимов: хватит первых восьми и того, что стоит.
@@ -477,9 +505,9 @@ impl Part for Setup {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick => {
-                if let Some((_, left)) = &mut self.pending {
-                    *left -= 1;
-                    return if *left == 0 { self.back() } else { Task::none() };
+                if let Some(p) = &mut self.pending {
+                    p.left -= 1;
+                    return if p.left == 0 { self.back() } else { Task::none() };
                 }
                 return read();
             }
@@ -520,7 +548,7 @@ impl Part for Setup {
         json!({
             "open": self.open,
             "groups": if self.open { self.rows() } else { json!([]) },
-            "confirm": self.pending.as_ref().map(|(_, left)| format!("Оставить такой экран? Вернётся прежний через {left} с")),
+            "confirm": self.pending.as_ref().map(|p| format!("Оставить такой экран? Вернётся прежний через {} с", p.left)),
             "trouble": self.trouble,
         })
     }
@@ -555,8 +583,10 @@ mod tests {
         assert_eq!(screens[0].modes[0], "1920x1080@144.00");
         let said = |text| commands(&config(text), &screens).into_iter().map(|c| format!("{} {}", c[1], c[2])).collect::<Vec<_>>();
         assert_eq!(said("second=off\nlayouts=us,kz\nswitch=caps"), ["monitor HDMI-A-1,disable", "input:kb_layout us,kz", "input:kb_options grp:caps_toggle"]);
-        assert_eq!(said("scale=1.5\nsecond=mirror"), ["monitor eDP-1,preferred,auto,1.5", "monitor HDMI-A-1,preferred,auto,1,mirror,eDP-1"]);
+        assert_eq!(said("scale=1.5\nsecond=mirror"), ["monitor eDP-1,1920x1080@144.00,auto,1.5", "monitor HDMI-A-1,preferred,auto,1,mirror,eDP-1"]);
         assert!(commands(&Config::new(), &screens).is_empty(), "без выбора настройки из hyprland.conf не трогаем");
+        assert!(fits(&screens[0], 1.25) && fits(&screens[0], 1.5));
+        assert!(!fits(&Monitor { width: 1024, height: 768, ..Monitor::default() }, 1.5));
     }
 
     #[test]
