@@ -30,6 +30,8 @@ add)
 	base=$(printf %s "$host" | tr 'A-Z.' 'a-z-' | tr -cd 'a-z0-9-' | cut -c1-40)
 	case "$base" in *[a-z0-9]*) ;; *) base=site ;; esac
 	mkdir -p "$dir"
+	# Список читают службы ИИ: без него они не откроют сайт по названию.
+	chmod 755 "$dir"
 	id=$base
 	n=1
 	# Тот же адрес остаётся тем же приложением со своим входом, меняется только название.
@@ -38,6 +40,7 @@ add)
 		id=$base-$n
 	done
 	printf '%s\n%s\n' "$url" "$title" > "$dir/.new"
+	chmod 644 "$dir/.new"
 	mv -f "$dir/.new" "$dir/$id"
 	echo "agos-site-$id"
 	;;

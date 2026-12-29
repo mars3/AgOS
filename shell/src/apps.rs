@@ -46,8 +46,8 @@ const FOREIGN: u32 = 1000;
 
 /// Сайты, заведённые как приложения (`agos-site`, ADR 0046): файл на сайт, адрес и название.
 fn sites_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").unwrap_or_default();
-    Path::new(&home).join(".local/share/agos/sites")
+    // Путь не из HOME: список читают и службы ИИ, а он у каждой свой.
+    std::env::var_os("AGOS_SITES").unwrap_or_else(|| "/home/agos/.local/share/agos/sites".into()).into()
 }
 
 /// Когда список менялся: программу или сайт добавили или удалили.
@@ -59,10 +59,7 @@ pub fn changed() -> Option<SystemTime> {
 
 pub fn load() -> Vec<App> {
     // Другой каталог нужен проверке на обычном Linux.
-    let mut apps = from(Path::new(&std::env::var("AGOS_APPS").unwrap_or_else(|_| DIR.into())));
-    apps.extend(sites(&sites_dir()));
-    apps.sort_by(|a, b| (a.order, &a.name).cmp(&(b.order, &b.name)));
-    apps
+    from(Path::new(&std::env::var("AGOS_APPS").unwrap_or_else(|_| DIR.into())))
 }
 
 /// Команду берём не из файла: в нём только данные, запускается всегда браузер.
@@ -97,7 +94,10 @@ fn sites(dir: &Path) -> Vec<App> {
 }
 
 pub fn from(dir: &Path) -> Vec<App> {
-    with(dir, Path::new(BASE), Path::new("/usr/share"))
+    let mut apps = with(dir, Path::new(BASE), Path::new("/usr/share"));
+    apps.extend(sites(&sites_dir()));
+    apps.sort_by(|a, b| (a.order, &a.name).cmp(&(b.order, &b.name)));
+    apps
 }
 
 fn with(dir: &Path, base: &Path, share: &Path) -> Vec<App> {
