@@ -349,6 +349,7 @@ def main():
     wait("композитор получил раскладки", lambda: "us,kz" in ctl("getoption input:kb_layout"), 5)
     code, out = program("agos-shell config zone Asia/Almaty")
     wait("часовой пояс записан через doas", lambda: sh("cat /etc/timezone")[1].strip() == "Asia/Almaty", 20)
+    wait("часы перечитаны в новом поясе", lambda: "hwclock -s -l" in sh("cat /tmp/clock")[1], 10)
     code, out = program("agos-shell config zone ../../etc/shadow")
     check("чужой путь вместо пояса не принят", code != 0, out)
     scale = lambda: json.loads(ctl("-j monitors") or "[{}]")[0].get("scale")

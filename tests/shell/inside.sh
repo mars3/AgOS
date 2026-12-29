@@ -17,6 +17,12 @@ install -m 0755 -t /usr/bin $BUILT/agos-programs $BUILT/agos-agents
 install -D -m 0644 /repo/cloud/code/foot.ini /usr/share/agos/foot.ini
 install -D -m 0644 -t /usr/share/applications /repo/cloud/desktop/agos-agents.desktop /repo/files/agos-files.desktop /repo/browser/agos-browser.desktop
 printf 'NAME=AgOS\nVERSION=проверка\n' > /etc/agos-release
+# Контейнер привилегированный: настоящие hwclock и ntpd перевели бы часы самой машины с проверкой.
+for tool in /sbin/hwclock /usr/sbin/ntpd; do
+	rm -f $tool
+	printf '#!/bin/sh\necho "${0##*/} $*" >> /tmp/clock\n' > $tool
+	chmod 755 $tool
+done
 fc-cache -f
 chgrp video /dev/dri/* 2>/dev/null
 ls -l /dev/dri /dev/uinput

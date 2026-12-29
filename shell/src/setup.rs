@@ -426,10 +426,15 @@ impl Setup {
             let scale = SCALES.iter().filter(|(id, _)| id.parse().is_ok_and(|s| fits(main, s))).map(|(id, name)| chip("scale", id, name, id.parse() == Ok(main.scale))).collect();
             screen.push(chips("Масштаб", scale));
             let size = format!("{}x{}@", main.width, main.height);
+            let stands = |m: &str| m.starts_with(&size) && m[size.len()..].parse::<f64>().is_ok_and(|r| (r - main.rate).abs() < 0.5);
             // Мониторы называют десятки режимов: хватит первых восьми и того, что стоит.
             let mut modes: Vec<&String> = main.modes.iter().take(8).collect();
-            modes.dedup();
-            let now = modes.iter().position(|m| m.starts_with(&size) && m[size.len()..].parse::<f64>().is_ok_and(|r| (r - main.rate).abs() < 0.5));
+            if !modes.iter().any(|m| stands(m)) {
+                modes.extend(main.modes.iter().find(|m| stands(m)));
+            }
+            // 59,94 и 60 Гц для человека одно и то же.
+            modes.dedup_by_key(|m| pretty(m));
+            let now = modes.iter().position(|m| stands(m));
             let all = modes.iter().enumerate().map(|(i, m)| chip("mode", m, &pretty(m), now == Some(i))).collect();
             screen.push(chips("Разрешение", all));
         }
