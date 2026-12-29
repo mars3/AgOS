@@ -108,8 +108,10 @@ fn sms_always_asks_and_fires_once() {
     let mut b = broker();
     b.grant(right(&["phone.sms"], Scope::Object("+77010000000".into()))).unwrap();
     let a = q(sms(&mut b));
-    assert_eq!((a.level, a.why, a.touch_only), (2, Why::Change, false));
+    // Опасное голосом не подтверждается: постороннее «да» не должно ничего отправить (ADR 0045).
+    assert_eq!((a.level, a.why, a.touch_only), (2, Why::Change, true));
     assert_eq!(a.facts.text, "Плитку привезут в пятницу");
+    assert_eq!(b.resolve(a.id, true, Input::Voice, NOW), Err(Error::NeedsTouch));
     allowed(yes(&mut b, a.id));
     assert_eq!(b.resolve(a.id, true, Input::Touch, NOW), Err(Error::NoQuestion));
     let a = q(sms(&mut b));
@@ -541,4 +543,19 @@ fn stop_button_also_stops_small_things() {
 
 fn agent_with(b: &mut B, tool: &str) -> Decision {
     b.submit(Actor::Agent, bare(tool, "x"), Facts { text: "x".into(), ..Default::default() }, NOW).unwrap()
+}
+
+#[test]
+fn a_serious_label_raises_a_small_press() {
+    let mut b = broker();
+    let mine = |text: &str| Facts { own: true, text: text.into(), ..Default::default() };
+    let mut press = |tool: &str, text: &str| b.submit(Actor::Agent, bare(tool, "7"), mine(text), NOW).unwrap();
+    assert!(matches!(press("window.press", "Далее"), Decision::Allowed { .. }));
+    for label in ["Удалить навсегда", "Konto löschen", "Сатып алу"] {
+        assert_eq!(q(press("window.press", label)).level, 2, "{label}");
+    }
+    assert_eq!(q(press("window.follow", "Отправить")).level, 2);
+    // Выше поднятое не опускается, а в других инструментах слова ничего не значат.
+    assert_eq!(q(press("window.press_serious", "Далее")).level, 2);
+    assert!(matches!(press("window.type", "удалить"), Decision::Allowed { .. }));
 }

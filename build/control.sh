@@ -18,6 +18,7 @@ for part in broker control trust search; do
 	rm -rf "${TOOL:?}/${part:?}/src"
 	cp -r "$part/Cargo.toml" "$part/Cargo.lock" "$part/src" "$TOOL/$part/"
 done
+install -D -m 0644 THIRD_PARTY_NOTICES "$ROOTFS/usr/share/licenses/agos/THIRD_PARTY_NOTICES"
 install -D -m 0644 voice/src/peer.rs "$TOOL/voice/src/peer.rs"
 install -D -m 0644 shell/src/apps.rs "$TOOL/shell/src/apps.rs"
 mkdir -p "$TOOL/shell/fonts"

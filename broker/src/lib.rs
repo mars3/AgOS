@@ -8,6 +8,7 @@
 //! - серверы инструментов: `report`, и они же готовят `Facts`;
 //! - экран доверия, то есть человек: всё остальное.
 
+pub mod commitment;
 pub mod registry;
 
 use registry::{Need, Tool};
@@ -106,7 +107,7 @@ pub struct Question {
     pub right: Option<Right>,
     pub level: u8,
     pub why: Why,
-    /// Голоса недостаточно: нужно касание на экране доверия.
+    /// Голоса недостаточно: нужна клавиша или касание на экране доверия. Так с уровня 2 (решение Марса, ADR 0045).
     pub touch_only: bool,
 }
 
@@ -210,6 +211,9 @@ pub struct Broker<J: Journal> {
     last_id: u64,
 }
 
+/// Инструменты, которые нажимают на кнопку или ссылку: в `Facts::text` у них надпись.
+const PRESSES: &[&str] = &["window.follow", "window.press"];
+
 /// Дольше одно «да» не живёт, даже если дело не кончилось.
 const TASK: u64 = 3600;
 const NO_CASE: &str = "Для этого нужно дело";
@@ -299,7 +303,7 @@ impl<J: Journal> Broker<J> {
             Check::Allow { level, grants } => self.allow(actor, &request, &facts, level, &grants, None),
             Check::Ask { level, why, grants } => {
                 let what = registry::find(&request.tool).map_or(String::new(), |t| t.what.into());
-                self.ask(Question { id: 0, actor, what, request, facts, right: None, level, why, touch_only: level >= 3 || why != Why::Change }, grants)
+                self.ask(Question { id: 0, actor, what, request, facts, right: None, level, why, touch_only: level >= 2 || why != Why::Change }, grants)
             }
         }
     }
@@ -546,7 +550,10 @@ impl<J: Journal> Broker<J> {
             // Если новая сцена снимает запрет текущей, ИИ получил бы больше, чем сейчас. Нужно «да».
             return Ok(if self.scenes.get(&self.scene).is_none_or(|old| old.is_subset(new)) { 0 } else { 1 });
         }
-        Ok(if f.touches_others && tool.level == 1 { 2 } else { tool.level })
+        // Надпись кнопки сообщил инструмент. «Удалить» и «Оплатить» ждут «да», даже если он назвал дело мелким (ADR 0045).
+        let serious = PRESSES.contains(&tool.name) && commitment::consequence(&f.text).is_some();
+        let level = if f.touches_others && tool.level == 1 { 2 } else { tool.level };
+        Ok(if serious { level.max(2) } else { level })
     }
 
     /// Запреты, которые не снимает ни право, ни «да» человека.
