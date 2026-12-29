@@ -49,7 +49,7 @@ def first_run() -> None:
 
 def open_app(vm: Machine, title: str, app: str) -> float:
     """Секунды от запуска до окна."""
-    out = vm.run(f"su -s /bin/sh agos /tmp/open {app} {app}", 200)[1]
+    out = vm.run(f"sh /tmp/open {app} {app}", 200)[1]
     said = " ".join(line for line in out.splitlines() if "SPEED" in line or "agos-speed" in line)
     print(f"{title}: {said}", flush=True)
     vm.run(f"pkill -f {APPS[app]}; sleep 3; pkill -9 -f {APPS[app]}; sleep 1")
@@ -66,7 +66,10 @@ def measure() -> list[str]:
         vm.keys(PASSWORD)
         vm.expect("Запускаю", 60)
         vm.login()
-        vm.ok("echo 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WAYLAND_DISPLAY=wayland-0; cd; exec /home/agos-speed open \"$@\"' > /tmp/open")
+        # Список окон программам человека закрыт (ADR 0039): замер смотрит со стороны экрана, от root,
+        # а саму программу запускает как человек, через обычный вход wayland-0.
+        vm.ok("""printf '%s\\n' 'app=$1; shift' 'export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=/run/user/1000/hypr/wayland' """
+              """'exec /home/agos-speed open $app su -s /bin/sh agos -c "cd; HOME=/home/agos WAYLAND_DISPLAY=wayland-0 exec $*"' > /tmp/open""")
         vm.run("for i in $(seq 60); do pidof agos-shell > /dev/null && break; sleep 1; done")
         # Человек нажал на браузер, как только увидел экран, а модель ещё читается.
         if (took := open_app(vm, "сразу после запуска", "agos-browser")) > EARLY:
