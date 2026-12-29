@@ -10,7 +10,7 @@ cp -r /src/peer /tmp/peer
 (cd /tmp/peer && cargo build --release --locked)
 (cd /tmp/peer/tpm && CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly go build -o /tmp/tpm-out/ \
 	github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-agent \
-	github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-keygen
+	github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-keygen)
 ls -l /tmp/peer/target/release/agos-link /tmp/tpm-out
 
 root=/tmp/root
