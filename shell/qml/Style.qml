@@ -43,7 +43,8 @@ Singleton {
     readonly property color accent: paint("accent")
     readonly property color accentHover: own("accent") ? Qt.lighter(accent, 1.1) : color("accent-hover")
     readonly property color onAccent: !own("accent") ? color("on-accent") : accent.r * 0.3 + accent.g * 0.6 + accent.b * 0.1 > 0.45 ? "#14120c" : "#ffffff"
-    readonly property color danger: color("danger")
+    // Светлый фон: обычный красный на нём не читается.
+    readonly property color danger: bg.r * 0.3 + bg.g * 0.6 + bg.b * 0.1 > 0.45 ? Qt.darker(color("danger"), 1.9) : color("danger")
     readonly property color selection: fade(accent, 0.35)
     readonly property color glassTop: veil(glassTopAlpha)
     readonly property color glassBottom: veil(glassTopAlpha * 0.46)

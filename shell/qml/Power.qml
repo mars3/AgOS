@@ -8,14 +8,17 @@ Card {
 
     Words { visible: !!card.ask; text: card.ask === "off" ? "Выключить компьютер?" : "Перезагрузить компьютер?"; font.weight: Font.DemiBold }
     Small { visible: !!card.ask; Layout.fillWidth: true; text: "Чтобы вернуться в Windows, выньте флешку, когда экран погаснет." }
-    RowLayout {
+    // Крупный шрифт не помещается в строку: кнопки переносятся.
+    Flow {
+        Layout.fillWidth: true
         spacing: 8
         visible: !card.ask
         Press { label: "Заблокировать"; onAct: Core.send("home", "lock") }
         Press { label: "Выключить"; onAct: Core.send("home", "power", "off") }
         Press { label: "Перезагрузить"; onAct: Core.send("home", "power", "reboot") }
     }
-    RowLayout {
+    Flow {
+        Layout.fillWidth: true
         spacing: 8
         visible: !!card.ask
         Press { look: "danger"; label: card.ask === "off" ? "Выключить" : "Перезагрузить"; onAct: Core.send("home", "do", card.ask) }
