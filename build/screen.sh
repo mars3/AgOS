@@ -11,7 +11,7 @@ BUILT=${BUILT:-$TOOL/shell/target/release}
 install -D -m 0755 "$BUILT/agos-shell" "$ROOTFS/usr/bin/agos-shell"
 install -D -m 0644 -t "$ROOTFS/usr/share/agos/shell" shell/qml/*.qml
 install -D -m 0755 build/files/agos-session "$ROOTFS/usr/sbin/agos-session"
-install -D -m 0755 -t "$ROOTFS/usr/libexec" build/files/agos-desktop build/files/agos-screen "$BUILT/agos-run"
+install -D -m 0755 -t "$ROOTFS/usr/libexec" build/files/agos-desktop build/files/agos-screen build/files/agos-lock "$BUILT/agos-run"
 install -D -m 0644 -t "$ROOTFS/etc/agos/hypr" build/files/hypr/*
 install -D -m 0644 -t "$ROOTFS/etc/agos/labwc" build/files/labwc/*
 # Общий стиль: его читают экран, браузер и файловый менеджер.
