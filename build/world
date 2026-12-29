@@ -49,3 +49,4 @@ curl
 foot
 git
 onnxruntime
+systemd-efistub

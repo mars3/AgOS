@@ -82,7 +82,11 @@ run:
 
 # Настоящие службы прав в оверлее без QEMU и приёмочные сценарии словами (ADR 0049).
 # Секунды вместо часа. Нужны root и Rust с целью x86_64-unknown-linux-musl.
-.PHONY: overlay-check
+.PHONY: uki-check overlay-check
+# UKI грузится через systemd-boot (ADR 0050). Нужны root, /dev/kvm и сеть.
+uki-check:
+	tests/uki_boot.sh
+
 overlay-check:
 	python3 tests/overlay_check.py
 
