@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-# Скачивает модели ИИ, которые выбрал человек. Сам ничего не качает.
+# Скачивает модели ИИ, которые выбрал человек. Сам качает снова только ту, что жила в памяти до выключения.
 
 name="Модели ИИ"
 supervisor=supervise-daemon
@@ -14,4 +14,8 @@ depend() {
 
 start_pre() {
 	checkpath -d -m 0755 /run/agos
+	# Модель, которой нет места на диске, живёт в памяти. Пустая папка памяти не занимает.
+	mkdir -p /run/agos-models
+	mountpoint -q /run/agos-models || mount -t tmpfs -o nosuid,nodev,noexec,mode=0755,size=40% agos-models /run/agos-models
+	chown agos-models:agos-models /run/agos-models
 }

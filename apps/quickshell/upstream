@@ -1,0 +1,6 @@
+# Рисует экран AgOS, см. docs/adr/0039-hyprland-quickshell.md. Quickshell 0.3.2, в Alpine 3.25 его нет.
+QUICKSHELL_URL=https://github.com/quickshell-mirror/quickshell.git
+QUICKSHELL_COMMIT=4f508be500dea6e5732cc3d50382a0048b17e7b1
+# Разбор слов командной строки, одни заголовки. CLI11 2.7.2, в Alpine 3.25 его тоже нет.
+CLI11_URL=https://github.com/CLIUtils/CLI11.git
+CLI11_COMMIT=cbd58a3696887b34c70949aef21a71735a0c2ad5

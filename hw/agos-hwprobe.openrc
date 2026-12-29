@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# Ступень железа (ADR 0045): пишется до служб ИИ и экрана.
+
+name="Проверка железа"
+
+depend() {
+	need localmount
+	# Видеокарту видно и без её драйвера, но udev к этому времени уже разобрал устройства.
+	after udev-settle
+}
+
+start() {
+	ebegin "Смотрю, что умеет компьютер"
+	/usr/libexec/agos-hwprobe
+	eend $?
+}

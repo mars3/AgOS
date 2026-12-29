@@ -16,9 +16,9 @@ done
 
 # Состояние службы networkmanager не годится: без сети OpenRC считает её
 # неактивной, и ноутбук без Wi‑Fi не отметил бы ни одной загрузки.
-# Домашний экран ищется целой строкой: верхняя полоса — тоже agos-shell.
+# Экран ищется целой строкой: `agos-shell home` и другие просьбы живут долю секунды.
 works() {
-	pgrep -x -f /usr/bin/agos-shell > /dev/null && pidof labwc > /dev/null && pidof NetworkManager > /dev/null
+	pgrep -x -f /usr/bin/agos-shell > /dev/null && pidof Hyprland labwc > /dev/null && pidof NetworkManager > /dev/null
 }
 
 # Видно и на экране выключения, и в журнале ядра.
@@ -40,7 +40,9 @@ else
 	done
 fi
 
-part=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
+/usr/libexec/agos-gpu ok
+
+part=$(readlink -f "/sys/dev/block/$(cat /run/agos-system)")
 if set_tries "$(disk_of "${part##*/}")" "$slot" +1; then
 	touch /run/agos-boot-ok
 	logger -t agos-health "копия $slot: загрузка удачная"

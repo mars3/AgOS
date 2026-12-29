@@ -14,8 +14,9 @@ with_libs() {
 
 list() {
 	# Экран и рисование: нужны всем.
-	with_libs /usr/bin/labwc /usr/bin/agos-shell /usr/bin/bwrap /usr/bin/dbus-daemon /usr/bin/dbus-send /usr/libexec/agos-a11y
+	with_libs /usr/bin/Hyprland /usr/bin/quickshell /usr/bin/agos-shell /usr/bin/bwrap /usr/bin/dbus-daemon /usr/bin/dbus-send /usr/libexec/agos-a11y
 	with_libs /usr/lib/libEGL_mesa.so.0 /usr/lib/libgallium*.so /usr/lib/libvulkan_*.so
+	with_libs $(find /usr/lib/qt6/qml/QtQuick /usr/lib/qt6/qml/Quickshell /usr/lib/qt6/plugins/platforms /usr/lib/qt6/plugins/wayland* -name "*.so")
 	find /usr/share/fonts /usr/share/icu -type f
 	echo "нужно 1500"
 	with_libs /usr/lib/firefox-esr/libxul.so /usr/lib/libsoftokn3.so /usr/lib/libfreeblpriv3.so /usr/lib/libnssckbi.so

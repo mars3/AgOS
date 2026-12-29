@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Терминал
+Comment=Команды и полный доступ к системе
+Exec=/usr/bin/agos-terminal
+StartupWMClass=agos-terminal
+X-AgOS-Icon=terminal
+X-AgOS-Order=60
+Keywords=консоль;командная строка;терминал root;shell;bash;

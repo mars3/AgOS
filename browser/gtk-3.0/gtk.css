@@ -16,7 +16,7 @@
 @define-color agos_on_accent #1a1408;
 
 /* :backdrop — то же окно, когда выбрано другое: вид не меняется. */
-* { font-family: "Inter"; font-size: 14px; }
+* { font-family: "Exo 2"; font-size: 14px; }
 window, dialog, .background,
 window:backdrop, dialog:backdrop, .background:backdrop { background: @agos_bg; color: @agos_text; }
 headerbar, .titlebar, actionbar > revealer > box, toolbar, .sidebar, placessidebar list, .path-bar-box,

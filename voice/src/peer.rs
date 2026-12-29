@@ -55,9 +55,14 @@ pub fn leave_network() -> Result<()> {
 
 /// Навсегда становится обычным пользователем.
 pub fn become_user(user: User) -> Result<()> {
-    // SAFETY: простые системные вызовы. Порядок важен: группы раньше uid.
+    become_member(user, &[])
+}
+
+/// То же, но с дополнительными группами: например, `video` для видеокарты.
+pub fn become_member(user: User, groups: &[u32]) -> Result<()> {
+    // SAFETY: простые системные вызовы, список групп живёт весь вызов. Порядок важен: группы раньше uid.
     unsafe {
-        check(libc::setgroups(0, std::ptr::null()))?;
+        check(libc::setgroups(groups.len() as _, groups.as_ptr()))?;
         check(libc::setresgid(user.gid, user.gid, user.gid))?;
         check(libc::setresuid(user.uid, user.uid, user.uid))?;
         check(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))

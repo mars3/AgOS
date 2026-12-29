@@ -51,26 +51,22 @@ fn answer(mut s: &UnixStream, ring: &impl Fn(Ring) -> bool) -> std::io::Result<(
 }
 
 fn act(parts: &[&str], ring: &impl Fn(Ring) -> bool) -> Result<String, String> {
-    let nothing = || "Открытых приложений нет".to_string();
-    let open = || windows::list().into_iter().filter(|w| w.app != windows::HOME).collect::<Vec<_>>();
     match parts {
         ["open", id] => launch(id, None),
         ["open", id, what] => launch(id, Some(what)),
         ["close", app] => {
-            let ours: Vec<_> = open().into_iter().filter(|w| w.app == *app).collect();
+            let known = apps::load().into_iter().find(|a| a.window == *app);
+            let ours: Vec<_> = windows::list().into_iter().filter(|w| w.app == *app || known.as_ref().is_some_and(|a| a.owns(&w.app))).collect();
             // Окно только просят закрыться: спросить о несохранённом программа успеет.
             let closed = ours.iter().filter(|w| windows::close(|o| o.id == w.id)).count();
             if closed > 0 { Ok(String::new()) } else { Err("Это приложение и так закрыто".into()) }
         }
-        ["show", "home"] if windows::show(|w| w.app == windows::HOME) => Ok("Домашний экран".into()),
+        ["show", "home"] if windows::home() => Ok("Домашний экран".into()),
         ["show", "next"] => {
-            let all = open();
-            let next = all.iter().position(|w| w.active).map_or(0, |i| (i + 1) % all.len());
-            let next = all.get(next).ok_or_else(nothing)?;
-            windows::show(|w| w.id == next.id);
+            let next = windows::next(false).ok_or("Открытых приложений нет")?;
             Ok(format!("Окно «{}»", next.title.replace(['\t', '\n', '\r'], " ")))
         }
-        ["active"] => Ok(open().into_iter().find(|w| w.active).map_or(String::new(), |w| w.app)),
+        ["active"] => Ok(windows::front().map_or(String::new(), |w| w.app)),
         ["find", said] => hands::find(said),
         ["press", id] => hands::press(id),
         ["focus", id] => hands::focus(id),
@@ -88,9 +84,16 @@ fn act(parts: &[&str], ring: &impl Fn(Ring) -> bool) -> Result<String, String> {
     }
 }
 
+/// Ещё одно окно, даже если такое уже открыто: терминалов нужно несколько.
+pub fn another(id: &str) -> bool {
+    let Some(app) = apps::load().into_iter().find(|a| a.id == id) else { return false };
+    std::thread::spawn(move || apps::run(&app, None));
+    true
+}
+
 pub fn launch(id: &str, what: Option<&str>) -> Result<String, String> {
     let app = apps::load().into_iter().find(|a| a.id == id).ok_or("Такого приложения нет")?;
-    let show = || windows::show(|w| w.app == app.window);
+    let show = || windows::show(|w| app.owns(&w.app));
     let already = show();
     if already && what.is_none() {
         return Ok(String::new());

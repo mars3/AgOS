@@ -78,7 +78,19 @@ jobs:
         with:
           path: .packages/magpie-${{ steps.cloud.outputs.id }}
           key: magpie-${{ steps.cloud.outputs.id }}
+      - id: qs
+        run: echo "id=$(apps/quickshell/fetch.sh --id)-$(awk '$1 == "qt6-qtdeclarative" { print $2 }' packages.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: quickshell
+        with:
+          path: .packages/quickshell-${{ steps.qs.outputs.id }}
+          key: quickshell-${{ steps.qs.outputs.id }}
       - run: sudo make m2-check
+      - if: steps.quickshell.outputs.cache-hit != 'true' && !cancelled()
+        uses: actions/cache/save@v5
+        with:
+          path: .packages/quickshell-${{ steps.qs.outputs.id }}
+          key: quickshell-${{ steps.qs.outputs.id }}
       - if: steps.office.outputs.cache-hit != 'true' && !cancelled()
         uses: actions/cache/save@v5
         with:
@@ -96,7 +108,7 @@ jobs:
         run: |
           sudo cat build/out/console.log || true
           pip install -q pillow
-          for name in password listening screen answer files opened agents code panel browser search player office safe trust trust-volume voice scrolled alarm press; do
+          for name in password listening screen answer files opened agents code panel browser search player office safe trust trust-volume voice scrolled alarm press terminal programs galculator; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
       - run: rustup target add x86_64-unknown-linux-musl && make speed-tool

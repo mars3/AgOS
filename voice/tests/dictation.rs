@@ -56,8 +56,15 @@ impl Bench {
     fn fake_stt(&self, reply: Reply) -> thread::JoinHandle<(Lang, usize)> {
         let listener = UnixListener::bind(self.path("stt.sock")).unwrap();
         thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
-            let (lang, pcm) = wire::read_request(&mut s).unwrap();
+            // Первой приходит пустая просьба: прочитать модель заранее.
+            let (mut s, lang, pcm) = loop {
+                let (mut s, _) = listener.accept().unwrap();
+                let (lang, pcm) = wire::read_request(&mut s).unwrap();
+                if !pcm.is_empty() {
+                    break (s, lang, pcm);
+                }
+                wire::send_reply(&mut s, &Reply::Empty).unwrap();
+            };
             wire::send_reply(&mut s, &reply).unwrap();
             (lang, pcm.len())
         })

@@ -1,0 +1,38 @@
+name: Программы Linux
+
+on:
+  push:
+    # Ветка здесь, пока у неё нет PR: PR запускает сборку образа, а её Марс попросил подождать (2026-12-26).
+    branches: [main, claude/project-thread-uakuqd]
+  pull_request:
+    paths:
+      - programs/**
+      - image/init
+      - build/programs.sh
+      - build/repositories
+      - cloud/code/foot.ini
+      - tests/program_*
+      - .github/workflows/program.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: program-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: make program-check
+      # Снимки в журнале: base64 -d вернёт картинку.
+      - if: always()
+        run: |
+          cd .build/program/shots
+          for f in *.png; do echo "SHOT $f $(base64 -w 0 "$f")"; done

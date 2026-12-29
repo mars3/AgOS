@@ -1,7 +1,7 @@
 # AgOS, этап 1. Закрыты вехи M0–M4.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m2-check m3-check speed-check build-check shell-check voice-check tts-check ai-check browser-check openers-check office-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: key-check memory-check m0-check m2-check m3-check speed-check build-check shell-check screen-check voice-check tts-check ai-check browser-check openers-check office-check program-check cloud-check gpu-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
@@ -23,6 +23,15 @@ speed-check: tests/speed/target/x86_64-unknown-linux-musl/release/agos-speed
 .PHONY: speed-tool
 speed-tool tests/speed/target/x86_64-unknown-linux-musl/release/agos-speed:
 	cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path tests/speed/Cargo.toml
+
+# Ступени железа, выгрузка модели в простое, earlyoom и zram (ADR 0045). Нужны Docker и sudo.
+# У раздела данных ровно один ключ (ADR 0046). Нужен cryptsetup.
+key-check:
+	tests/key_check.sh
+
+memory-check:
+	tests/hwprobe_check.sh
+	tests/memory_alpine.sh
 
 # Диктовка под Alpine вместе с настоящей моделью. Нужен Docker.
 voice-check:
@@ -49,6 +58,10 @@ openers-check:
 office-check:
 	tests/office_alpine.sh
 
+# Слой программ, установка и терминал под Alpine (ADR 0037). Нужны Docker и интернет.
+program-check:
+	tests/program_alpine.sh
+
 # Внешние ИИ под Alpine: ключи, границы сети, журнал. Нужны Docker и интернет.
 cloud-check:
 	tests/cloud_alpine.sh
@@ -56,6 +69,10 @@ cloud-check:
 # Настоящие Claude Code и Codex в песочнице под Alpine. Нужны Docker и интернет.
 code-check:
 	tests/code_alpine.sh
+
+# Закрытый драйвер NVIDIA под Alpine, без видеокарты. Нужны Docker и интернет.
+gpu-check:
+	tests/gpu_alpine.sh
 
 image:
 	build/image.sh
@@ -70,6 +87,10 @@ clean:
 
 shell-check:
 	cd shell && cargo test --locked
+
+# Экран на настоящем Hyprland под Alpine: клавиши, окна, границы программ. Нужны Docker, root и vkms.
+screen-check:
+	tests/shell_alpine.sh
 
 lock-check:
 	python3 build/packages.py covers

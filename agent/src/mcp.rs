@@ -36,7 +36,9 @@ fn name(client: &Value) -> String {
 
 fn tools() -> Vec<Value> {
     let reads = |f: &Value| matches!(f["name"].as_str(), Some("system_info" | "network_status"));
-    outside::functions().iter().map(|t| &t["function"]).map(|f| json!({"name": f["name"], "description": f["description"], "inputSchema": f["parameters"], "annotations": {"readOnlyHint": reads(f), "openWorldHint": false}})).collect()
+    // Окно «Программы» ставит и удаляет через этот же вход. Подключённым агентам этих двух функций не дают.
+    let programs = skills::named(&["install_program".into(), "remove_program".into()], &[]);
+    outside::functions().iter().chain(&programs).map(|t| &t["function"]).map(|f| json!({"name": f["name"], "description": f["description"], "inputSchema": f["parameters"], "annotations": {"readOnlyHint": reads(f), "openWorldHint": false}})).collect()
 }
 
 /// Одно действие. `None`: такого инструмента нет.

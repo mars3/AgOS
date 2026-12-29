@@ -116,32 +116,16 @@ rm -f "$ROOTFS/etc/machine-id" "$ROOTFS/var/lib/dbus/machine-id"
 
 cat > "$ROOTFS/etc/motd" <<'EOF'
 AgOS, пробная версия. Экран: Ctrl+Alt+F1. Выключить: poweroff
+Вернуть заводскую систему, если сломалась: agos-program reset
 EOF
 
 echo "agos: экран"
 build/shell.sh
-install -m 0755 "$TOOL/shell/target/release/agos-shell" "$ROOTFS/usr/bin/agos-shell"
-install -D -m 0755 build/files/agos-session "$ROOTFS/usr/sbin/agos-session"
-install -D -m 0755 build/files/agos-desktop "$ROOTFS/usr/libexec/agos-desktop"
-install -D -m 0644 -t "$ROOTFS/etc/agos/labwc" build/files/labwc/*
-# Общий стиль: его читают экран, браузер и файловый менеджер.
-install -D -m 0644 -t "$ROOTFS/usr/share/agos/style" style/agos.css
-install -D -m 0644 -t "$ROOTFS/usr/share/agos/style/icons" style/icons/*.svg
-# Без единого шрифта в системе labwc не запускается.
-install -D -m 0644 -t "$ROOTFS/usr/share/fonts/inter" shell/fonts/*.ttf
-install -D -m 0644 shell/fonts/Inter-LICENSE.txt "$ROOTFS/usr/share/licenses/inter/LICENSE.txt"
+build/quickshell.sh
 sed -i 's|^tty1::respawn:.*|tty1::respawn:/usr/sbin/agos-session|' "$ROOTFS/etc/inittab"
 grep -q agos-session "$ROOTFS/etc/inittab" || die "в inittab нет tty1"
-chroot "$ROOTFS" /usr/sbin/adduser -D -u 1000 agos
-for group in seat video input; do
-	chroot "$ROOTFS" /usr/sbin/addgroup agos "$group"
-done
-mkdir -p "$ROOTFS/etc/doas.d" "$ROOTFS/etc/NetworkManager/conf.d"
-cat > "$ROOTFS/etc/doas.d/agos.conf" <<'EOF'
-permit nopass agos as root cmd /sbin/poweroff args
-permit nopass agos as root cmd /sbin/reboot args
-EOF
-chmod 0600 "$ROOTFS/etc/doas.d/agos.conf"
+build/screen.sh
+mkdir -p "$ROOTFS/etc/NetworkManager/conf.d"
 # Один человек, один сеанс: polkit пока не нужен.
 cat > "$ROOTFS/etc/NetworkManager/conf.d/agos.conf" <<'EOF'
 [main]
@@ -158,6 +142,9 @@ build/filemanager.sh
 build/browser.sh
 build/openers.sh
 build/office.sh
+build/programs.sh
+build/gpu.sh
+build/memory.sh
 
 echo "agos: что читать в память заранее"
 chroot "$ROOTFS" /bin/sh < build/files/agos-warm-list > "$ROOTFS/usr/share/agos/warm"
@@ -187,6 +174,10 @@ add_svc boot bootmisc
 add_svc boot syslog
 add_svc boot agos-protect-disks
 add_svc boot agos-sound
+add_svc boot agos-gpu
+add_svc boot agos-hwprobe
+add_svc boot agos-memory
+add_svc default agos-oom
 add_svc default dbus
 add_svc default networkmanager
 add_svc default seatd
@@ -196,6 +187,7 @@ add_svc default agos-tts
 add_svc default agos-llm
 add_svc default agos-models
 add_svc default agos-journal
+add_svc default agos-root
 add_svc default agos-broker
 add_svc default agos-keys
 add_svc default agos-search
@@ -302,6 +294,11 @@ echo "agos: модели"
 models_img="$WORK/models.img"
 truncate -s $((MODELS_SECTORS * 512)) "$models_img"
 tool_sh "mkfs.vfat -F 32 -n MODELS /work/models.img && cd /work/models && mcopy -s -i /work/models.img * ::/"
+
+# Номер сборки: на нём держится слой программ (ADR 0037). Другое содержимое, другой номер.
+(cd "$ROOTFS" && find . -path ./boot -prune -o \( -type f -o -type l \) -printf '%p %m %s %l\n' | LC_ALL=C sort &&
+	find . -path ./boot -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 cat) | sha256sum | cut -c 1-16 > "$WORK/build-id"
+install -m 0644 "$WORK/build-id" "$ROOTFS/usr/share/agos/build-id"
 
 echo "agos: копия системы"
 # Одно время у всех файлов: содержимое образа не зависит от минуты сборки.

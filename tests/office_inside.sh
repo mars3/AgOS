@@ -2,8 +2,8 @@
 # Библиотеки те же, что в образе: недостающая найдётся здесь.
 apk add --no-cache -q $(grep -vE '^(linux-lts|sof-firmware|llama|whisper|systemd-boot|firefox)' /repo/build/world) \
 	grim wtype wlrctl python3 procps-ng nodejs util-linux-misc py3-lxml zip
-mkdir -p /usr/share/fonts/inter
-cp /repo/shell/fonts/*.ttf /usr/share/fonts/inter/; fc-cache
+mkdir -p /usr/share/fonts/exo2
+cp /repo/shell/fonts/*.ttf /usr/share/fonts/exo2/; fc-cache
 /repo/apps/install.sh /
 /repo/apps/genoffice/install "$(ls -d /repo/.packages/genoffice-*)" /out/electron /
 for file in agos-office resources/native/xlsx-sidecar; do

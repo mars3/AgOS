@@ -33,12 +33,12 @@ const ACCENT: Color = rgb(0xF5CB96);
 const ACCENT_HOVER: Color = rgb(0xFFD9A8);
 const ON_ACCENT: Color = rgb(0x1A1408);
 
-const fn inter(weight: font::Weight) -> Font {
-    Font { family: font::Family::Name("Inter"), weight, stretch: font::Stretch::Normal, style: font::Style::Normal }
+const fn exo2(weight: font::Weight) -> Font {
+    Font { family: font::Family::Name("Exo 2"), weight, stretch: font::Stretch::Normal, style: font::Style::Normal }
 }
-const REGULAR: Font = inter(font::Weight::Normal);
-const MEDIUM: Font = inter(font::Weight::Medium);
-const BOLD: Font = inter(font::Weight::Semibold);
+const REGULAR: Font = exo2(font::Weight::Normal);
+const MEDIUM: Font = exo2(font::Weight::Medium);
+const BOLD: Font = exo2(font::Weight::Semibold);
 
 #[to_layer_message(multi)]
 #[derive(Debug, Clone)]
@@ -197,9 +197,9 @@ fn main() {
         .settings(Settings {
             id: Some("agos-trust".into()),
             fonts: vec![
-                include_bytes!("../../shell/fonts/Inter-Regular.ttf").as_slice().into(),
-                include_bytes!("../../shell/fonts/Inter-Medium.ttf").as_slice().into(),
-                include_bytes!("../../shell/fonts/Inter-SemiBold.ttf").as_slice().into(),
+                include_bytes!("../../shell/fonts/Exo2-Regular.ttf").as_slice().into(),
+                include_bytes!("../../shell/fonts/Exo2-Medium.ttf").as_slice().into(),
+                include_bytes!("../../shell/fonts/Exo2-SemiBold.ttf").as_slice().into(),
             ],
             default_font: REGULAR,
             layer_settings: LayerShellSettings { start_mode: StartMode::Background, ..LayerShellSettings::default() },

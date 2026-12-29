@@ -1,6 +1,6 @@
 [org.xfce.mousepad.preferences.view]
 color-scheme='agos'
-font-name='Inter 12'
+font-name='Exo 2 12'
 use-default-monospace-font=false
 word-wrap=true
 tab-width=4

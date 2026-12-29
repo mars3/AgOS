@@ -21,6 +21,26 @@ pub struct Net {
     pub cable: bool,
     pub address: String,
     pub wifi: Vec<Wifi>,
+    /// Что не так с адаптером, словами службы agos-wifi.
+    pub trouble: Option<Trouble>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trouble {
+    /// Wi-Fi выключен клавишей или настройкой: включается кнопкой.
+    pub off: bool,
+    pub text: String,
+}
+
+/// Строка /run/agos/wifi: слово состояния и текст для человека (ADR 0041). Файла может не быть.
+fn trouble(told: &str) -> Option<Trouble> {
+    let (word, text) = told.trim().split_once(' ')?;
+    (word != "ok").then(|| Trouble { off: word == "off", text: text.trim().into() })
+}
+
+/// Включает Wi-Fi после клавиши с самолётиком: NetworkManager помнит её и после перезагрузки.
+pub fn enable() -> bool {
+    nmcli(&["radio", "wifi", "on"]).is_some()
 }
 
 /// Поля nmcli -t разделены двоеточием, двоеточие внутри поля экранировано.
@@ -73,7 +93,7 @@ fn nmcli(args: &[&str]) -> Option<String> {
 impl Net {
     pub fn load() -> Net {
         let Some(devices) = nmcli(&["-t", "-f", "DEVICE,TYPE,STATE", "device"]) else { return Net::default() };
-        let mut net = Net { ready: true, ..Net::default() };
+        let mut net = Net { ready: true, trouble: trouble(&std::fs::read_to_string("/run/agos/wifi").unwrap_or_default()), ..Net::default() };
         let mut online = None;
         for f in devices.lines().map(fields) {
             let [dev, kind, state] = &f[..] else { continue };
@@ -156,6 +176,14 @@ mod tests {
         let names: Vec<_> = n.iter().map(|w| (w.ssid.as_str(), w.signal, w.active, w.locked)).collect();
         assert_eq!(names, [("Дом", 60, true, true), ("Кафе", 50, false, false), ("Сосед", 90, false, true), ("Офис", 30, false, true)]);
         assert!(n[3].enterprise);
+    }
+
+    #[test]
+    fn adapter_trouble() {
+        assert_eq!(trouble("ok\n"), None);
+        assert_eq!(trouble(""), None);
+        assert_eq!(trouble("off Wi‑Fi выключен.\n"), Some(Trouble { off: true, text: "Wi‑Fi выключен.".into() }));
+        assert!(!trouble("lost Адаптер отпал").unwrap().off);
     }
 
     #[test]

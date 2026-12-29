@@ -208,8 +208,11 @@ def mounts(vm: Machine) -> dict[str, list[str]]:
 
 def check_layout(vm: Machine, system: str) -> None:
     at = mounts(vm)
-    assert at["/"][0] == system and at["/"][2] == "squashfs", f"корень: {at['/']}"
-    assert "ro" in at["/"][3].split(","), f"корень открыт на запись: {at['/']}"
+    assert at["/"][2] == "overlay" and "lowerdir=/run/agos-base," in at["/"][3], f"корень: {at['/']}"
+    base = at["/run/agos-base"]
+    assert base[0] == system and base[2] == "squashfs" and "ro" in base[3].split(","), f"копия системы: {base}"
+    disk = system.rsplit("/", 1)[1]
+    assert vm.ok("cat /run/agos-system") == vm.ok(f"cat /sys/class/block/{disk}/dev"), "номер раздела системы не тот"
     assert at["/etc"][2] == "overlay", f"/etc: {at['/etc']}"
     assert at["/tmp"][2] == "tmpfs", f"/tmp: {at['/tmp']}"
     for point, volume in (("/var", "@var"), ("/home", "@home"), ("/var/agos/models", "@models")):
@@ -311,17 +314,22 @@ def dictation(vm: Machine) -> None:
 
 
 def desktop(vm: Machine) -> None:
-    """Полоса на месте, список окон композитор отдаёт, домашний экран не закрыть."""
+    """Экран на месте, домашний экран не закрыть, полный вход в композитор программам закрыт (ADR 0039)."""
     seat = "su -s /bin/sh agos -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 agos-shell {}'"
-    vm.ok("pgrep -f '^/usr/bin/agos-shell bar'")
+    vm.ok("pidof Hyprland quickshell")
     screen = vm.ok("pgrep -x -f /usr/bin/agos-shell")
     vm.ok(seat.format("home"))
     vm.monitor("sendkey alt-f4")
     vm.monitor("sendkey meta_l")
     time.sleep(2)
     assert vm.ok("pgrep -x -f /usr/bin/agos-shell") == screen, "Alt+F4 закрыл домашний экран"
-    # Упавшая полоса возвращается сама.
-    vm.ok("pkill -f '^/usr/bin/agos-shell bar'; sleep 4; pgrep -f '^/usr/bin/agos-shell bar'")
+    # Упавший экран возвращается сам.
+    vm.ok("pkill -x quickshell; sleep 5; pidof quickshell")
+    vm.refused("su -s /bin/sh agos -c 'ls /run/user/1000/hypr/'")
+    vm.refused("su -s /bin/sh agos -c 'mv /run/user/1000/hypr /run/user/1000/other'")
+    # Клавиатура и seatd открыты только экрану.
+    vm.refused("su -s /bin/sh agos -c 'cat /dev/input/event0 & sleep 1; kill $!'")
+    assert vm.ok("stat -c %G /run/seatd.sock").split()[-1] == "agos-desk", "seatd открыт программам"
 
 
 def assistant(vm: Machine) -> None:
@@ -432,7 +440,7 @@ def file_manager(vm: Machine) -> None:
     """Файлы человека на разделе данных, удаление кладёт в корзину и отменяется."""
     # Русские имена папок по последовательной консоли не набираем, берём их из настроек.
     vm.ok("echo 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos; cd; "
-          "export WAYLAND_DISPLAY=$(cd $XDG_RUNTIME_DIR && ls -d wayland-? | head -n 1)' > /tmp/env")
+          "export WAYLAND_DISPLAY=wayland-0' > /tmp/env")
     vm.ok("echo '. /tmp/env; agos-files \"$@\" > /run/user/1000/files.log 2>&1' > /tmp/files")
     vm.run("(su -s /bin/sh agos /tmp/files &)")
     time.sleep(20)
@@ -531,11 +539,9 @@ def agents(vm: Machine) -> None:
     vm.refused("find /home /var /tmp /run -type f -name '*core*' -mmin -2 | grep .")
     vm.monitor("sendkey meta_l-ctrl-x")
     time.sleep(6)
-    vm.ok("pgrep -f 'agos-shell agents'")
     vm.monitor("screendump /work/panel.ppm")
     vm.monitor("sendkey meta_l-ctrl-x")
     time.sleep(3)
-    vm.refused("pgrep -f '^agos-shell agents'")
     vm.refused("pidof arecord")
 
 
@@ -786,6 +792,22 @@ def hands(vm: Machine) -> None:
     vm.refused("su -s /bin/sh agos -c agos-log | grep -i плиту")
 
 
+def programs(vm: Machine) -> None:
+    """Программа Linux ставится в систему, терминал открывается, root только с паролем (ADR 0037)."""
+    seat = "su -s /bin/sh agos -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 HOME=/home/agos {}'"
+    print(vm.ok("agos-program add galculator"))
+    vm.ok("test -x /usr/bin/galculator")
+    vm.refused("test -e /run/agos-base/usr/bin/galculator")
+    vm.refused("su -s /bin/sh agos -c 'doas -n id'")
+    vm.ok("grep '^agos:[$]6' /etc/shadow")
+    for command, window in (("agos-terminal", "foot"), ("agos-programs", "agos-programs"), ("galculator", "galculator")):
+        vm.ok(seat.format(f"{command} > /run/user/1000/{command}.log 2>&1 &"))
+        time.sleep(8)
+        vm.ok(f"pidof {window}")
+        vm.monitor(f"screendump /work/{command.removeprefix('agos-')}.ppm")
+        vm.ok(f"pkill -x {window}")
+
+
 def first_run() -> None:
     with Machine("первый запуск, копия A") as vm:
         vm.expect("Новый пароль:", 120)
@@ -801,9 +823,9 @@ def first_run() -> None:
         vm.expect("incorrect", 20)
         vm.login()
         check_layout(vm, "/dev/sda2")
-        for path in ("/usr/x", "/bin/x", "/root/x", "/x"):
-            vm.refused(f"touch {path}")
-        vm.refused("dd if=/dev/zero of=/usr/bin/agos-shell bs=1 count=1 conv=notrunc")
+        for path in ("/usr/x", "/bin/x", "/x"):
+            vm.refused(f"touch /run/agos-base{path}")
+            vm.refused(f"su -s /bin/sh agos -c 'touch {path}'")
 
         luks = vm.ok("cryptsetup luksDump /dev/sda5")
         assert "Version:       \t2" in luks and "argon2id" in luks and "aes-xts-plain64" in luks, luks
@@ -837,8 +859,10 @@ def first_run() -> None:
         openers(vm)
         speech(vm)
         hands(vm)
+        programs(vm)
         assert "crashed" not in vm.run("rc-status --crashed")[1], "служба упала"
-        vm.ok("pidof agos-shell labwc")
+        vm.ok("pidof agos-shell quickshell")
+        vm.ok("pidof Hyprland")
         vm.refused("test -e /run/user/1000/no-gpu")
         boot_ok(vm)
         vm.poweroff()
@@ -885,6 +909,7 @@ def second_slot() -> None:
         check_layout(vm, "/dev/sda3")
         for path in ("/home/agos/note", "/var/agos/note", "/etc/agos/note"):
             assert vm.ok(f"cat {path}") == MARKER + "\n", f"{path} потерян"
+        vm.ok("agos-program list | grep '^galculator'; test -x /usr/bin/galculator")
         boot_ok(vm)
         kept = vm.ok("agos-log проверить; agos-log | wc -l")
         assert "журнал цел" in kept and int(kept.split()[-1]) > 5, f"журнал не пережил перезагрузку: {kept}"

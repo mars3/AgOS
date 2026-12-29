@@ -8,7 +8,7 @@
 - OQ-2. В пакете только `systemd-bootx64.efi`, stub для UKI нет. Образ M1 грузит vmlinuz и initramfs. Нужен ли UKI другим путём — вопрос M3, не дыра в фактах.
 - OQ-4. Прототип 0.3 не используется. Так решил человек. Оболочка M5 пишется заново (ADR 0010).
 - OQ-5. В `linux-lts` 7.3.11-r0 и squashfs, и erofs собраны модулями. Формат слота по-прежнему squashfs, замера нет (ADR 0003).
-- OQ-6. Имена пакетов Mesa 26.3.2-r0: `mesa`, `mesa-dri-gallium` (в нём `iris_dri.so`, `radeonsi_dri.so`, `nouveau_dri.so`, `virtio_gpu_dri.so`), `mesa-vulkan-intel`, `mesa-vulkan-ati`, `mesa-vulkan-nouveau`, `mesa-vulkan-swrast`, `mesa-vulkan-virtio`. NVIDIA проприетарно не цель этапа 1. В образе M1 этих пакетов нет: консоли они не нужны.
+- OQ-6. Имена пакетов Mesa 26.3.2-r0: `mesa`, `mesa-dri-gallium` (в нём `iris_dri.so`, `radeonsi_dri.so`, `nouveau_dri.so`, `virtio_gpu_dri.so`), `mesa-vulkan-intel`, `mesa-vulkan-ati`, `mesa-vulkan-nouveau`, `mesa-vulkan-swrast`, `mesa-vulkan-virtio`. NVIDIA: закрытый драйвер с возвратом на nouveau, ADR 0040. В образе M1 этих пакетов нет: консоли они не нужны.
 
 ## Закрыто на M3
 
@@ -26,6 +26,8 @@
 Индикатор экрана доверия нельзя считать защитой, пока композитор отличает `agos-trust` по пути к файлу, а не по `app_id`. Проверяется чтением `rc.xml` и исходников labwc 0.20 на M5. Если фильтра нет, в образ ставится тонкая обёртка над wlroots, а не «надежда на честный клиент».
 
 Частично отвечено (ADR 0022): labwc 0.20 разрешает layer-shell списком протоколов сразу всем программам сеанса, а не по пути к файлу. Отдельным программам его закрывает только security-context-v1, когда они запускаются в песочнице.
+
+Закрыто (ADR 0039): все программы человека входят в композитор через security-context-v1, полный вход открыт только экрану и `agos-trust`.
 
 ## OQ-7. Собирается ли RAUC на musl этой ветки
 

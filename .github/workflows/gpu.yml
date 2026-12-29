@@ -1,0 +1,32 @@
+name: Драйвер NVIDIA
+
+on:
+  push:
+    branches: [main, claude/project-thread-qy996i]
+    paths: &paths
+      - gpu/**
+      - build/gpu.sh
+      - packages.lock
+      - tests/*gpu*
+      - tests/gpu/**
+      - .github/workflows/gpu.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpu-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: make gpu-check
