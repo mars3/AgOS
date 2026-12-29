@@ -4,14 +4,18 @@
 //! пока дело не кончится (ADR 0038).
 
 use crate::llm::{Call, Length, Mode};
-use crate::memory::{Lesson, Memory, Said, Turn};
+use crate::memory::{self, Lesson, Memory, Said, Turn};
+use crate::reading::{self, Check, Desk};
 use crate::search::{self, Plan, Source};
 use crate::settings::{Settings, Store};
 use crate::skills::End;
 use crate::wire::{self, Request, State};
+use crate::faults::{self, Want};
 use crate::{instant, llm, local, model, peer, skills};
 use agos_control::apps::{self, App};
+use agos_control::service::Ask;
 use agos_control::specs::{self, Specs};
+use agos_control::trouble::{How, Report};
 use agos_control::clock;
 use serde_json::{Value, json};
 use std::io::{self, ErrorKind, Write};
@@ -44,19 +48,28 @@ pub struct Agent {
     settings: Store,
     memory: Memory,
     about: OnceLock<String>,
+    /// Что предложили починить и когда.
+    offered: Mutex<Option<(Instant, String)>>,
     waiting: Mutex<Option<Instant>>,
+    /// Последний поиск: та же просьба читает дальше, а не то же самое.
+    reading: Mutex<Option<Desk>>,
     pub(crate) talking: Mutex<()>,
 }
 
 impl Agent {
     pub fn new(client: u32, models: PathBuf, llm: PathBuf, broker: PathBuf, settings: PathBuf) -> Agent {
         let memory = Memory::open(settings.parent().map(Into::into).unwrap_or_default());
-        Agent { client, models, llm, broker, settings: Store::open(settings), memory, about: OnceLock::new(), waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
+        Agent { client, models, llm, broker, settings: Store::open(settings), memory, about: OnceLock::new(), offered: Mutex::default(), reading: Mutex::default(), waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
     }
 
     pub fn state(&self) -> State {
         if let Err(why) = model::find(&self.models) {
             return why;
+        }
+        if local::choice() == local::NONE {
+            // Включат модель: ей снова дадут время загрузиться.
+            *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            return State::Off;
         }
         let ready = llm::ready(&self.llm);
         let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
@@ -89,9 +102,25 @@ impl Agent {
         if !find {
             let said = self.memory.command(&question, settings.memory).or_else(|| self.memory.judged(&question)).or_else(|| known(&question).map(Said::Answer));
             match said {
-                Some(Said::Answer(text)) => return write!(s, "{}\n{}\0", State::Ready.word(), text.replace('\0', "")),
+                Some(Said::Answer(text)) => {
+                    // «Забудь всё» и «новый разговор» забывают и прочитанные страницы.
+                    if self.memory.recent().is_empty() {
+                        *self.reading.lock().unwrap() = None;
+                    }
+                    return write!(s, "{}\n{}\0", State::Ready.word(), text.replace('\0', ""));
+                }
                 Some(Said::Again(fixed)) => question = fixed,
                 None => {}
+            }
+        }
+        let offered = self.offered.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if !find {
+            // «Да» на предложение починить, сделанное только что.
+            let agreed = offered.filter(|(when, _)| faults::agrees(&question) && when.elapsed() < Duration::from_secs(600)).map(|(_, about)| (Want::Fix, about));
+            if let Some((want, about)) = agreed.or_else(|| faults::about(&question, &apps::load())) {
+                writeln!(s, "{}", State::Ready.word())?;
+                self.fault(&mut s, &question, want, &about, settings)?;
+                return s.write_all(&[0]);
             }
         }
         // Быстрой команде модель не нужна: она работает и пока та грузится, и пока занята.
@@ -132,6 +161,75 @@ impl Agent {
         s.write_all(&[0])
     }
 
+    /// Разбор сбоя. Известную причину говорит код, и модель для этого не нужна.
+    fn fault(&self, s: &mut UnixStream, question: &str, want: Want, about: &str, settings: Settings) -> io::Result<()> {
+        let task = self.memory.next();
+        let ask = |tool: &str| Ask { tool: tool.into(), object: about.into(), reason: skills::words(question), task, ..Ask::default() };
+        writeln!(s, "Смотрю записи о {}\n", faults::title(about))?;
+        let report: Report = match skills::request(&self.broker, &ask("log.read"), true, s)? {
+            End::Said { text, .. } => return s.write_all(text.as_bytes()),
+            End::Read(found) => match serde_json::from_str(&found) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("agos-agent: записи о сбоях: {e}");
+                    return s.write_all("Записи прочитать не получилось".as_bytes());
+                }
+            },
+        };
+        let mut said = report.text();
+        s.write_all(said.as_bytes())?;
+        // Исправный Wi‑Fi чинить незачем, а закрыть браузер человек может просить и без сбоя.
+        let mend = want == Want::Fix && (about == "browser" || report.how != How::Well && !report.fix.is_empty());
+        let mut end = String::new();
+        if mend {
+            s.write_all(b"\n\n")?;
+            let (End::Said { text, .. } | End::Read(text)) = skills::request(&self.broker, &ask("system.repair"), false, s)?;
+            end = text;
+        } else {
+            if faults::unclear(&report) {
+                self.guess(s, question, &report, &mut said)?;
+            }
+            let invite = faults::invite(&report);
+            if !invite.is_empty() {
+                *self.offered.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), report.fix.clone()));
+                end = format!("\n\n{invite}");
+            }
+        }
+        s.write_all(end.as_bytes())?;
+        said += &end;
+        let messages = vec![json!({"role": "user", "content": question}), json!({"role": "assistant", "content": said})];
+        self.memory.done(Turn { id: task, messages, files: true, short: settings.short, ..Turn::default() }, settings.memory);
+        Ok(())
+    }
+
+    /// Причины в списке нет: записи читает модель. Её слова это предположение, так человеку и сказано.
+    fn guess(&self, s: &mut UnixStream, question: &str, report: &Report, said: &mut String) -> io::Result<()> {
+        let talking = self.talking.try_lock();
+        if talking.is_err() || self.state() != State::Ready {
+            let last = report.lines.iter().rev().take(3).rev().map(|l| cut(l, 160)).collect::<Vec<_>>().join("\n");
+            return write!(s, "\nПричина мне неизвестна, а модель сейчас не отвечает. Последние записи:\n{last}");
+        }
+        let from = said.len();
+        s.write_all("\n\nПредположение ИИ: ".as_bytes())?;
+        *said += "\n\nПредположение ИИ: ";
+        let mut first = true;
+        let asked = llm::ask(&self.llm, &faults::messages(question, report), &[], llm::Length::Paragraph, |text| {
+            let text = if first { text.trim_start() } else { text };
+            first &= text.is_empty();
+            *said += text;
+            s.write_all(text.replace('\0', "").as_bytes())
+        });
+        match asked {
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Err(e),
+            Err(e) => {
+                eprintln!("agos-agent: разбор сбоя: {e}");
+                said.truncate(from);
+                s.write_all("модель не ответила".as_bytes())
+            }
+            Ok(_) => Ok(()),
+        }
+    }
+
     /// Модель отвечает или просит. Что получилось из просьбы, говорит служба, а не модель:
     /// модель могла бы назвать сделанным то, что человек запретил.
     fn talk(&self, s: &mut UnixStream, question: &str, task: u64, find: bool, apps: &[App], settings: Settings) -> io::Result<()> {
@@ -149,7 +247,14 @@ impl Agent {
             Plan::Fresh(_) if search::only_online(question) => return write!(s, "Поиск в интернете выключен в настройках ответов. {}", search::NOT_FROM_MEMORY),
             _ => {}
         }
-        let past = self.memory.recent();
+        // Маленькая модель повторяет прошлый ответ слово в слово, даже когда просят снова или на другом языке,
+        // а после отказа пишет «готово». Такое прошлое ей не показываем: проверено на Qwen3.5-2B.
+        let russian = |s: &str| s.chars().any(|c| ('а'..='я').contains(&c.to_ascii_lowercase()));
+        let mut past = self.memory.recent();
+        past.retain(|t| {
+            let asked = t.messages[0]["content"].as_str().unwrap_or("");
+            !t.failed && t.short == settings.short && russian(asked) == russian(question) && !memory::same(asked, question)
+        });
         let lesson = if settings.memory { self.memory.lesson(question) } else { None };
         // Опыт подсказывает функции, на которые в самих словах намёка нет. То же с короткой
         // просьбой вслед за делом: «запусти его», «а теперь удали».
@@ -159,13 +264,14 @@ impl Agent {
         }
         more.retain(|n| !functions.iter().any(|f| skills::name(f) == n));
         functions.extend(skills::named(&more, apps));
-        let mut job = Job { agent: self, question, task, settings, past, lesson, functions, window: llm::window(&self.llm), retry: skills::can_retry(question) };
+        let mut job = Job { agent: self, question, task, settings, past, lesson, functions, window: llm::window(&self.llm), retry: skills::can_retry(question), orders: skills::orders(question) };
         let mut turn = Turn { id: task, short: settings.short, learn: true, model: self.model(), ..Turn::default() };
         if !job.run(s, &mut turn)? {
             // Модель отказалась от того, что умеет. Человек этого не видел: заходим с руками.
             let core: Vec<String> = skills::CORE.iter().map(|n| n.to_string()).filter(|n| !job.functions.iter().any(|f| skills::name(f) == n)).collect();
             job.functions.extend(skills::named(&core, apps));
             job.retry = false;
+            job.past.clear();
             turn.messages.clear();
             job.run(s, &mut turn)?;
         }
@@ -192,32 +298,94 @@ impl Agent {
         out
     }
 
-    /// Ищет и отвечает по найденному. Возвращает причину, если искать не вышло.
+    /// Ищет, читает страницы по одной и отвечает по заметкам (ADR 0044).
+    /// Возвращает причину, если искать не вышло.
     fn search(&self, s: &mut UnixStream, question: &str, query: &str, task: u64, settings: Settings) -> io::Result<Option<String>> {
-        // Человек видит, что именно уходит из компьютера.
-        writeln!(s, "Ищу в интернете: {query}\n")?;
-        let ask = search::request(query, skills::words(question));
-        let sources: Vec<Source> = match skills::request(&self.broker, &ask, true, s)? {
-            End::Said { text: why, .. } => return Ok(Some(why.trim_start_matches("Не получилось. ").into())),
-            End::Read(found) => match serde_json::from_str(&found) {
-                Ok(sources) => sources,
-                Err(e) => {
-                    eprintln!("agos-agent: ответ поиска: {e}");
-                    return Ok(Some("Непонятный ответ поиска".into()));
+        let kept = self.reading.lock().unwrap().take().filter(|d| d.again(query));
+        let mut desk = kept.unwrap_or_else(|| Desk::new(query));
+        if desk.unread.is_empty() {
+            // Человек видит, что именно уходит из компьютера.
+            writeln!(s, "Ищу в интернете: {query}\n")?;
+            let ask = search::request(query, skills::words(question));
+            match skills::request(&self.broker, &ask, true, s)? {
+                End::Said { text: why, .. } => return Ok(Some(why.trim_start_matches("Не получилось. ").into())),
+                End::Read(found) => match serde_json::from_str(&found) {
+                    Ok(found) => desk.add(found),
+                    Err(e) => {
+                        eprintln!("agos-agent: ответ поиска: {e}");
+                        return Ok(Some("Непонятный ответ поиска".into()));
+                    }
+                },
+            }
+            if desk.unread.is_empty() {
+                s.write_all("Новых страниц нет, отвечаю по прочитанным.\n".as_bytes())?;
+            }
+        } else {
+            s.write_all("Об этом уже искал, читаю следующие страницы.\n\n".as_bytes())?;
+        }
+        let (began, had, mut read) = (Instant::now(), desk.notes.len(), 0);
+        while let Some(page) = desk.next(read, began, had) {
+            writeln!(s, "Читаю: {}", search::site(&page.url))?;
+            let mut said = String::new();
+            // Функций нет, и вызовы, если модель их всё же придумает, никуда не идут.
+            llm::ask(&self.llm, &reading::messages(query, &page), &[], llm::Length::Note, |text| {
+                if peer::gone(s) {
+                    return Err(io::ErrorKind::BrokenPipe.into());
                 }
-            },
-        };
-        let (mut said, short) = (String::new(), settings.short);
-        // Функций нет, и вызовы, если модель их всё же придумает, никуда не идут.
-        llm::ask(&self.llm, &search::messages(question, &sources, short), &[], if short { llm::Length::Paragraph } else { llm::Length::Web }, |text| {
-            let text = if said.is_empty() { text.trim_start() } else { text };
-            said += text;
-            s.write_all(text.as_bytes())
-        })?;
+                said += text;
+                Ok(())
+            })?;
+            // Только в проверке: в журнал службы слова со страниц не попадают.
+            if std::env::var_os("AGOS_SHOW_NOTES").is_some() {
+                eprintln!("[{} мс] {}\n{said}\n", began.elapsed().as_millis(), page.url);
+            }
+            desk.notes.push(reading::note(&said, query, page));
+            read += 1;
+        }
+        s.write_all(b"\n")?;
+        let (said, used) = self.answer_by(s, question, query, &desk, settings.short)?;
         let messages = vec![json!({"role": "user", "content": question}), json!({"role": "assistant", "content": said})];
-        self.memory.done(Turn { id: task, messages, web: true, short, learn: true, model: self.model(), ..Turn::default() }, settings.memory);
-        s.write_all(search::list(&sources).as_bytes())?;
+        // «Не уверен» примером для обучения не бывает.
+        let learn = reading::group(query, &desk.found()).1;
+        self.memory.done(Turn { id: task, messages, web: true, short: settings.short, learn, model: self.model(), ..Turn::default() }, settings.memory);
+        s.write_all(search::list(&used).as_bytes())?;
+        drop(used);
+        *self.reading.lock().unwrap() = Some(desk);
         Ok(None)
+    }
+
+    /// Отвечает и называет страницы, по которым ответил.
+    fn answer_by<'a>(&self, s: &mut UnixStream, question: &str, query: &str, desk: &'a Desk, short: bool) -> io::Result<(String, Vec<&'a Source>)> {
+        let notes = desk.found();
+        if notes.is_empty() {
+            let said = "Не уверен: ответа на прочитанных страницах нет.".to_string();
+            s.write_all(said.as_bytes())?;
+            return Ok((said, desk.notes.iter().rev().take(reading::STEPS).map(|n| &n.source).collect()));
+        }
+        let (notes, sure) = reading::group(query, &notes);
+        if !sure {
+            let notes = desk.found();
+            let said = reading::dispute(&notes);
+            s.write_all(said.as_bytes())?;
+            return Ok((said, notes.iter().map(|n| &n.source).collect()));
+        }
+        let used = notes.iter().map(|n| &n.source).collect();
+        if short {
+            let said = notes[0].answer();
+            s.write_all(said.as_bytes())?;
+            return Ok((said, used));
+        }
+        let mut check = Check::new(question, &notes);
+        llm::ask(&self.llm, &reading::answer(question, &notes), &[], llm::Length::Web, |text| {
+            s.write_all(check.push(text).as_bytes())
+        })?;
+        s.write_all(check.finish().as_bytes())?;
+        if check.said.trim().is_empty() {
+            // Модель добавила своё: остаётся то, что стоит на лучшей странице.
+            check.said = notes[0].answer();
+            s.write_all(check.said.as_bytes())?;
+        }
+        Ok((check.said.trim_end().to_string(), used))
     }
 
     pub fn serve(self: Arc<Agent>, listener: &UnixListener) {
@@ -271,6 +439,7 @@ const ABLE: &str = "Файлы: найти, прочитать, создать, 
 Система: выполнить любую команду, поменять настройки, службы и сеть, посмотреть характеристики. О таком сначала спрошу, одно «да» действует на всю просьбу.
 Приложения и сайты: открыть, нажать кнопку, ввести текст, прокрутить.
 Будильники, таймеры, заметки, громкость и яркость.
+Сбои: сказать, почему отпал Wi‑Fi, упал браузер или программа, и починить.
 Интернет: «найди в интернете» и что искать.
 Память: «запомни» и что помнить, «забудь», «что ты помнишь». Ошибся, скажите «неправильно» и как надо.";
 
@@ -287,6 +456,15 @@ fn refuses(text: &str) -> bool {
     let t = text.to_lowercase();
     ["не могу", "не умею", "не имею", "не способ", "нет доступа", "нет возможности", "нет прямого доступа", "не вижу ваш", "не вижу файл", "i can't access", "i cannot access", "don't have access", "i'm unable"].iter().any(|w| t.contains(w))
 }
+
+/// Модель говорит, что сделала, а ни одного шага не было.
+fn boasts(text: &str) -> bool {
+    let t = text.to_lowercase().replace('ё', "е");
+    ["готов", "написал", "написан", "выполнен", "выполнил", "создан", "создал", "удален", "удалил", "установлен", "установил", "записан", "записал", "сделано", "сделал", "перемещен", "запущен", "запустил", "изменен", "изменил", "включен", "отключен"]
+        .iter().any(|w| t.split(|c: char| !c.is_alphanumeric()).any(|x| x.starts_with(w)))
+}
+
+const NOTHING: &str = "Ничего не сделано: просьба не превратилась в действие. Скажите её точнее";
 
 /// Что уходит человеку: ход дела строками, ответ модели после него.
 struct Out<'a> {
@@ -337,6 +515,8 @@ struct Job<'a> {
     window: usize,
     /// Отказ модели ещё можно не показывать, а попробовать иначе.
     retry: bool,
+    /// Просят сделать, а не рассказать.
+    orders: bool,
 }
 
 impl Job<'_> {
@@ -383,7 +563,7 @@ impl Job<'_> {
         let (mut steps, mut last_good, mut told) = (vec![], true, false);
         for round in 0..ROUNDS {
             fit(&mut messages, start, budget);
-            let (mut said, mut held, mut refused) = (String::new(), self.retry && round == 0, false);
+            let (mut said, mut held, mut refused) = (String::new(), round == 0 && (self.retry || self.orders && mode == Mode::Work), false);
             let asked = llm::ask(&self.agent.llm, &messages, &self.functions, how, |text| {
                 // Перед вызовом функции модель любит вставить пустые строки.
                 let text = if said.is_empty() { text.trim_start() } else { text };
@@ -391,7 +571,7 @@ impl Job<'_> {
                 if !held {
                     return out.text(text);
                 }
-                if refuses(&said) {
+                if self.retry && refuses(&said) || self.orders && mode == Mode::Work && boasts(&said) {
                     refused = true;
                     return Err(ErrorKind::Interrupted.into());
                 }
@@ -403,7 +583,14 @@ impl Job<'_> {
                 out.text(&said)
             });
             let calls = match asked {
-                Err(_) if refused => return Ok(false),
+                Err(_) if refused && self.retry => return Ok(false),
+                Err(_) if refused => {
+                    out.text(NOTHING)?;
+                    turn.failed = true;
+                    turn.learn = false;
+                    turn.messages.extend(messages.drain(start..));
+                    break;
+                }
                 Err(e) => {
                     // Что успело прийти, человек видит, а обрыв ответа скажет о себе сам.
                     if held {
@@ -485,6 +672,7 @@ impl Job<'_> {
             }
             if stop || !goes_on {
                 last_good &= !stop;
+                turn.failed = stop;
                 turn.messages.extend(messages.drain(start..));
                 break;
             }
@@ -537,7 +725,7 @@ impl Job<'_> {
         if text.trim().is_empty() {
             text = "Выполнено, вывода нет".into();
         }
-        if call.name == "run_command" && !good && ["Read-only file system", "Permission denied", "can't create", "Operation not permitted"].iter().any(|w| text.contains(w)) {
+        if call.name == "run_command" && !good && !text.contains("bwrap:") && ["Read-only file system", "Permission denied", "can't create", "Operation not permitted"].iter().any(|w| text.contains(w)) {
             text += "\nrun_command меняет только папку «ИИ». Файлы человека меняет change_files, систему system_command";
         }
         if call.name == "run_command" && !good && text.contains("not found") {

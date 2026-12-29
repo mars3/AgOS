@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# Памяти почти нет: earlyoom закрывает модель ИИ раньше, чем компьютер замрёт (ADR 0045).
+# Службу прав, экран доверия, журнал и оболочку он не трогает никогда.
+
+name="Сторож памяти"
+supervisor=supervise-daemon
+command=/usr/bin/earlyoom
+# -m и -s: действовать, когда свободно меньше 5 % памяти и меньше 10 % подкачки. -r 0: без отчётов в журнал.
+command_args="-r 0 -m 5 -s 10 --prefer '^llama-server$' --ignore '^(agos-broker|agos-trust|agos-journal|agos-shell|agos-session|Hyprland|quickshell|labwc|seatd|init)$'"
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need localmount
+	after agos-memory
+}

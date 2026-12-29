@@ -412,7 +412,8 @@ impl Part for Home {
             Message::Send(line) => {
                 let question = line.trim().to_string();
                 // Пока ИИ не готов, вопрос остаётся в строке.
-                if question.is_empty() || self.ai != ai::State::Ready {
+                // Без модели быстрые команды всё равно работают.
+                if question.is_empty() || !matches!(self.ai, ai::State::Ready | ai::State::Off) {
                     return Task::none();
                 }
                 self.voice_note = None;
@@ -571,7 +572,7 @@ impl Part for Home {
             "hint": hint,
             "hintTyped": typed,
             "hintTone": tone,
-            "ready": self.ai == ai::State::Ready,
+            "ready": matches!(self.ai, ai::State::Ready | ai::State::Off),
             "settings": self.settings.map(|s| json!({ "short": s.short, "web": s.web, "voice": s.voice, "memory": s.memory })),
         })
     }

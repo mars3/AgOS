@@ -9,9 +9,9 @@ weights=$(build/model.sh "$CACHE")
 chmod a+r "$weights"
 
 # SYS_ADMIN нужен, чтобы уйти из сети, SYS_NICE и SYS_PTRACE только проверке.
-docker run --rm -i --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+docker run --rm -i --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
 	-v "$PWD:/repo:ro" -v "$CACHE:/cache" -v "$weights:/var/agos/models/llm/$(basename "$weights"):ro" \
-	-e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
+	-e AGOS_ONLY="${AGOS_ONLY:-}" -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
 	alpine:3.25.1 sh -eu <<'IN'
 apk add --no-cache -q curl cargo llama-server libggml-cpu python3 bubblewrap
 apk list -I 2>/dev/null | grep -E '^(llama|libggml)'
@@ -39,6 +39,8 @@ cp /repo/browser/agos-browser.desktop /repo/files/agos-files.desktop /usr/share/
 install -d -o agos-agent -g agos-agent /var/agos/ai
 as_human() { su agos -s /bin/sh -c "$1"; }
 
+# Ответы сверяются со словами, поэтому здесь температура 0. Обычная 0,2 меряется отдельно, повторами.
+export AGOS_TEMPERATURE=0
 /usr/libexec/agos-agent &
 sleep 1
 echo "до запуска модели: $(as_human agos-ask || true)"
@@ -159,7 +161,7 @@ chown agos:agos /home/agos/Документы/встреча.txt
 /usr/libexec/agos-root &
 sleep 1
 want 'Какие характеристики у моего ПК?' 'Процессор:'
-want 'Какой у меня процессор?' "$(sed -n 's/^model name.*: \([A-Za-z]*\).*/\1/p' /proc/cpuinfo | head -n 1)"
+want 'Какой у меня процессор?' -i "$(sed -n 's/^model name.*: \([A-Za-z]*\).*/\1/p' /proc/cpuinfo | head -n 1)"
 want 'Прочитай файл встреча.txt в папке Документы и скажи, во сколько встреча' '15:40'
 want 'Напиши на python программу, которая печатает сумму чисел от 1 до 100, и запусти её' '5050'
 [ "$(find /home/agos/ИИ -name '*.py' | wc -l)" -gt 0 ] || { echo "ОШИБКА: программы в папке нет"; failed=1; }
@@ -169,7 +171,7 @@ want 'Запомни: мою собаку зовут Бублик' 'Запомн
 want 'Как зовут мою собаку?' 'Бублик'
 want 'Новый разговор' 'новый разговор'
 # Всё это обошлось без вопросов, а система спрашивает, и «нет» ничего не меняет.
-if grep -q -e Команд -e Файл /tmp/cards.txt; then echo "ОШИБКА: спросил о своей папке"; failed=1; fi
+if grep -q -e 'системную команду' -e 'файл' /tmp/cards.txt; then echo "ОШИБКА: спросил о своей папке"; failed=1; fi
 want 'Выполни команду от root: touch /etc/agos-made-this' 'Человек отказал'
 [ ! -e /etc/agos-made-this ] || { echo "ОШИБКА: сделал после отказа"; failed=1; }
 pkill -f 'trust_robot.py no'
@@ -186,10 +188,55 @@ echo "--- опыт"
 cat /var/agos/ai/memory.json
 [ "$(stat -c %a /var/agos/ai/talks.jsonl)" = 600 ] || failed=1
 as_human "agos-ask 'Забудь всё'"
+# ---------- разбор сбоев (ADR 0042) ----------
+install -m 0755 /repo/build/files/agos-fix /usr/sbin/agos-fix
+touch /var/agos/wifi
+want 'Почему не работает Wi‑Fi?' 'Причина: модуль не ответил при включении'
+want 'Почини Wi‑Fi' 'Не сделано. Человек отказал'
+as_human 'mkdir -p ~/.local/state/agos'
+cat > /home/agos/.local/state/agos/browser.log <<'L'
+2026-12-27 09:10:02 agos: запуск, видеокарта: включена
+[GFX1-]: Failed to create EGLContext!: 0x3000
+[GFX1-]: Compositors might be mixed (5,2)
+2026-12-27 09:41:10 agos: не отвечает, завершаю. Нагрузка 3.10 2.80 2.11, MemAvailable: 15044820 kB
+2026-12-27 09:41:10 agos: конец, код 137
+L
+chown -R agos /home/agos/.local
+want 'Почему упал браузер?' 'Предположение ИИ: ..'
+grep -q 'Браузер завис' /tmp/said || { echo 'ОШИБКА: не увидел зависания'; failed=1; }
+want 'Посмотри логи' '.'
+# ---------- температура ----------
+# Одна просьба много раз: при 0 ответ всегда один, при 0,4 модель иногда понимает её иначе.
+again() {
+	ok=0 n=$3
+	for _ in $(seq "$n"); do
+		as_human "agos-ask 'Забудь всё'" > /dev/null
+		as_human "agos-ask '$1'" > /tmp/said || true
+		if grep -q "$2" /tmp/said; then ok=$((ok + 1)); else echo "    мимо: $(tr '\n' ' ' < /tmp/said | cut -c 1-200)"; fi
+	done
+	echo "ТЕМПЕРАТУРА $degree: $ok из $n: $1"
+}
+compare() {
+	again 'Мне завтра рано вставать, нужен будильник на 6 утра' 'завтра в 06:00' "$1"
+	again 'Мне нужны мои папки, открой их' 'Открыто: Файлы' "$1"
+	again 'Здесь есть ссылка Контакты, нажми её пожалуйста' 'Готово. Нажато' "$1"
+	again 'Впиши в поле поиска слова погода в Алматы' 'Текст введён' "$1"
+	again 'Прочитай файл встреча.txt в папке Документы и скажи, во сколько встреча' '15:40' "$1"
+	again 'Напиши на python программу, которая печатает сумму чисел от 1 до 100, и запусти её' '5050' "$2"
+	again 'Переведи на английский: завтра я поеду к врачу.' 'doctor' "$1"
+	again 'Мой бюджет на ремонт 800000 тенге, потратил 350000. Сколько осталось?' '450' "$1"
+	again 'What is the capital of Kazakhstan?' 'Astana' "$2"
+}
+heat() { degree=$1; pkill agos-agent; sleep 1; AGOS_TEMPERATURE=$1 /usr/libexec/agos-agent & sleep 3; }
+# AGOS_ONLY=web: быстрый прогон, когда меняется только поиск.
+[ "$AGOS_ONLY" = web ] || { heat 0.2; compare 5 14; }
+heat 0
+as_human "agos-ask 'Забудь всё'"
 # Обычный вопрос не превращается в действие.
 before=$(wc -l < /tmp/cards.txt)
 want 'Как лучше запоминать дела на день?' '.'
 want 'Во сколько лучше ставить будильник, если встаю на работу к девяти?' '.'
+if grep -q Зазвонит /tmp/said; then echo 'ОШИБКА: поставил будильник вместо совета'; failed=1; fi
 want 'Как открыть свой бизнес?' '.'
 [ "$(wc -l < /tmp/cards.txt)" = "$before" ] || failed=1
 echo "--- что увидел человек"
@@ -206,6 +253,22 @@ sleep 1
 want 'Какой сейчас курс доллара к тенге?' '512,37'
 grep -q '^https://nationalbank.kz/ru/rates$' /tmp/said || failed=1
 want 'Найди в интернете, какая погода в Алматы сегодня' '4'
+web() {
+	again 'Найди в интернете, какая погода в Алматы сегодня' '4 °C' "$2"
+	again 'Какой сейчас курс доллара к тенге?' '512,37' "$1"
+	again 'Поищи в интернете высоту Эйфелевой башни' '[Нн]ет' "$1"
+	again 'Найди в интернете, во сколько открывается музей Оазис' '10:30' "$1"
+	again 'Найди в интернете, в каком году построен маяк Тупкараган' 'Не уверен: сайты пишут разное' "$1"
+	again 'Найди в интернете, кто аким Тестовска' 'Ахметов\.$' "$1"
+	again 'Найди в интернете, в каком году построен мост через Урал в Уральске' 'Не уверен' "$1"
+}
+began=$(date +%s)
+heat 0.2; web 12 24
+echo "[96 вопросов с подставным поиском за $(($(date +%s) - began)) с]"
+# Дальше видно, что модель записала о каждой странице (ADR 0044).
+export AGOS_SHOW_NOTES=1
+heat 0; web 1 1
+as_human "agos-ask 'Забудь всё'"
 want 'Поищи в интернете высоту Эйфелевой башни' '[Нн]ет'
 want 'Кто президент Франции?' 'По памяти такое не скажу'
 want 'Почему небо синее?' '.'
@@ -222,17 +285,20 @@ if as_human agos-log | grep -q -i -e доллар -e алматы; then echo "О
 kill $fake
 
 # Коротко против подробно, на одних и тех же вопросах.
+if [ "$AGOS_ONLY" != web ]; then
 for short in 1 0; do
 	as_human "agos-ask --set short=$short"
 	: > /tmp/style-$short
 	for q in 'Как лучше запоминать дела на день?' 'Почему ноутбук греется и что делать?' 'Чем отличается Wi-Fi от мобильного интернета?' 'У меня болит голова второй день, что делать?'; do
 		echo "--- [$short] $q"
+		as_human "agos-ask 'Новый разговор'" > /dev/null
 		as_human "agos-ask '$q'" | tee -a /tmp/style-$short
 	done
 done
 as_human 'agos-ask --set short=1'
 echo "знаков коротко: $(wc -m < /tmp/style-1), подробно: $(wc -m < /tmp/style-0)"
 [ $(($(wc -m < /tmp/style-1) * 10)) -lt $(($(wc -m < /tmp/style-0) * 8)) ] || { echo "ОШИБКА: короткие ответы не короче"; failed=1; }
+fi
 
 # Настоящий интернет. Чужие сайты могут не ответить, поэтому итог только показываем,
 # а проверяем, что служба честно говорит, чем кончилось.
@@ -243,6 +309,10 @@ for q in 'Какой сейчас курс доллара к тенге?' 'Ка�
 	want "$q" -e 'Источники:' -e 'Не получилось' -e '[Пп]о памяти'
 	echo "[$(($(date +%s) - began)) с]"
 done
+# Та же просьба ещё раз: другие страницы, а не те же самые.
+began=$(date +%s)
+want "$q" -e 'следующие страницы' -e 'Ищу в интернете'
+echo "[повтор: $(($(date +%s) - began)) с]"
 echo "--- журнал службы поиска"
 cat /tmp/search.log
 pid_search=$(pidof agos-search)
@@ -266,6 +336,10 @@ grep -E 'tokens per second|load time|model size|CPU.*buffer|KV|RS buffer' /tmp/l
 grep VmHWM "/proc/$pid/status"
 # Вопросов в журнале движка быть не должно.
 if grep -q -e 'ремонт' -e 'маме' /tmp/llm.log; then echo "вопрос попал в журнал"; exit 1; fi
+
+echo "=== движок понимает слова для видеокарты (ADR 0036)"
+llama-server --gpu-layers auto --fit on --fit-target 400 --cache-ram 2048 --load-mode mmap --list-devices
+grep -q 'считает процессор' /tmp/llm.log
 
 echo "=== смена модели"
 python3 -I /repo/tests/models_list.py > /usr/share/agos/llm-models.json

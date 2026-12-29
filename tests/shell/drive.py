@@ -189,8 +189,19 @@ def main():
     if not wait("экран поднялся на Hyprland", lambda: sh("pidof Hyprland && pidof quickshell")[0] == 0 and os.path.exists(f"{RUN}/wayland-0"), 40):
         print(sh(f"cat {RUN}/desktop*.log | head -n 150; ps -o pid,user,args")[1])
         return
-    sh(f"chmod 777 /run/agos/agent.sock {RUN}/agos-voice.sock /tmp/asked")
+    sh(f"chmod 777 /run/agos/agent.sock /run/agos/models.sock {RUN}/agos-voice.sock /tmp/asked")
     time.sleep(5)
+
+    # Первый запуск (ADR 0046): экран поверх домашнего, один Enter его закрывает и ничего не меняет.
+    marker = "/home/agos/.config/agos/first-run"
+    wait("первый запуск спросил службу моделей", lambda: "models " in asked())
+    time.sleep(2)
+    shot("0-first-run")
+    check("первый запуск ещё не отмечен пройденным", not os.path.exists(marker))
+    press("ret")
+    wait("Enter закрыл первый запуск", lambda: os.path.exists(marker), 5)
+    check("без выбора модель не трогали", '"use"' not in asked() and '"get"' not in asked(), asked())
+    time.sleep(1)
     errors = ctl("configerrors").strip()
     check("настройки Hyprland без ошибок", errors in ("", "no errors"), errors)
     print(ctl("monitors")[:600])

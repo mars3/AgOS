@@ -7,6 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
+use std::time::Duration;
 use std::{env, fs, io};
 
 const DONE: c_int = 1;
@@ -104,6 +105,13 @@ fn main() {
     }
 }
 
+/// Секунды простоя из `/run/agos/tier`, их пишет `agos-hwprobe`. Ноль: не выгружать.
+fn idle() -> Option<Duration> {
+    let text = fs::read_to_string("/run/agos/tier").unwrap_or_default();
+    let seconds = text.lines().find_map(|l| l.strip_prefix("idle=")?.parse().ok()).unwrap_or(300);
+    (seconds > 0).then(|| Duration::from_secs(seconds))
+}
+
 fn run() -> io::Result<()> {
     let (mut socket, mut model, mut espeak) = (PathBuf::from(SOCKET), PathBuf::from(MODEL), PathBuf::from(ESPEAK));
     let mut args = env::args().skip(1);
@@ -131,9 +139,9 @@ fn run() -> io::Result<()> {
     } else {
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
     }
-    let voice = Piper::open(&model, &espeak);
-    if voice.is_none() {
-        eprintln!("agos-tts: голоса нет или он не читается: {}", model.display());
+    if !model.is_file() {
+        eprintln!("agos-tts: голоса нет: {}", model.display());
     }
-    serve(listener, client.uid, voice)
+    // Голос читается по первой просьбе и уходит из памяти после простоя (ADR 0045).
+    serve(listener, client.uid, move || Piper::open(&model, &espeak), idle())
 }

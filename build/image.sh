@@ -144,6 +144,7 @@ build/openers.sh
 build/office.sh
 build/programs.sh
 build/gpu.sh
+build/memory.sh
 
 echo "agos: что читать в память заранее"
 chroot "$ROOTFS" /bin/sh < build/files/agos-warm-list > "$ROOTFS/usr/share/agos/warm"
@@ -174,6 +175,9 @@ add_svc boot syslog
 add_svc boot agos-protect-disks
 add_svc boot agos-sound
 add_svc boot agos-gpu
+add_svc boot agos-hwprobe
+add_svc boot agos-memory
+add_svc default agos-oom
 add_svc default dbus
 add_svc default networkmanager
 add_svc default seatd

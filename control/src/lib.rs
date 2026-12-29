@@ -22,6 +22,7 @@ pub mod sites;
 pub mod specs;
 pub mod start;
 pub mod tools;
+pub mod trouble;
 pub mod wire;
 
 #[path = "../../voice/src/peer.rs"]

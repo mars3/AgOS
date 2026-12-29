@@ -8,6 +8,7 @@ use crate::command::{self, Shell, hidden, limit};
 use crate::disk::Disk;
 use crate::peer::{self, User};
 use crate::tools::{Ask, Job, Reply};
+use crate::trouble::Logs;
 use crate::wire;
 use std::io::{BufReader, Result, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -21,7 +22,7 @@ type Res<T> = std::result::Result<T, String>;
 
 /// Всё, что умеет эта служба. Остальные просьбы брокер относит в `agos-tools`.
 pub fn ours(tool: &str) -> bool {
-    tool.starts_with("disk.") || tool.starts_with("shell.") || tool.starts_with("program.") || tool == "system.run"
+    tool.starts_with("disk.") || tool.starts_with("shell.") || tool.starts_with("program.") || ["system.run", "log.read", "system.repair"].contains(&tool)
 }
 
 /// Сколько ждать дела. Скачать большую программу на медленной сети это минуты.
@@ -29,6 +30,7 @@ pub fn patience(tool: &str) -> Duration {
     Duration::from_secs(match tool {
         "program.install" | "program.remove" => 3600,
         "system.run" | "shell.change" => 600,
+        "system.repair" => 180,
         "shell.run" => 120,
         _ => 30,
     })
@@ -39,13 +41,15 @@ pub struct Root {
     pub bwrap: PathBuf,
     /// Установка программ: проверяет место, держит замок, говорит по-русски.
     pub program: PathBuf,
+    /// Починка Wi‑Fi и браузера.
+    pub fix: PathBuf,
     /// Кто такой человек. `None`: служба уже работает от него, так в тестах и в `--as-human`.
     pub human: Option<User>,
 }
 
 impl Default for Root {
     fn default() -> Root {
-        Root { home: "/home/agos".into(), bwrap: "/usr/bin/bwrap".into(), program: "/usr/sbin/agos-program".into(), human: None }
+        Root { home: "/home/agos".into(), bwrap: "/usr/bin/bwrap".into(), program: "/usr/sbin/agos-program".into(), fix: "/usr/sbin/agos-fix".into(), human: None }
     }
 }
 
@@ -60,6 +64,10 @@ fn packages(said: &str) -> Res<Vec<&str>> {
 }
 
 impl Root {
+    pub fn logs(&self) -> Logs {
+        Logs { home: self.home.clone(), human: self.human.map(|u| u.uid), ..Logs::default() }
+    }
+
     fn disk(&self) -> Disk {
         Disk { home: self.home.clone() }
     }
@@ -76,6 +84,18 @@ impl Root {
                     _ => "Команда получит полный доступ ко всей системе. Отменить это AgOS не сможет",
                 })
             }
+            "log.read" => {
+                let name = job.object.trim();
+                if name.chars().count() > 60 || name.chars().any(|c| hidden(c) || c == '\n') {
+                    return Err("Непонятно, чьи записи читать".into());
+                }
+                ready(name.into(), String::new(), "")
+            }
+            "system.repair" => match job.object.as_str() {
+                "wifi" => ready("wifi".into(), String::new(), "Запустить модуль Wi‑Fi и сеть заново. Интернет на минуту пропадёт"),
+                "browser" => ready("browser".into(), String::new(), "Закрыть браузер и до выключения компьютера открывать его без видеокарты. Несохранённое на сайтах пропадёт"),
+                _ => Err("Это AgOS чинить не умеет".into()),
+            },
             "program.find" => {
                 let words = job.object.trim();
                 if words.is_empty() || words.len() > 100 || words.starts_with('-') || words.chars().any(|c| hidden(c) || c == '\n') {
@@ -98,6 +118,15 @@ impl Root {
             "shell.run" => done(self.shell(self.sealed(&job.text), true, "shell.run", gone)?),
             "shell.change" => done(self.shell(self.plain(&job.text), true, "shell.change", gone)?),
             "system.run" => done(self.shell(self.plain(&job.text), false, "system.run", gone)?),
+            "log.read" => done(serde_json::to_string(&self.logs().read(&job.object)).map_err(|e| e.to_string())?),
+            "system.repair" => {
+                let mut c = Command::new(&self.fix);
+                c.arg(&job.object);
+                // Брошенная посередине починка оставила бы человека без сети.
+                let said = self.shell(c, false, "system.repair", &|| false)?;
+                let last = said.trim().lines().last().unwrap_or("").to_string();
+                if said.starts_with("Код ошибки ") || said.starts_with("Остановлено") { Err(last) } else { done(last) }
+            }
             "program.find" => {
                 let mut c = Command::new(&self.program);
                 c.arg("find").args(job.object.split_whitespace());
@@ -285,6 +314,20 @@ mod tests {
         for bad in ["", "--root=/x", "a;b", "../x", "крита"] {
             assert!(act(&r, "program.install", bad, "").is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn repair_says_what_came_out() {
+        let r = root("repair");
+        let fix = r.home.join("fix");
+        fs::write(&fix, "#!/bin/sh\necho лишнее\n[ $1 = wifi ] && echo Модуль не ответил && exit 1\necho Браузер закрыт\n").unwrap();
+        fs::set_permissions(&fix, fs::Permissions::from_mode(0o755)).unwrap();
+        let r = Root { fix, ..r };
+        assert_eq!(act(&r, "system.repair", "browser", "").unwrap(), "Браузер закрыт");
+        assert_eq!(act(&r, "system.repair", "wifi", "").unwrap_err(), "Модуль не ответил");
+        assert!(act(&r, "system.repair", "rm -rf /", "").is_err());
+        assert!(act(&r, "log.read", "browser", "").unwrap().contains("\"how\":"));
+        assert!(act(&r, "log.read", "a\nb", "").is_err());
     }
 
     #[test]

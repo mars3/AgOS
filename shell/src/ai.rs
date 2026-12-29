@@ -123,6 +123,10 @@ pub fn state() -> State {
 static SAFE: LazyLock<bool> =
     LazyLock::new(|| std::fs::read_to_string("/proc/cmdline").is_ok_and(|line| line.split_whitespace().any(|word| word == "agos.safe=1")));
 
+pub fn safe() -> bool {
+    *SAFE
+}
+
 pub fn explain(state: State) -> &'static str {
     match state {
         State::Loading if *SAFE => "Безопасный режим: ИИ и диктовка выключены",
@@ -133,6 +137,7 @@ pub fn explain(state: State) -> &'static str {
         State::Busy => "ИИ ещё занят прошлым вопросом. Попробуйте снова",
         State::TooLong => "Вопрос слишком длинный",
         State::Failed => "ИИ не запустился",
+        State::Off => "Модель выключена. Включить: ИИ-агенты, «Локальная модель»",
     }
 }
 

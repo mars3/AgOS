@@ -8,6 +8,7 @@ mod backdrop;
 mod bar;
 mod control;
 mod desk;
+mod first;
 mod guard;
 mod hands;
 mod home;
@@ -94,6 +95,8 @@ fn screen() {
     let (part, start) = bar::Bar::new(to_strip, to_panel);
     doors.insert(bar::Bar::NAME, task::run(part, start, bar));
 
+    let (part, start) = first::First::new();
+    doors.insert(first::First::NAME, task::run(part, start, task::post()));
     let socket = private.join("agos-ui.sock");
     if let Err(e) = link::serve(&socket, doors) {
         eprintln!("{}: {e}", socket.display());

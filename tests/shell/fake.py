@@ -1,5 +1,5 @@
 """Поддельные службы: ИИ и диктовка."""
-import os,socket,threading,time
+import json,os,socket,threading,time
 def serve(path,fn):
     os.makedirs(os.path.dirname(path),exist_ok=True)
     try: os.remove(path)
@@ -8,6 +8,11 @@ def serve(path,fn):
     while True:
         c,_=s.accept();threading.Thread(target=fn,args=(c,),daemon=True).start()
 conf={"short":"1","web":"1","voice":"0","memory":"1"}
+def models(c):
+    open("/tmp/asked","a").write("models "+c.makefile().readline())
+    strong={"id":"qwen3.5-9b-q4","name":"Qwen3.5 9B","about":"","source":"","file":"","size_bytes":5966095584,"sha256":"","license":"","min_ram_mb":1,"min_cores":1}
+    c.sendall((json.dumps({"models":[strong],"best":strong["id"],"choice":""})+"\n").encode())
+    c.close()
 def ai(c):
     q=b""
     while (d:=c.recv(65536)): q+=d
@@ -35,4 +40,5 @@ def voice(c):
         c.sendall(("cancelled\n" if w=="cancel" else "text напомни про встречу\n").encode())
     c.close()
 threading.Thread(target=serve,args=("/run/agos/agent.sock",ai),daemon=True).start()
+threading.Thread(target=serve,args=("/run/agos/models.sock",models),daemon=True).start()
 serve("/run/user/1000/agos-voice.sock",voice)

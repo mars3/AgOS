@@ -3,7 +3,7 @@ name: Экран
 on:
   push:
     # Ветка здесь, пока у неё нет PR: PR запускает сборку образа, а её Марс попросил подождать (2026-12-26).
-    branches: [main, claude/project-thread-bbxc71]
+    branches: [main, claude/project-thread-bbxc71, claude/project-thread-ywewb3]
   pull_request:
     paths:
       - shell/**
@@ -42,6 +42,8 @@ jobs:
             .build/shell-check/target
           key: shell-${{ hashFiles('apps/quickshell/*', 'shell/Cargo.lock') }}-${{ hashFiles('shell/src/**') }}
           restore-keys: shell-${{ hashFiles('apps/quickshell/*', 'shell/Cargo.lock') }}-
+      - run: command -v cryptsetup || { sudo apt-get update -q && sudo apt-get install -yq cryptsetup-bin; }
+      - run: make key-check
       - run: tests/shell_alpine.sh --build
       - run: sudo chown -R "$USER" .build .packages
       - uses: actions/cache/save@v5

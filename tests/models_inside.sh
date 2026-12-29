@@ -60,4 +60,28 @@ echo "--- удалить: снова встроенная"
 ask '{"remove":{"id":"good"}}' > /dev/null
 wait_for 'choice= ready=other .*for= fell=False'
 [ ! -e /var/agos/models/extra/good ] || fail "файлы остались"
+
+echo "--- на диске нет места: модель живёт в памяти, а после выключения скачивается снова"
+restart() { pkill -x agos-models; sleep 1; /usr/libexec/agos-models >> /tmp/models.log 2>&1 & }
+mount -t tmpfs -o size=8m,mode=0755 small /var/agos/models/extra
+mkdir -p /run/agos-models
+mount -t tmpfs -o nosuid,nodev,noexec,mode=0755,size=40% agos-models /run/agos-models
+chown agos-models:agos-models /run/agos-models
+restart
+wait_for 'choice= ready= '
+ask '{"get":{"id":"good"}}' > /dev/null
+wait_for 'choice=good .*runs=Good for=good fell=False fast=True' 600
+pid=$(pgrep -f 'llama-server --model' | head -n 1)
+tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'model /run/agos-models/good/.*--load-mode mmap' || fail "модель не в памяти"
+grep -E 'VmHWM|RssAnon|RssFile|RssShmem' "/proc/$pid/status"
+# Как после выключения: выбор на диске остался, памяти нет.
+pkill -x agos-llm; sleep 2
+rm -r /run/agos-models/good /run/agos/llm.json
+/usr/libexec/agos-llm >> /tmp/llm.log 2>&1 &
+restart
+wait_for 'choice=good ready=good .*runs=Good for=good fell=False fast=True' 600
+ask '{"remove":{"id":"good"}}' > /dev/null
+wait_for 'choice= ready= .*for= fell=False'
+pkill -x agos-models; sleep 1
+umount /run/agos-models /var/agos/models/extra
 echo "Смена модели проверена"

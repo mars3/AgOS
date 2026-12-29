@@ -86,6 +86,7 @@ fn talk(stream: UnixStream, config: &Config, busy: &Mutex<()>) -> io::Result<()>
         };
         // Если оболочки уже нет, `?` закроет микрофон вместе с `mic`.
         writeln!(out, "listening")?;
+        wake(config.stt.clone());
         match wait_end(&mut lines, &out, free.then_some(&mic))? {
             End::Gone => return Ok(()),
             End::Cancel => {
@@ -138,6 +139,16 @@ fn wait_end(lines: &mut BufReader<UnixStream>, stream: &UnixStream, mic: Option<
     }
 }
 
+/// Модель распознавания после простоя не в памяти: пока человек говорит, она читается (ADR 0045).
+fn wake(stt: PathBuf) {
+    std::thread::spawn(move || -> io::Result<()> {
+        let mut s = UnixStream::connect(stt)?;
+        s.set_read_timeout(Some(Duration::from_secs(90)))?;
+        wire::send_request(&mut s, Lang::Ru, &[])?;
+        wire::read_reply(&mut s).map(drop)
+    });
+}
+
 fn recognise(stt: &Path, lang: Lang, pcm: &[i16]) -> String {
     if pcm.is_empty() {
         return "error no-mic".into();
@@ -148,7 +159,8 @@ fn recognise(stt: &Path, lang: Lang, pcm: &[i16]) -> String {
     let ask = || -> io::Result<Reply> {
         let mut s = UnixStream::connect(stt)?;
         s.set_read_timeout(Some(Duration::from_secs(90)))?;
-        s.set_write_timeout(Some(Duration::from_secs(10)))?;
+        // Распознаватель может дочитывать модель и ещё не брать запись.
+        s.set_write_timeout(Some(Duration::from_secs(60)))?;
         wire::send_request(&mut s, lang, pcm)?;
         wire::read_reply(&mut s)
     };

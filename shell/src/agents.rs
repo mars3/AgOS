@@ -179,6 +179,17 @@ pub fn set_invited() {
     }
 }
 
+/// Первый запуск пройден. Нет домашней папки: спрашивать негде и незачем.
+pub fn first_run_done() -> bool {
+    config("first-run").is_none_or(|p| p.exists())
+}
+
+pub fn set_first_run_done() {
+    if !first_run_done() {
+        append(config("first-run"), "1");
+    }
+}
+
 fn config(name: &str) -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join(".config/agos").join(name))
 }

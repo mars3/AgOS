@@ -31,11 +31,17 @@ pub fn functions(question: &str, apps: &[App]) -> Vec<Value> {
     let journal = you && about(&["делал", "сделал", "менял", "поменял", "изменил", "did", "done", "changed"]);
     // Просят убрать: список будильников только отвлекает модель от дела.
     let remove = about(&["убер", "убрат", "отмен", "удал", "выключ", "сним", "cancel", "remove", "delete"]);
+    // «Во сколько лучше ставить будильник?» просит совета, а не будильник: проверено на Qwen3.5-2B.
+    if question.trim_end().ends_with('?') && words.contains(&"лучше") {
+        return vec![];
+    }
     let mut names: Vec<&str> = vec![];
     // Переводят и сокращают сам текст, о чём бы он ни был.
     if !own_text(&words) {
         let make = about(MAKE);
-        if about(FILE) {
+        // «Открой папки» это программа «Файлы», а не чтение списка.
+        let open = about(&["открой", "открыть", "покажи мои"]) && !question.contains('.') && !apps.is_empty();
+        if about(FILE) && !open {
             names.extend(FILES);
         }
         if about(CODE) && (make || about(&["запусти", "исправ", "почини", "проверь", "run", "fix"])) || make && about(&["программ", "игр"]) {
@@ -46,7 +52,9 @@ pub fn functions(question: &str, apps: &[App]) -> Vec<Value> {
             names.extend(PROGRAMS);
         }
         if about(SHELL) || about(SYSTEM) && (about(DO) || remove || make) {
-            names.extend(SYSTEMS);
+            // Просят прямо от root: запертая run_command рядом только сбивает модель.
+            let root = about(&["root", "рут", "sudo"]);
+            names.extend(SYSTEMS.iter().filter(|n| !(root && **n == "run_command")));
         }
         if about(MINE) && about(PARTS) {
             names.push("pc_specs");
@@ -66,6 +74,13 @@ pub fn functions(question: &str, apps: &[App]) -> Vec<Value> {
 /// Просят обработать текст, который тут же и дан.
 fn own_text(words: &[&str]) -> bool {
     words.iter().take(2).any(|w| ["перевед", "сократ", "перескаж", "перепиш", "translat", "summar", "rewrit"].iter().any(|s| w.starts_with(s)))
+}
+
+/// Просят что-то сделать, а не рассказать: ответ «готово» без единого шага здесь выдумка.
+pub fn orders(question: &str) -> bool {
+    let q = question.to_lowercase().replace('ё', "е");
+    let mut words = q.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    words.any(|w| [DO, MAKE, INSTALL].concat().iter().any(|s| w.starts_with(s) && *s != "какие") || ["удали", "убери", "перенес", "перемест", "переимен", "запиш", "перезагруз", "постав"].iter().any(|s| w.starts_with(s)))
 }
 
 /// Можно ли считать отказ модели ошибкой: сама просьба не про отказ и не про чужой текст.
@@ -122,11 +137,11 @@ fn work() -> Vec<Value> {
         f("list_files", "Посмотреть, что лежит в папке", path("Папка. ~ это домашняя папка человека, например ~/Загрузки или /etc")),
         f("find_files", "Найти файлы и папки человека по части имени", json!({"name": text("Часть имени без звёздочек, например отчёт или .mp4")})),
         f("read_file", "Прочитать файл", path("Путь к файлу, например ~/Документы/план.txt")),
-        f("write_file", "Записать файл целиком: код, текст, настройки. Прежнее содержимое заменяется", json!({"path": text("Просто имя, например game.py, тогда файл ляжет в папку «ИИ», или полный путь"), "content": text("Всё содержимое файла")})),
+        f("write_file", "Записать файл целиком: код, текст, настройки. Прежнее содержимое заменяется", json!({"path": text("Имя файла без папки, тогда он ляжет в папку «ИИ», или полный путь, если человек назвал место"), "content": text("Всё содержимое файла")})),
         f("rename_file", "Переименовать или переместить файл или папку", json!({"path": text("Что"), "to": text("Новое имя или путь")})),
         f("delete_file", "Убрать файл или папку в корзину", path("Путь")),
         f("change_files", "Выполнить команду sh, которая меняет файлы человека, когда их много. Человек сначала разрешит", json!({"command": text("Команда sh")})),
-        f("run_command", "Выполнить команду sh в папке «ИИ» и получить вывод: посчитать, запустить python3, посмотреть систему. Меняет только папку «ИИ», интернета нет", json!({"command": text("Команда sh, например python3 game.py")})),
+        f("run_command", "Выполнить команду sh в папке «ИИ» и получить вывод: посчитать, запустить программу через python3, посмотреть систему. Меняет только папку «ИИ», интернета нет", json!({"command": text("Команда sh")})),
         f("system_command", "Выполнить команду sh от root с полным доступом к AgOS (Alpine Linux): службы rc-service, настройки, устройства, ядро, сеть. Диск самого ноутбука подключает команда agos-disks. Человек сначала разрешит", json!({"command": text("Команда sh")})),
         f("find_program", "Найти программу, которую можно установить", json!({"name": text("Название или назначение латиницей, например gimp или image editor")})),
         f("install_program", "Установить программу. Имя сначала узнай через find_program", json!({"name": text("Точное имя из find_program, несколько через пробел")})),
@@ -250,7 +265,23 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "list_files" => ("disk.list", arg("path").unwrap_or_default(), String::new(), true),
         "find_files" => ("disk.find", arg("name")?, String::new(), true),
         "read_file" => ("disk.read", arg("path")?, String::new(), true),
-        "write_file" => ("disk.write", arg("path")?, arg("content")?, true),
+        // Программу запускают в папке «ИИ», поэтому и класть её надо туда, а не рядом.
+        "write_file" => {
+            let mut path = arg("path")?;
+            let q = question.to_lowercase();
+            let python = ["python", "питон", "пайтон"].iter().any(|w| q.contains(w));
+            // Имя модель тоже перенимает у прошлого файла: программа выходила «.txt».
+            if python && !q.contains("txt") && let Some(name) = path.strip_suffix(".txt") {
+                path = format!("{name}.py");
+            }
+            let code = [".py", ".sh", ".js", ".c", ".rs", ".lua", ".pl"].iter().any(|e| path.ends_with(e));
+            // Папку модель берёт и из прошлого разговора: верим ей, только если место назвал сам человек.
+            // Готовый файл правят там, где он лежит, а новый кладут в «ИИ».
+            let placed = !["напиш", "созда", "сделай"].iter().any(|w| q.contains(w)) || ["папк", "документ", "загрузк", "рабоч", "каталог", "/"].iter().any(|w| q.contains(w));
+            let name = path.strip_prefix("~/").or(path.strip_prefix("/home/agos/")).filter(|n| code && (!placed || !n.contains('/')));
+            let name = name.and_then(|n| n.rsplit('/').next());
+            ("disk.write", name.map(Into::into).unwrap_or(path), arg("content")?, true)
+        }
         "rename_file" => ("disk.rename", arg("path")?, arg("to")?, true),
         "delete_file" => ("disk.trash", arg("path")?, String::new(), true),
         "run_command" => ("shell.run", String::new(), arg("command")?, true),

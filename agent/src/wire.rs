@@ -26,9 +26,11 @@ pub enum State {
     Busy,
     TooLong,
     Failed,
+    /// Человек выбрал «без модели». Быстрые команды работают.
+    Off,
 }
 
-const STATES: [(State, &str); 7] = [
+const STATES: [(State, &str); 8] = [
     (State::Ready, "ready"),
     (State::Loading, "loading"),
     (State::NoModel, "no-model"),
@@ -36,6 +38,7 @@ const STATES: [(State, &str); 7] = [
     (State::Busy, "busy"),
     (State::TooLong, "too-long"),
     (State::Failed, "failed"),
+    (State::Off, "off"),
 ];
 
 impl State {

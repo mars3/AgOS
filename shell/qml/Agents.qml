@@ -45,6 +45,11 @@ Float {
                     model: ScriptModel { values: Core.ids(window.panel.list) }
                     Agent { required property string modelData; agent: Core.find(window.panel.list, modelData) }
                 }
+                RowLayout {
+                    visible: !!window.panel.better
+                    Small { Layout.fillWidth: true; Layout.leftMargin: 4; text: "Компьютеру по силам " + (window.panel.better || "") + ", она умнее" }
+                    Press { look: "accent"; label: "Поставить"; size: Style.small; padX: 14; padY: 8; onAct: Core.send("agents", "open", ["model"]) }
+                }
                 Small { Layout.fillWidth: true; Layout.margins: 4; visible: !!text; text: window.panel.trouble || ""; color: Style.danger }
                 Small { Layout.fillWidth: true; Layout.margins: 4; visible: !!text; text: window.panel.hint || ""; font.italic: true }
                 RowLayout {

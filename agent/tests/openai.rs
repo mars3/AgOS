@@ -112,7 +112,7 @@ fn own_model_gets_only_what_it_can_use() {
     assert_eq!(chat(&b, &ask), STREAM);
     let got = b.own.recv().unwrap();
     assert_eq!(got["messages"][0]["content"], "Раз\nДва");
-    assert_eq!((got["temperature"].as_u64(), got["max_tokens"].as_u64(), got["stream"].as_bool()), (Some(0), Some(2048), Some(true)));
+    assert_eq!((got["temperature"].as_f64(), got["max_tokens"].as_u64(), got["stream"].as_bool()), (Some(0.2), Some(2048), Some(true)));
     assert_eq!(got["chat_template_kwargs"]["enable_thinking"], false);
     assert_eq!(got["tools"][0]["function"]["name"], "f");
     assert_eq!(got["response_format"], ask["response_format"]);

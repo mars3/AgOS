@@ -19,6 +19,7 @@ pub enum Message {
     Agents(Result<Reply, String>),
     Spent(Result<Reply, String>),
     Accounts(Vec<(Account, Option<Limits>)>),
+    Better(Option<local::Model>),
     Main(String),
     Open(Show),
     Seen(String),
@@ -41,6 +42,8 @@ pub struct Panel {
     crashes: Vec<Crash>,
     muted: Vec<String>,
     running: local::Running,
+    /// Модель, которую стоит поставить вместо той, что есть.
+    better: Option<local::Model>,
 }
 
 fn load() -> Task<Message> {
@@ -124,7 +127,7 @@ impl Part for Panel {
                 if self.main.is_empty() {
                     self.main = OWN.into();
                 }
-                return Task::batch([load(), blocking(fresh, Message::Accounts)]);
+                return Task::batch([load(), blocking(fresh, Message::Accounts), blocking(local::better, Message::Better)]);
             }
             Message::Agents(reply) => {
                 self.loaded = true;
@@ -137,6 +140,7 @@ impl Part for Panel {
             Message::Spent(Ok(Reply::Spent(all))) => self.spent = all,
             Message::Spent(_) => {}
             Message::Accounts(all) => self.accounts = all,
+            Message::Better(m) => self.better = m,
             Message::Main(id) => {
                 if let Err(e) = rules::set_main_agent(&id) {
                     self.trouble = Some(format!("Не записалось: {e}"));
@@ -191,6 +195,7 @@ impl Part for Panel {
             "open": self.open,
             "crashes": self.crashes.iter().map(crash).collect::<Vec<_>>(),
             "list": self.list(),
+            "better": self.better.as_ref().map(|m| &m.name),
             "some": some,
             "trouble": self.trouble,
             "hint": hint,

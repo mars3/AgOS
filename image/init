@@ -86,6 +86,11 @@ new_password() {
 	done
 }
 
+# Ключ у нового раздела ровно один, от пароля человека. Временных и заводских нет (ADR 0046).
+one_key() {
+	[ "$(cryptsetup luksDump "$1" | grep -c '^ *[0-9]*: luks2$')" = 1 ]
+}
+
 add_partition() {
 	sfdisk --relocate gpt-bak-std "/dev/$disk" &&
 		echo "start=$start, size=+, type=linux, name=\"agos-setup\"" |
@@ -95,6 +100,7 @@ add_partition() {
 
 format_data() {
 	printf %s "$password" | cryptsetup luksFormat --batch-mode --type luks2 --key-file - "/dev/$part" &&
+		one_key "/dev/$part" &&
 		printf %s "$password" | cryptsetup open --type luks2 --key-file - "/dev/$part" agos-data &&
 		mkfs.btrfs -q -f -L agos-data "$DATA" &&
 		mount -t btrfs "$DATA" /mnt &&

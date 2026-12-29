@@ -84,7 +84,7 @@ fn own_body(asked: &Value) -> Value {
         "messages": messages,
         "stream": asked["stream"].as_bool().unwrap_or(false),
         "max_tokens": asked["max_tokens"].as_u64().unwrap_or(MAX_OWN_TOKENS).min(MAX_OWN_TOKENS),
-        "temperature": 0,
+        "temperature": crate::llm::temperature(),
         "chat_template_kwargs": {"enable_thinking": false},
     });
     if let Some(tools) = asked["tools"].as_array().filter(|t| !t.is_empty()) {
@@ -166,6 +166,7 @@ impl OpenAi {
             State::Loading => "Своя модель ещё загружается. Подождите минуту",
             State::LowMemory => "Для своей модели не хватает памяти",
             State::NoModel => "Своей модели в этой системе нет",
+            State::Off => "Своя модель выключена. Включить её можно в «Локальной модели»",
             _ => "Своя модель не запустилась",
         };
         Ok(Err((503, why.into())))

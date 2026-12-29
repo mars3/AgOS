@@ -12,7 +12,9 @@
 //! служба `agos-search`, просьба к ней идёт той же дорогой (ADR 0025).
 
 pub mod aside;
+pub mod faults;
 pub mod instant;
+pub mod gpu;
 pub mod llm;
 pub mod local;
 pub mod mcp;
@@ -21,10 +23,12 @@ pub mod model;
 pub mod openai;
 pub mod search;
 pub mod outside;
+pub mod reading;
 pub mod rules;
 pub mod service;
 pub mod settings;
 pub mod skills;
+pub mod tier;
 pub mod wire;
 
 /// Тот же код, что у диктовки: кто на другом конце сокета и отказ от прав.
