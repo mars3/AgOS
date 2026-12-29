@@ -33,7 +33,7 @@ SH
 chmod +x "$work/inside/agos" "$work/inside/agos-ubuntu"
 
 docker run --rm --privileged -v "$PWD:/repo:ro" -v "$work:/work" alpine:3.25.1 sh -eu -c '
-	apk add --no-cache -q bubblewrap
+	apk add --no-cache -q bubblewrap ca-certificates-bundle
 	base=https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release
 	wget -q "$base/SHA256SUMS"
 	name=$(awk "/base-amd64.tar.gz/ {print substr(\$2, 2)}" SHA256SUMS | tail -1)

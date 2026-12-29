@@ -37,8 +37,11 @@ if [ ! -x "$dir/.uv/uv" ]; then
 	chmod +x "$dir/.uv/uv"
 fi
 
+# В ubuntu-base нет списка корневых сертификатов: берём тот, что у самой AgOS.
+cp /etc/ssl/certs/ca-certificates.crt "$dir/.certs.pem"
+
 cd "$dir"
 agos-ubuntu run env UV_CACHE_DIR="$dir/.cache" UV_PYTHON_INSTALL_DIR="$dir/.python" HF_HOME="$dir/.hf" \
-	UV_PYTHON_PREFERENCE=only-managed "$dir/.uv/uv" run "$dir/learn.py"
+	UV_PYTHON_PREFERENCE=only-managed UV_PYTHON=3.12 SSL_CERT_FILE="$dir/.certs.pem" "$dir/.uv/uv" run "$dir/learn.py"
 echo "Проверяю, стала ли модель лучше"
 agos учёба принеси "$dir/layer.gguf"
