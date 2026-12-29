@@ -139,6 +139,7 @@ install -m 0755 wifi/agos-wifi.openrc "$ROOTFS/etc/init.d/agos-wifi"
 build/voice.sh
 build/tts.sh
 build/control.sh
+build/update.sh
 build/cloud.sh
 build/ai.sh
 build/filemanager.sh
@@ -183,6 +184,7 @@ add_svc boot agos-hwprobe
 add_svc boot agos-memory
 add_svc default agos-oom
 add_svc boot agos-wifi
+add_svc boot agos-migrate
 add_svc default dbus
 add_svc default networkmanager
 add_svc default seatd

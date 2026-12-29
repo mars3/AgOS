@@ -99,11 +99,31 @@ lock-check:
 
 build-check:
 	python3 tests/test_build.py
+	python3 tests/test_update.py
 
 run:
 	build/run.sh
 
-usb test test-vm verify-reproducible sbom cve-report bundle sign:
+# Ворота перед выпуском (ADR 0047). Без собранного образа проверяются исходники,
+# с ним ещё права, службы и группы внутри него. Нужен shellcheck.
+.PHONY: verify-invariants
+verify-invariants:
+	python3 tests/test_invariants.py
+	python3 tests/verify_invariants.py $(INVARIANTS)
+
+# Подписывать нечего, пока ворота не пройдены на собранном образе.
+sign: INVARIANTS = --release
+sign: verify-invariants
+
+# Папка с пакетом обновления из собранного образа, без подписи (ADR 0048).
+bundle:
+	python3 build/bundle.py
+
+# Ключа здесь нет: печатает, чем подписать на своей машине, и проверяет подпись.
+sign:
+	python3 build/bundle.py --sign
+
+usb test test-vm verify-reproducible sbom cve-report:
 	@echo "Цель «$@» относится к вехе позже M4 и ещё не сделана." >&2
 	@echo "Сейчас проверяются: make m0-check, make m2-check и make m3-check" >&2
 	@exit 2
@@ -116,6 +136,7 @@ broker-check:
 	cargo test --locked --manifest-path cloud/Cargo.toml
 	cargo test --locked --manifest-path agent/Cargo.toml
 	cargo test --locked --manifest-path search/Cargo.toml
+	cargo test --locked --manifest-path update/Cargo.toml
 
 # Экран доверия. Нужны заголовки libxkbcommon.
 .PHONY: trust-check

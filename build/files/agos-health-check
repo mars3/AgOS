@@ -13,6 +13,13 @@ for word in $(cat /proc/cmdline); do
 done
 [ -n "$slot" ] || exit 1
 [ ! -e /run/agos-boot-ok ] || exit 0
+# Копия, на которой миграция данных не прошла, удачной не считается: следующее
+# включение вернёт другую (ADR 0048).
+if [ -e /run/agos-migrate-failed ]; then
+	echo "<3>agos-health: копия $slot: миграция данных не прошла" > /dev/kmsg
+	[ "$1" = --now ] || while :; do sleep 3600; done
+	exit 0
+fi
 
 # Состояние службы networkmanager не годится: без сети OpenRC считает её
 # неактивной, и ноутбук без Wi‑Fi не отметил бы ни одной загрузки.
@@ -46,6 +53,8 @@ part=$(readlink -f "/sys/dev/block/$(cat /run/agos-system)")
 if set_tries "$(disk_of "${part##*/}")" "$slot" +1; then
 	touch /run/agos-boot-ok
 	logger -t agos-health "копия $slot: загрузка удачная"
+	# Ниже этой версии пакет обновления больше не поставить (ADR 0047).
+	[ ! -x /usr/sbin/agos-update ] || /usr/sbin/agos-update booted
 else
 	complain "не удалось записать счётчик"
 fi

@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# Миграции данных новой копии, до служб, которые эти данные читают (ADR 0048).
+
+description="Миграции данных"
+
+depend() {
+	need localmount
+}
+
+start() {
+	grep -qw agos.safe=1 /proc/cmdline && return 0
+	ebegin "Миграции данных"
+	if ! /usr/sbin/agos-migrate-run; then
+		touch /run/agos-migrate-failed
+		eend 1 "миграция не прошла, эта копия не будет засчитана"
+		return 1
+	fi
+	eend 0
+}

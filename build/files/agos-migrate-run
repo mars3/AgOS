@@ -1,0 +1,18 @@
+#!/bin/sh
+# Выполняет по порядку ещё не выполненные миграции. Первая ошибка останавливает.
+# Отметка ставится только после успеха, поэтому миграция должна переносить
+# повторный запуск. Трогать можно только /var/agos и /home.
+# Аргументы нужны тестам.
+dir=${1:-/usr/share/agos/migrations}
+done_dir=${2:-/var/agos/migrations}
+mkdir -p "$done_dir" || exit 1
+for script in "$dir"/[0-9]*; do
+	[ -f "$script" ] || continue
+	name=${script##*/}
+	[ ! -e "$done_dir/$name" ] || continue
+	if ! sh "$script"; then
+		echo "agos-migrate: не прошла $name" >&2
+		exit 1
+	fi
+	touch "$done_dir/$name" && sync || exit 1
+done
