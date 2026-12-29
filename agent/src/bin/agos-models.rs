@@ -87,7 +87,8 @@ impl Models {
         let possible: Vec<Model> = self.all.iter().filter(|m| local::ready(m) || home(m).is_some()).cloned().collect();
         let in_memory = |m: &&Model| local::weights(m).map_or(home(m) == Some(MEMORY), |w| w.starts_with(MEMORY));
         View {
-            best: computer.best(&possible).map_or(String::new(), |m| m.id.clone()),
+            measured: local::measured(),
+            best: computer.best(&possible, &local::measured()).map_or(String::new(), |m| m.id.clone()),
             computer,
             ready: self.all.iter().filter(|m| local::ready(m)).map(|m| m.id.clone()).collect(),
             memory: self.all.iter().filter(in_memory).map(|m| m.id.clone()).collect(),

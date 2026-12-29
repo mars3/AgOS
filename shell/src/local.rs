@@ -4,7 +4,7 @@
 #[allow(dead_code)]
 mod shared;
 
-pub use shared::{Ask, BUILT_IN, Model, Running, View, running};
+pub use shared::{Ask, BUILT_IN, Model, Running, SLOW, View, guess_mb, running};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;

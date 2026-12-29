@@ -47,6 +47,9 @@ ask '{"get":{"id":"good"}}' > /dev/null
 wait_for 'choice=good .*runs=Good for=good fell=False fast=True' 600
 tr '\0' ' ' < "/proc/$(pgrep -f 'llama-server --model' | head -n 1)/cmdline" | grep -q /var/agos/models/extra/good/ || fail "работает не та модель"
 [ "$(pgrep -f 'llama-server --model' | wc -l)" = 1 ] || fail "прежняя модель осталась в памяти"
+python3 -I -c 'import json
+m = json.load(open("/var/agos/models/measured.json"))
+assert any(x["id"] == "good" and x["speed"] > 0 and x["memory_mb"] > 0 and x["context"] >= 4096 for x in m), m' || fail "замер не записан"
 
 echo "--- после перезагрузки включается сама"
 pkill -x agos-llm; sleep 2
