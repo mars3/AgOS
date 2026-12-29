@@ -1,19 +1,5 @@
 #!/bin/sh
 # Блокировка экрана (ADR 0051). Открывает тот же пароль, что при включении: им же задан пароль человека agos.
-if [ "${1:-}" = date ]; then
-	# Локаль C.UTF-8 называет дни по-английски.
-	read -r week day month <<-EOF
-		$(date '+%u %e %m')
-	EOF
-	set -- понедельник вторник среда четверг пятница суббота воскресенье
-	shift $((week - 1))
-	week=$1
-	set -- января февраля марта апреля мая июня июля августа сентября октября ноября декабря
-	shift $((${month#0} - 1))
-	echo "$week, $day $1"
-	exit 0
-fi
-
 run=/run/user/1000
 # Второй раз не запускается.
 exec 9> "$run/lock.pid"
@@ -26,14 +12,14 @@ flock -n 9 || exit 0
 falls=0
 while [ $falls -lt 5 ]; do
 	began=$(cut -d. -f1 /proc/uptime)
-	if hyprlock -q -c /etc/agos/hypr/hyprlock.conf; then
+	if quickshell -p /usr/share/agos/shell/lock.qml; then
 		rm -f "$run/locked"
 		exit 0
 	fi
-	# Упал, пока экран закрыт: композитор держит его закрытым и ждёт новый hyprlock.
+	# Упал, пока экран закрыт: композитор держит его закрытым и ждёт новый экран блокировки.
 	if [ $(($(cut -d. -f1 /proc/uptime) - began)) -ge 5 ]; then falls=0; else falls=$((falls + 1)); fi
 	sleep 1
 done
-echo "agos-lock: hyprlock не работает" >&2
+echo "agos-lock: экран блокировки не работает" >&2
 rm -f "$run/locked"
 exit 1

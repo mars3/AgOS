@@ -14,6 +14,7 @@ install -D -m 0755 build/files/agos-session "$ROOTFS/usr/sbin/agos-session"
 install -D -m 0755 -t "$ROOTFS/usr/libexec" build/files/agos-desktop build/files/agos-screen build/files/agos-lock "$BUILT/agos-run"
 install -D -m 0644 -t "$ROOTFS/etc/agos/hypr" build/files/hypr/*
 install -D -m 0644 -t "$ROOTFS/etc/agos/labwc" build/files/labwc/*
+install -D -m 0644 -t "$ROOTFS/etc/pam.d" build/files/pam/agos-lock
 # Общий стиль: его читают экран, браузер и файловый менеджер.
 install -D -m 0644 -t "$ROOTFS/usr/share/agos/style" style/agos.css
 install -D -m 0644 -t "$ROOTFS/usr/share/agos/style/icons" style/icons/*.svg
