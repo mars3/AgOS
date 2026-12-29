@@ -17,6 +17,8 @@ pub mod faults;
 pub mod commands;
 pub mod instant;
 pub mod gpu;
+pub mod learn;
+pub mod lessons;
 pub mod llm;
 pub mod local;
 pub mod mcp;

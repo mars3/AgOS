@@ -233,6 +233,9 @@ impl Service {
         if ask.tool == "task.done" {
             return self.finished(ask);
         }
+        if ask.tool == "model.learned" {
+            return self.learned(ask);
+        }
         let Ok(one) = self.one.try_lock() else { return Reply::Denied("Предыдущая просьба ещё не закончена".into()) };
         let mut request = Request { case: None, tool: ask.tool.clone(), object: ask.object.clone(), object_to: None, reason: ask.reason.clone() };
         // Чего ИИ нельзя никогда, до инструмента не доходит. Остальное готовит инструмент.
@@ -416,7 +419,19 @@ impl Service {
             return Reply::Denied("Непонятно, что записать".into());
         }
         let level = registry::find("cli.told").map_or(2, |t| t.level);
-        let record = Record { actor: "outside".into(), tool: "cli.told".into(), object: ask.object.clone(), level, decision: Some("told".into()), note: ask.by.clone(), ..Record::default() };
+        self.note(Record { actor: "outside".into(), tool: "cli.told".into(), object: ask.object.clone(), level, decision: Some("told".into()), note: ask.by.clone(), ..Record::default() })
+    }
+
+    /// Обученный слой проверен и сейчас включится (ADR 0039). Без записи в журнале служба его не включает.
+    fn learned(&self, ask: &Ask) -> Reply {
+        if ask.object.is_empty() || ask.object.len() > 5 || !ask.object.bytes().all(|b| b.is_ascii_digit()) {
+            return Reply::Denied("Непонятно, что записать".into());
+        }
+        let level = registry::find("model.learned").map_or(1, |t| t.level);
+        self.note(Record { actor: "learn".into(), tool: "model.learned".into(), object: ask.object.clone(), level, decision: Some("told".into()), note: "Модель выучила ваши примеры".into(), ..Record::default() })
+    }
+
+    fn note(&self, record: Record) -> Reply {
         match self.lock().broker.journal.write(record) {
             Ok(_) => Reply::Done { said: String::new(), undoable: false },
             Err(e) => {

@@ -3,6 +3,7 @@
 pub mod agents;
 pub mod apps;
 pub mod code;
+pub mod learn;
 pub mod local;
 #[path = "../../agent/src/tier.rs"]
 pub mod tier;

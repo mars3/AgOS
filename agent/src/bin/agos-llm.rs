@@ -5,6 +5,7 @@
 use agos_agent::local::{self, Computer, Measured, Running};
 use agos_agent::tier::{Hw, Tier};
 use agos_agent::gpu::{self, Gpu, Tries};
+use agos_agent::learn::{self, LORA};
 use agos_agent::{LLM_DIR, LLM_SOCKET, MODELS, aside, llm, model, peer};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, chown};
 use std::os::unix::process::CommandExt;
@@ -81,6 +82,7 @@ fn run() -> io::Result<()> {
         println!("agos-llm: {} уже дважды не справилась, считает процессор", g.name);
     }
     let mut failed = None;
+    let mut broken = String::new();
     loop {
         let choice = local::choice();
         // Человек выбрал «без модели»: движка нет, пока он не передумает.
@@ -100,14 +102,17 @@ fn run() -> io::Result<()> {
         let (name, weights) = chosen.clone().unwrap_or_else(|| (local::BUILT_IN.into(), model.weights.clone()));
         let gpu = card.as_ref().map_or(String::new(), |g| g.name.clone());
         println!("agos-llm: {name}, считает {}", if gpu.is_empty() { "процессор" } else { &gpu });
-        let mut now = Running { choice: choice.clone(), name, speed: 0.0, fell, gpu };
+        let mut now = Running { choice: choice.clone(), name, speed: 0.0, fell, gpu, broken_lora: broken.clone() };
         tell(&mut note, &now);
         let _ = fs::remove_file(LLM_SOCKET);
         if card.is_some() {
             // Драйвер может уронить и весь компьютер, поэтому попытка записана до запуска.
             tries.begin(&now.gpu);
         }
-        let mut server = serve(&weights, card.as_ref())?;
+        // Выученное (ADR 0039) прикладывается к модели при запуске, её файл не меняется.
+        let learned = learn::active(Path::new(LORA)).unwrap_or_default().file;
+        let lora = learn::adapter(Path::new(LORA), &weights).filter(|_| learned != broken);
+        let mut server = serve(&weights, card.as_ref(), lora.as_deref())?;
         let (mut asleep, start) = (true, Instant::now());
         loop {
             thread::sleep(Duration::from_secs(1));
@@ -143,6 +148,12 @@ fn run() -> io::Result<()> {
                     println!("agos-llm: {} на видеокарте {} не работает ({how}), считает процессор", now.name, now.gpu);
                     break;
                 }
+                // Не поднялась с выученным: пробуем ту же модель без него.
+                if asleep && lora.is_some() {
+                    println!("agos-llm: с надстройкой {learned} модель не запустилась ({how})");
+                    broken = learned;
+                    break;
+                }
                 // Встроенную поднимет заново OpenRC, он же считает попытки.
                 if chosen.is_none() {
                     return Err(io::Error::other(format!("llama-server остановился: {how}")));
@@ -153,7 +164,7 @@ fn run() -> io::Result<()> {
             }
             // Выбор тот же, но модель только сейчас докачалась в память.
             let came = chosen.is_none() && failed.as_ref() != Some(&choice) && self::chosen(&choice).is_some();
-            if local::choice() != choice || came {
+            if local::choice() != choice || came || learn::active(Path::new(LORA)).unwrap_or_default().file != learned {
                 failed = None;
                 if card.is_some() {
                     tries.forget();
@@ -231,7 +242,7 @@ fn stop(server: &mut Child) -> io::Result<()> {
     server.wait().map(drop)
 }
 
-fn serve(weights: &Path, card: Option<&Gpu>) -> io::Result<Child> {
+fn serve(weights: &Path, card: Option<&Gpu>, lora: Option<&Path>) -> io::Result<Child> {
     let computer = Computer::look();
     // Прошлые разговоры в памяти: вернуться к ним можно без повторного чтения.
     let kept = if computer.ram_mb >= 15000 { "2048" } else { "0" };
@@ -258,6 +269,9 @@ fn serve(weights: &Path, card: Option<&Gpu>) -> io::Result<Child> {
         Some(g) => c.args(["--device", &g.id, "--gpu-layers", "auto", "--fit", "on", "--fit-target", "400"]),
         None => c.args(["--device", "none"]),
     };
+    if let Some(lora) = lora {
+        c.arg("--lora").arg(lora);
+    }
     // SAFETY: между fork и exec один простой вызов. Служба остановилась: модель уходит вместе с ней.
     unsafe {
         c.pre_exec(|| {

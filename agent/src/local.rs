@@ -160,6 +160,8 @@ pub struct Running {
     pub fell: bool,
     /// Имя видеокарты, если считает она. Пусто: процессор.
     pub gpu: String,
+    /// Выученная надстройка, с которой модель не запустилась (ADR 0039).
+    pub broken_lora: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
