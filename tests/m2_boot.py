@@ -314,6 +314,9 @@ def desktop(vm: Machine) -> None:
     """Полоса на месте, список окон композитор отдаёт, домашний экран не закрыть."""
     seat = "su -s /bin/sh agos -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 agos-shell {}'"
     vm.ok("pgrep -f '^/usr/bin/agos-shell bar'")
+    # Программы человека не читают клавиатуру и мышь напрямую (ADR 0047).
+    assert "input" not in vm.ok("id -nG agos").split(), "человек в группе input"
+    vm.refused("su -s /bin/sh agos -c 'head -c0 /dev/input/event0'")
     screen = vm.ok("pgrep -x -f /usr/bin/agos-shell")
     vm.ok(seat.format("home"))
     vm.monitor("sendkey alt-f4")

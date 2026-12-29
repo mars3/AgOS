@@ -133,7 +133,10 @@ install -D -m 0644 shell/fonts/Inter-LICENSE.txt "$ROOTFS/usr/share/licenses/int
 sed -i 's|^tty1::respawn:.*|tty1::respawn:/usr/sbin/agos-session|' "$ROOTFS/etc/inittab"
 grep -q agos-session "$ROOTFS/etc/inittab" || die "в inittab нет tty1"
 chroot "$ROOTFS" /usr/sbin/adduser -D -u 1000 agos
-for group in seat video input; do
+# Группы input здесь нет намеренно: с ней любая программа человека читала бы все
+# нажатия, включая пароли, и могла бы писать их в устройство. Устройства ввода
+# композитору открывает seatd (ADR 0047).
+for group in seat video; do
 	chroot "$ROOTFS" /usr/sbin/addgroup agos "$group"
 done
 mkdir -p "$ROOTFS/etc/doas.d" "$ROOTFS/etc/NetworkManager/conf.d"
