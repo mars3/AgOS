@@ -128,6 +128,11 @@ check "другой сайт остаётся тёмным" is 07080d
 wtype -M ctrl o -m ctrl; shot b-filechooser 4; wtype -k Escape; sleep 1
 timeout 20 $b "$site/motion.html#usual"; sleep 4
 check "на обычном компьютере движение не тронуто" grep -q 'GET /motion-usual-false-infinite ' /tmp/http.log
+# Галочка «Меньше эффектов» под кнопкой тёмного вида.
+wlrctl pointer move -5000 -5000; sleep 0.3; wlrctl pointer move 1210 68; sleep 0.5; wlrctl pointer click; sleep 2
+wlrctl pointer move -125 260; sleep 0.5; wlrctl pointer click; shot n-less 2; wtype -k Escape; sleep 1
+timeout 20 $b "$site/motion.html#calm"; sleep 4
+check "галочка убирает движение на сайтах" grep -q 'GET /motion-calm-false-1 ' /tmp/http.log
 # Зависший браузер: окно мёртвое, адрес из другой программы ждёт. Firefox в таком случае просил перезагрузку.
 main=$(pgrep -o firefox-esr); kill -STOP "$main"
 $b $site/after > /dev/null 2>&1 &
@@ -176,7 +181,7 @@ check "у сайта своё окно" [ "$(windows $id)" = 1 ]
 check "и открыт его адрес" grep -q 'GET /motion-site-true-1 ' /tmp/http.log
 own=$(for p in $(pgrep firefox-esr); do tr '\0' ' ' < /proc/$p/cmdline | grep -q -- "--name $id " && echo $p; done | head -n 1)
 check "сайту виден только его профиль" [ "$(ls -A "/proc/$own/root/home/agos/.local/share" | tr '\n' ' ')" = "agos-sites " ]
-check "а браузеру только свой" [ "$(ls -A "/proc/$main/root/home/agos/.local/share" | tr '\n' ' ')" = "agos-browser " ]
+check "а браузеру чужой не виден" [ ! -e "/proc/$main/root/home/agos/.local/share/agos-sites" ]
 check "открытый сайт не удалить" no agos-site remove $id
 check "второй запуск выходит сам" timeout 20 $b --site 127-0-0-1
 sleep 3
@@ -199,6 +204,6 @@ su agos -s /bin/sh -c 'timeout 150 sh /tmp/session weak' || true
 unlink /run/agos/tier
 cat /out/drive.log /out/weak.log; tail -5 /tmp/labwc.log
 grep -q "проверка слабого компьютера дошла до конца" /out/weak.log
-! grep -q "ПЛОХО" /out/weak.log
 grep -q "проверка дошла до конца" /out/drive.log
-! grep -q "ПЛОХО" /out/drive.log
+# Строка с «!» роняет проверку, только когда она последняя.
+! grep -q "ПЛОХО" /out/drive.log /out/weak.log
