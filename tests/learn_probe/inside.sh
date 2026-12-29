@@ -1,6 +1,6 @@
 #!/bin/bash
-# Проба (ADR 0065): agent/agos-train целиком внутри Alpine, PyTorch в ubuntu-base под bwrap, настоящая Qwen.
-# `agos` и `agos-ubuntu` здесь подставные: первый отдаёт готовые пары, второй только запускает команду в ubuntu.
+# Проба (ADR 0065): agent/agos-train целиком внутри Alpine, PyTorch в среде agos-ubuntu, настоящая Qwen.
+# `agos` здесь подставной: он только отдаёт готовые пары и смотрит на слой.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 work=$PWD/.build/probe
@@ -23,25 +23,19 @@ case "$2" in
 принеси) head -c 4 "$3" | grep -q GGUF && ls -l "$3" ;;
 esac
 SH
-cat > "$work/inside/agos-ubuntu" <<'SH'
-#!/bin/sh
-[ "$1" = run ] || exit 2
-shift
-exec bwrap --unshare-pid --bind /var/agos/ubuntu / --proc /proc --dev /dev --tmpfs /tmp --bind "$HOME" "$HOME" \
-	--ro-bind /etc/resolv.conf /etc/resolv.conf --setenv PATH /usr/bin:/bin "$@"
-SH
+# Настоящая среда Ubuntu из ветки программ (ADR 0067), пока она не слита сюда.
+if [ -f programs/agos-ubuntu ]; then
+	cp programs/agos-ubuntu "$work/inside/agos-ubuntu"
+else
+	curl -fsS -o "$work/inside/agos-ubuntu" https://raw.githubusercontent.com/mars3/AgOS/f1380f2/programs/agos-ubuntu
+fi
 chmod +x "$work/inside/agos" "$work/inside/agos-ubuntu"
 
 docker run --rm --privileged -v "$PWD:/repo:ro" -v "$work:/work" alpine:3.25.1 sh -eu -c '
-	apk add --no-cache -q bubblewrap ca-certificates-bundle
-	base=https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release
-	wget -q "$base/SHA256SUMS"
-	name=$(awk "/base-amd64.tar.gz/ {print substr(\$2, 2)}" SHA256SUMS | tail -1)
-	wget -q "$base/$name"
-	grep " \*$name\$" SHA256SUMS | sed "s/ \*/  /" | sha256sum -c
-	mkdir -p /var/agos/ubuntu /root/home
-	tar -xzf "$name" -C /var/agos/ubuntu
-	export HOME=/root/home PATH=/work/inside:$PATH
+	apk add --no-cache -q bubblewrap ca-certificates-bundle curl flock
+	mkdir -p /home/agos
+	export HOME=/home/agos PATH=/work/inside:$PATH
+	agos-ubuntu setup
 	start=$(date +%s)
 	sh /repo/agent/agos-train
 	echo "секунд всего: $(($(date +%s) - start))"
