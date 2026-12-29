@@ -5,7 +5,7 @@ use std::path::Path;
 
 /// Программы блокировки для Wayland. Имя в `/proc` может взять и чужая программа,
 /// но этим она только запретит спрашивать, разрешить ничего не сможет.
-const LOCKERS: &[&str] = &["hyprlock", "swaylock", "gtklock", "waylock"];
+const LOCKERS: &[&str] = &["agos-lock", "hyprlock", "swaylock", "gtklock", "waylock"];
 
 pub fn locked(proc: &Path) -> bool {
     let all = std::fs::read_dir(proc).into_iter().flatten().flatten();

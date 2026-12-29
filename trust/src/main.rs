@@ -332,5 +332,9 @@ mod tests {
         assert!(!lock::locked(&proc));
         run("300", "hyprlock");
         assert!(lock::locked(&proc));
+        // Блокировка AgOS (ADR 0051): пока экран закрыт, живёт сам сценарий, и hyprlock может перезапускаться.
+        std::fs::remove_dir_all(proc.join("300")).unwrap();
+        run("301", "agos-lock");
+        assert!(lock::locked(&proc));
     }
 }
