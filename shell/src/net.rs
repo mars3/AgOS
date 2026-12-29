@@ -99,6 +99,16 @@ impl Net {
     }
 }
 
+/// Значок сети в полосе. `None`: подключения нет.
+pub fn link() -> Option<&'static str> {
+    link_of(&nmcli(&["-t", "-f", "TYPE,STATE", "device"])?)
+}
+
+fn link_of(devices: &str) -> Option<&'static str> {
+    let up = |kind: &str| devices.lines().any(|l| l.split_once(':') == Some((kind, "connected")));
+    if up("ethernet") { Some("cable") } else { up("wifi").then_some("wifi") }
+}
+
 /// Подключение. Ошибка уже написана для человека.
 pub fn connect(ssid: &str, password: Option<&str>) -> Result<(), String> {
     let mut args = vec!["--wait", "40", "device", "wifi", "connect", ssid];
@@ -146,6 +156,13 @@ mod tests {
         let names: Vec<_> = n.iter().map(|w| (w.ssid.as_str(), w.signal, w.active, w.locked)).collect();
         assert_eq!(names, [("Дом", 60, true, true), ("Кафе", 50, false, false), ("Сосед", 90, false, true), ("Офис", 30, false, true)]);
         assert!(n[3].enterprise);
+    }
+
+    #[test]
+    fn link_icon() {
+        assert_eq!(link_of("wifi:connected\nethernet:unavailable\nloopback:connected (externally)\n"), Some("wifi"));
+        assert_eq!(link_of("wifi:connected\nethernet:connected\n"), Some("cable"));
+        assert_eq!(link_of("wifi:disconnected\n"), None);
     }
 
     #[test]

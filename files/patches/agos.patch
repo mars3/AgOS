@@ -1,0 +1,383 @@
+diff --git a/crates/rf-app/src/addons.rs b/crates/rf-app/src/addons.rs
+index f1daadd..ca5af66 100644
+--- a/crates/rf-app/src/addons.rs
++++ b/crates/rf-app/src/addons.rs
+@@ -520,11 +520,15 @@ pub fn newer(a: &str, b: &str) -> bool {
+ /// again for the rest when it runs out ([`download`]).
+ const BODY_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+ 
+-fn agent() -> ureq::Agent {
++fn agent() -> Result<ureq::Agent, String> {
+     agent_with(BODY_LIMIT)
+ }
+ 
+-fn agent_with(body_limit: std::time::Duration) -> ureq::Agent {
++fn agent_with(body_limit: std::time::Duration) -> Result<ureq::Agent, String> {
++    // AgOS: programs come only with the system, signed; nothing is fetched and started from the internet
++    if cfg!(target_os = "linux") {
++        return Err("AgOS получает программы только вместе с системой".into());
++    }
+     let mut config = ureq::Agent::config_builder()
+         .timeout_connect(Some(std::time::Duration::from_secs(15)))
+         .timeout_recv_body(Some(body_limit))
+@@ -533,7 +537,7 @@ fn agent_with(body_limit: std::time::Duration) -> ureq::Agent {
+     if let Some(proxy) = proxy() {
+         config = config.proxy(Some(proxy));
+     }
+-    config.build().into()
++    Ok(config.build().into())
+ }
+ 
+ /// The proxy the user's own traffic goes through, if there is one. ureq reads only the environment on its own (issue 1477: with
+@@ -601,7 +605,7 @@ pub(crate) fn read_source(from: &str) -> Result<Vec<u8>, String> {
+ /// and the store's theme list (1.17 MB) came out as "EOF while parsing a string".
+ pub(crate) fn read_source_max(from: &str, max: u64) -> Result<Vec<u8>, String> {
+     if from.starts_with("http://") || from.starts_with("https://") {
+-        let resp = agent().get(from).call().map_err(|e| e.to_string())?;
++        let resp = agent()?.get(from).call().map_err(|e| e.to_string())?;
+         if resp.status().as_u16() != 200 {
+             return Err(format!("HTTP {}", resp.status().as_u16()));
+         }
+@@ -651,7 +655,7 @@ fn downloads_in(releases: &serde_json::Value) -> Option<u64> {
+ 
+ /// One answer of GitHub's API, at most 8 MB (a page of a hundred releases with their files is about 1 MB).
+ fn github_json(path: &str) -> Result<serde_json::Value, String> {
+-    let resp = agent_with(std::time::Duration::from_secs(20))
++    let resp = agent_with(std::time::Duration::from_secs(20))?
+         .get(format!("https://api.github.com/{path}"))
+         .header("User-Agent", concat!("rustyfiles/", env!("CARGO_PKG_VERSION")))
+         .header("Accept", "application/vnd.github+json")
+@@ -740,7 +744,7 @@ enum Got {
+ /// from where it stopped.
+ fn fetch(url: &str, sink: &mut Sink, body_limit: std::time::Duration, cancelled: &dyn Fn() -> bool) -> Result<Got, String> {
+     let from = sink.done;
+-    let mut req = agent_with(body_limit).get(url);
++    let mut req = agent_with(body_limit)?.get(url);
+     if from > 0 {
+         req = req.header("Range", format!("bytes={from}-"));
+     }
+diff --git a/crates/rf-app/src/lib.rs b/crates/rf-app/src/lib.rs
+index 2288e40..0cd637d 100644
+--- a/crates/rf-app/src/lib.rs
++++ b/crates/rf-app/src/lib.rs
+@@ -680,6 +680,10 @@ fn open_main_window_handle(
+         }
+     };
+     let options = gpui::WindowOptions {
++        // AgOS: an application always fills the room under the system's bar
++        #[cfg(target_os = "linux")]
++        window_bounds: Some(WindowBounds::Maximized(bounds.get_bounds())),
++        #[cfg(not(target_os = "linux"))]
+         window_bounds: Some(bounds),
+         display_id,
+         window_min_size: Some(size(px(MAIN_WINDOW_MIN_SIZE.0), px(MAIN_WINDOW_MIN_SIZE.1))),
+diff --git a/crates/rf-app/src/linux_stubs.rs b/crates/rf-app/src/linux_stubs.rs
+index c67ba3f..ba7c47d 100644
+--- a/crates/rf-app/src/linux_stubs.rs
++++ b/crates/rf-app/src/linux_stubs.rs
+@@ -353,7 +353,7 @@ pub mod update_splash {
+ 
+ pub mod installer {
+     use gpui::*;
+-    pub const APP_ID: &str = "com.rustyfiles.linux";
++    pub const APP_ID: &str = "agos-files";
+     pub const REPO: &str = "https://github.com/gelenmedya/rustyfiles";
+     pub const DONATE: &str = "https://www.buymeacoffee.com/ozerguzel";
+     pub const IMPORTANT_MARK: &str = "<!-- rustyfiles: important -->";
+diff --git a/crates/rf-app/src/settings_nav.rs b/crates/rf-app/src/settings_nav.rs
+index 1f2c509..724316b 100644
+--- a/crates/rf-app/src/settings_nav.rs
++++ b/crates/rf-app/src/settings_nav.rs
+@@ -188,7 +188,13 @@ pub fn cat_of(sub: Sub) -> Cat {
+ /// Whether a sub-page has something on this system. On Linux the Dock and the rustyfiles desktop do not exist yet (they are
+ /// Windows' shell), and their pages were empty: they are left out of the list, the search and the links to them.
+ pub fn on_this_system(sub: Sub) -> bool {
+-    !(cfg!(target_os = "linux") && matches!(sub, Sub::DockGeneral | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::Desktop))
++    // AgOS: programs come with the system, so there is no add-on store; the rest asks for Windows, the network or a developer.
++    !(cfg!(target_os = "linux")
++        && matches!(
++            sub,
++            Sub::DockGeneral | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::Desktop | Sub::Integration | Sub::Addons | Sub::Ferry
++                | Sub::Organizer | Sub::HyperMouse | Sub::HyperSearch | Sub::GeneralSeasonal | Sub::Admin | Sub::Developer | Sub::Speed
++        ))
+ }
+ 
+ /// A category's sub-pages that are ready, in order.
+diff --git a/crates/rf-app/src/theme.rs b/crates/rf-app/src/theme.rs
+index a4f2c49..f760686 100644
+--- a/crates/rf-app/src/theme.rs
++++ b/crates/rf-app/src/theme.rs
+@@ -656,6 +656,11 @@ pub fn kind_color(cat: crate::icons::Category, dark: bool) -> Hsla {
+         Text => 0x7D8FB3,
+         Other => 0x8E8E93,
+     };
++    // AgOS: one accent colour. A folder wears it, a file has the quiet text colour, its picture tells the kind.
++    #[cfg(target_os = "linux")]
++    if let Some(c) = crate::themes::colour(if matches!(cat, Folder) { "accent" } else { "text_secondary" }, dark) {
++        return c;
++    }
+     // Linux (issue 2): folders wear the desktop's accent (KDE, pywal, GNOME, or the one chosen in Settings), so they change with
+     // the theme instead of staying yellow
+     #[cfg(target_os = "linux")]
+diff --git a/crates/rf-app/src/themes.rs b/crates/rf-app/src/themes.rs
+index 8deedfa..f2d1499 100644
+--- a/crates/rf-app/src/themes.rs
++++ b/crates/rf-app/src/themes.rs
+@@ -218,6 +218,14 @@ pub fn popup_card(dark: bool) -> Option<Hsla> {
+     CURRENT.read().ok()?.as_ref()?.cards[usize::from(dark)]
+ }
+ 
++/// One colour of the theme by its key, for what has no palette at hand.
++#[cfg(target_os = "linux")]
++pub fn colour(key: &str, dark: bool) -> Option<Hsla> {
++    let t = current()?;
++    let set = if dark { &t.dark } else { &t.light };
++    set.iter().find(|(k, _)| k == key).map(|(_, c)| *c)
++}
++
+ /// Puts the theme's colours over a palette (its dark or light set, as the palette is).
+ pub fn apply(p: &mut Palette) {
+     let Some(t) = current() else { return };
+diff --git a/crates/rf-app/src/workspace.rs b/crates/rf-app/src/workspace.rs
+index 8a5bc7f..42d31d7 100644
+--- a/crates/rf-app/src/workspace.rs
++++ b/crates/rf-app/src/workspace.rs
+@@ -4499,6 +4499,22 @@ impl Workspace {
+             }
+             return;
+         }
++        // AgOS: on Linux DirectLook has no sound, video, PDF or old Office formats, so Space opens the system's program for them
++        #[cfg(target_os = "linux")]
++        if let Some((path, _)) = self.active_tab().read(cx).preview_target()
++            && let Some(ext) = path.extension().map(|x| x.to_string_lossy().to_lowercase())
++            && (matches!(crate::icons::category_for_ext(&ext), crate::icons::Category::Video | crate::icons::Category::Audio)
++                || matches!(ext.as_str(), "pdf" | "doc" | "ppt" | "pptx" | "odp" | "rtf"))
++        {
++            self.close_direct_look(cx);
++            std::thread::spawn(move || {
++                let real = if crate::archive_view::split_inside(&path).is_some() { crate::archive_view::real_copy(&path) } else { Some(path) };
++                if let Some(Err(e)) = real.map(|p| rf_win::shell::open(&p)) {
++                    log::warn!("space: {e:#}");
++                }
++            });
++            return;
++        }
+         if !cx.global::<crate::settings::Settings>().directlook_enabled {
+             return;
+         }
+@@ -11375,7 +11391,17 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
+     }
+     let mut out = Vec::new();
+     let mut acc = PathBuf::new();
+-    for comp in path.components() {
++    let mut rest = path;
++    // AgOS: the way starts at the person's own folder, named as the drive is
++    #[cfg(target_os = "linux")]
++    if let Some(home) = dirs::home_dir().filter(|_| !real)
++        && let Ok(inside) = path.strip_prefix(&home)
++    {
++        out.push(("Мои файлы".to_string(), Location::Path(home.clone())));
++        acc = home;
++        rest = inside;
++    }
++    for comp in rest.components() {
+         acc.push(comp.as_os_str());
+         if matches!(comp, std::path::Component::RootDir) {
+             // merge the root separator into the drive crumb
+@@ -13926,7 +13952,7 @@ mod pinned_tab_tests {
+ /// stable across dual-pane switches instead of reverting to the focused pane's folder title (issue #4851).
+ fn window_title_for(custom_name: Option<&str>, active_folder_title: &str) -> String {
+     let label = custom_name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(active_folder_title);
+-    format!("{label} - rustyfiles")
++    format!("{label} - Файлы")
+ }
+ 
+ #[cfg(test)]
+@@ -13948,11 +13974,11 @@ mod named_session_tests {
+ 
+     #[test]
+     fn window_title_keeps_custom_tab_name_across_dual_pane_switches() {
+-        assert_eq!(window_title_for(Some("test1"), "Downloads"), "test1 - rustyfiles");
+-        assert_eq!(window_title_for(Some("test1"), "Documents"), "test1 - rustyfiles");
+-        assert_eq!(window_title_for(Some("  test1  "), "Documents"), "test1 - rustyfiles");
+-        assert_eq!(window_title_for(None, "Downloads"), "Downloads - rustyfiles");
+-        assert_eq!(window_title_for(Some("   "), "Downloads"), "Downloads - rustyfiles");
++        assert_eq!(window_title_for(Some("test1"), "Downloads"), "test1 - Файлы");
++        assert_eq!(window_title_for(Some("test1"), "Documents"), "test1 - Файлы");
++        assert_eq!(window_title_for(Some("  test1  "), "Documents"), "test1 - Файлы");
++        assert_eq!(window_title_for(None, "Downloads"), "Downloads - Файлы");
++        assert_eq!(window_title_for(Some("   "), "Downloads"), "Downloads - Файлы");
+     }
+ 
+     #[test]
+diff --git a/crates/rf-linux/src/devices.rs b/crates/rf-linux/src/devices.rs
+index c856a5e..28ed483 100644
+--- a/crates/rf-linux/src/devices.rs
++++ b/crates/rf-linux/src/devices.rs
+@@ -242,8 +242,18 @@ fn human(bytes: u64) -> String {
+     if gb >= 1000.0 { format!("{:.1} TB", gb / 1000.0) } else if gb >= 1.0 { format!("{gb:.0} GB") } else { format!("{:.0} MB", bytes as f64 / 1e6) }
+ }
+ 
+-/// The volumes as the app's drives, with their letters.
++/// AgOS: the one drive is the person's own folder on the encrypted partition. The system's partitions and the PC's disks are
++/// not theirs to open (docs/adr/0020-files.md).
+ pub fn drives() -> Vec<(Drive, Volume)> {
++    let Some(home) = dirs::home_dir() else { return Vec::new() };
++    let (free, total) = free_and_total(&home).unwrap_or_default();
++    let drive = Drive { root: home.clone(), letter: letter_of(0), label: "Мои файлы".into(), kind: DriveKind::Fixed, total, free, fs: String::new(), external: false, no_media: false };
++    vec![(drive, Volume { mount: Some(home), size: total, ..Default::default() })]
++}
++
++/// Upstream's list: every volume of the computer.
++#[allow(dead_code)]
++fn all_drives() -> Vec<(Drive, Volume)> {
+     scan()
+         .into_iter()
+         .enumerate()
+@@ -300,7 +310,7 @@ pub fn mask() -> u32 {
+     if last.0 == fingerprint && last.1 != 0 {
+         return last.1;
+     }
+-    let n = scan().len();
++    let n = drives().len();
+     let letters: u32 = (0..n).fold(0, |m, i| m | (1 << (letter_of(i) as u32 - 'A' as u32)));
+     let m = letters | ((fingerprint as u32) & 0xFC00_0000);
+     *last = (fingerprint, m);
+diff --git a/crates/rf-linux/src/platform.rs b/crates/rf-linux/src/platform.rs
+index 61d1213..29c2e27 100644
+--- a/crates/rf-linux/src/platform.rs
++++ b/crates/rf-linux/src/platform.rs
+@@ -3963,10 +3963,9 @@ pub mod known {
+     pub enum KnownFolder { Desktop, Downloads, Documents, Pictures, Music, Videos, Profile }
+ 
+     impl KnownFolder {
+-        pub const PINNED_DEFAULTS: [KnownFolder; 6] = [
+-            KnownFolder::Desktop,
+-            KnownFolder::Downloads,
++        pub const PINNED_DEFAULTS: [KnownFolder; 5] = [
+             KnownFolder::Documents,
++            KnownFolder::Downloads,
+             KnownFolder::Pictures,
+             KnownFolder::Music,
+             KnownFolder::Videos,
+@@ -3974,13 +3973,13 @@ pub mod known {
+ 
+         pub fn title(self) -> &'static str {
+             match self {
+-                Self::Desktop => "Desktop",
+-                Self::Downloads => "Downloads",
+-                Self::Documents => "Documents",
+-                Self::Pictures => "Pictures",
+-                Self::Music => "Music",
+-                Self::Videos => "Videos",
+-                Self::Profile => "Home",
++                Self::Desktop => "Рабочий стол",
++                Self::Downloads => "Загрузки",
++                Self::Documents => "Документы",
++                Self::Pictures => "Изображения",
++                Self::Music => "Музыка",
++                Self::Videos => "Видео",
++                Self::Profile => "Мои файлы",
+             }
+         }
+ 
+@@ -4001,12 +4000,11 @@ pub mod known {
+         }
+     }
+ 
++    /// AgOS: the home folder is left out, it is the one drive (`devices::drives`), and there is no desktop.
+     pub fn known_folders() -> Vec<(KnownFolder, PathBuf)> {
+         [
+-            KnownFolder::Profile,
+-            KnownFolder::Desktop,
+-            KnownFolder::Downloads,
+             KnownFolder::Documents,
++            KnownFolder::Downloads,
+             KnownFolder::Pictures,
+             KnownFolder::Music,
+             KnownFolder::Videos,
+@@ -5227,13 +5225,34 @@ pub mod shell {
+     /// xdg-open on every desktop (it asks GNOME, KDE, Xfce and the others in their own way), GNOME's gio when xdg-utils is missing.
+     const OPENERS: &[&[&str]] = &[&["xdg-open"], &["gio", "open"]];
+ 
++    /// AgOS: the first 8 KB have no control bytes and are UTF-8 (a letter may be cut at the end).
++    fn looks_like_text(path: &Path) -> bool {
++        use std::io::Read;
++        let mut head = Vec::new();
++        let read = std::fs::File::open(path).and_then(|f| f.take(8192).read_to_end(&mut head));
++        read.is_ok()
++            && !head.iter().any(|b| *b < 9 || (14..27).contains(b))
++            && std::str::from_utf8(&head).map_or_else(|e| e.error_len().is_none(), |_| true)
++    }
++
+     /// Opens a file, a folder or an address with what the desktop opens it with, as a double click in its own file manager does.
+     /// Answers at once (many callers are on the interface thread): the opener runs on its own, and a failure it reports goes to the log.
+     pub fn open(path: &Path) -> anyhow::Result<()> {
++        // AgOS: the program of the file's type, from mimeapps.list; there is no xdg-open
++        let items = [path.to_path_buf()];
++        if let Some(ext) = crate::openwith::ext_for_items(&items)
++            && let Some(app) = crate::openwith::handlers(&ext).first()
++        {
++            return crate::openwith::invoke(&ext, &app.id, &items);
++        }
++        // README, LICENSE and unknown types that are plain text go to the text editor
++        if looks_like_text(path) {
++            return crate::openwith::open_in_text_editor(&items);
++        }
+         let opener = OPENERS
+             .iter()
+             .find(|o| crate::on_path(o[0]))
+-            .ok_or_else(|| anyhow::anyhow!("nothing opens files here: neither xdg-open nor gio is installed (install xdg-utils)"))?;
++            .ok_or_else(|| anyhow::anyhow!("в AgOS пока нет программы для таких файлов"))?;
+         let args = opener[1..].iter().map(std::ffi::OsStr::new).chain(std::iter::once(path.as_os_str()));
+         spawn_detached(Path::new(opener[0]), args, None)
+     }
+diff --git a/crates/rf-ui/src/title_bar.rs b/crates/rf-ui/src/title_bar.rs
+index 87ac3be..37b3981 100644
+--- a/crates/rf-ui/src/title_bar.rs
++++ b/crates/rf-ui/src/title_bar.rs
+@@ -51,7 +51,8 @@ const STANDARD: WindowButtonLayout = WindowButtonLayout {
+ };
+ 
+ fn layout(window: &Window, cx: &App) -> Option<WindowButtonLayout> {
+-    if cfg!(target_os = "macos") {
++    // AgOS: the system's own bar above the window has the close button.
++    if cfg!(any(target_os = "macos", target_os = "linux")) {
+         None
+     } else if cfg!(target_os = "linux") {
+         // A server-decorated window already has a full set of buttons.
+@@ -174,7 +175,7 @@ impl RenderOnce for TitleBar {
+         } else {
+             drag
+         };
+-        #[cfg(any(target_os = "linux", target_os = "macos"))]
++        #[cfg(target_os = "macos")]
+         let mut bar = movable(bar, window, cx);
+         bar = bar.child(drag.child(self.content));
+         if let Some(layout) = layout {
+@@ -186,7 +187,7 @@ impl RenderOnce for TitleBar {
+ 
+ // Only client-managed moves need a remembered press. A child that took the
+ // press must keep its click even if the pointer travels a few pixels.
+-#[cfg(any(target_os = "linux", target_os = "macos"))]
++#[cfg(target_os = "macos")]
+ fn movable(drag: Stateful<Div>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+     struct Press {
+         armed: bool,
+diff --git a/crates/rf-ui/src/tokens.rs b/crates/rf-ui/src/tokens.rs
+index c7e083d..7f2e9a2 100644
+--- a/crates/rf-ui/src/tokens.rs
++++ b/crates/rf-ui/src/tokens.rs
+@@ -5,9 +5,9 @@ use gpui::{Pixels, Styled, px};
+ pub mod radius {
+     use gpui::{Pixels, px};
+ 
+-    pub const SMALL: Pixels = px(6.);
+-    pub const MEDIUM: Pixels = px(8.);
+-    pub const LARGE: Pixels = px(12.);
++    pub const SMALL: Pixels = px(10.);
++    pub const MEDIUM: Pixels = px(14.);
++    pub const LARGE: Pixels = px(24.);
+     pub const PILL: Pixels = px(9999.);
+ }
+ 

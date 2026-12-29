@@ -1,0 +1,3 @@
+# magpie, лицензия MIT. git сверяет содержимое с номером коммита.
+MAGPIE_URL=https://github.com/yetone/magpie
+MAGPIE_COMMIT=c1c0da666c3e3356adcc85b3e6581f917fb4fde6

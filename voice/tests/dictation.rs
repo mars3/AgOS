@@ -148,6 +148,28 @@ fn speech_becomes_one_line_of_text() {
 }
 
 #[test]
+fn phrase_ends_without_a_key() {
+    let mut b = Bench::new();
+    let stt = b.fake_stt(Reply::Text("Открой браузер.".into()));
+    // Секунда звука, потом тишина без конца.
+    let sound = b.sound(1.0);
+    let script = b.path("mic.sh");
+    fs::write(&script, format!("head -c 32000 /dev/zero; {sound}; exec cat /dev/zero\n")).unwrap();
+    let mut shell = b.voice(&format!("sh {}", script.display()));
+    shell.say("start ru free");
+    assert_eq!([shell.hear(), shell.hear(), shell.hear()], ["listening", "heard", "text Открой браузер."]);
+    assert_eq!(stt.join().unwrap().0, Lang::Ru);
+}
+
+#[test]
+fn nobody_speaks() {
+    let mut b = Bench::new();
+    let mut shell = b.voice("cat /dev/zero");
+    shell.say("start ru free");
+    assert_eq!([shell.hear(), shell.hear()], ["listening", "empty"]);
+}
+
+#[test]
 fn silence_never_reaches_the_model() {
     let mut b = Bench::new();
     // Распознавателя нет: обращение к нему дало бы «no-service».

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Файловый менеджер: agos-files [папка]. Второй запуск передаёт папку уже открытому окну.
+set -eu
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+share=/usr/share/agos/files
+mkdir -p "$config/rustyfiles/themes"
+# Папки человека. Если он их переименовал или убрал, не возвращаем.
+if [ ! -e "$config/user-dirs.dirs" ]; then
+	while IFS='"' read -r _ dir _; do
+		mkdir -p "$HOME/${dir#\$HOME/}"
+	done < "$share/user-dirs.dirs"
+	cp "$share/user-dirs.dirs" "$config/user-dirs.dirs"
+fi
+[ -e "$config/rustyfiles/settings.toml" ] || cp "$share/settings.toml" "$config/rustyfiles/settings.toml"
+# Тема приходит с системой и обновляется вместе с ней.
+rm -rf "$config/rustyfiles/themes/AgOS"
+cp -r "$share/theme" "$config/rustyfiles/themes/AgOS"
+exec /usr/libexec/agos/rustyfiles "$@"

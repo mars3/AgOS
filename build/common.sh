@@ -2,7 +2,7 @@
 
 MINIROOT_URL="https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz"
 MINIROOT_SHA="b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53"
-ROOT_UUID="a605da7a-1111-4250-8000-000000000001"
+BUILD_EPOCH=1798070400 # 24.12.2026, время файлов в образе
 
 die() {
 	echo "agos: $*" >&2

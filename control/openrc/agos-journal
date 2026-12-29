@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# Журнал действий ИИ. Без него брокер ничего не разрешает.
+
+name="Журнал"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-journal
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need localmount
+}
+
+start_pre() {
+	checkpath -d -m 0755 /run/agos
+}

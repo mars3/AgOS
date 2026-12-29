@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# Служба прав: решает, что ИИ можно, и ждёт ответа человека.
+
+name="Служба прав"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-broker
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need localmount agos-journal
+}
+
+start_pre() {
+	checkpath -d -m 0755 /run/agos
+}

@@ -3,7 +3,8 @@
 
 name="Распознавание речи"
 supervisor=supervise-daemon
-command=/usr/libexec/agos-stt
+command=/usr/libexec/agos-yield
+command_args=/usr/libexec/agos-stt
 respawn_delay=2
 respawn_max=5
 

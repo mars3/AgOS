@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Цвета текста. Имена заменяет apps/install.sh числами из style/agos.css. -->
+<style-scheme id="agos" name="AgOS" version="1.0">
+  <style name="text" foreground="@text@" background="@bg@"/>
+  <style name="cursor" foreground="@accent@"/>
+  <style name="selection" foreground="@text@" background="@surface-selected@"/>
+  <style name="current-line" background="@surface@"/>
+  <style name="line-numbers" foreground="@muted@" background="@bar@"/>
+  <style name="bracket-match" foreground="@accent@" bold="true"/>
+  <style name="search-match" foreground="@on-accent@" background="@accent@"/>
+  <style name="def:comment" foreground="@muted@" italic="true"/>
+  <style name="def:string" foreground="@accent@"/>
+  <style name="def:keyword" foreground="@text@" bold="true"/>
+  <style name="def:type" foreground="@text@" bold="true"/>
+  <style name="def:heading" foreground="@accent@" bold="true"/>
+  <style name="def:link-text" foreground="@accent@" underline="low"/>
+  <style name="def:error" foreground="@danger@"/>
+</style-scheme>

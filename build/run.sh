@@ -1,7 +1,11 @@
 #!/bin/bash
 # Загрузка agos.img в QEMU. Без переменных — интерактивная консоль.
-# AGOS_BOOT_CHECK=1 — молча, журнал в build/out/serial.log. Останавливает её вызвавший тест.
+# Сам образ не меняется: машина работает с копией build/out/disk.img на 32 ГиБ.
+# Копия, а с ней пароль и данные, живёт до следующей сборки образа.
+# AGOS_MONITOR=1 — монитор QEMU в сокете monitor.sock, через него тест нажимает клавиши.
 # AGOS_USB=1 — образ виден как USB-флешка.
+# AGOS_SLOW=1 — диск не быстрее дешёвой флешки, так меряет tests/speed_boot.py.
+# AGOS_MEMORY, AGOS_CPUS — память в МиБ и ядра.
 # AGOS_OTHER_DISK=файл — второй диск, как диск с Windows в настоящем ПК.
 set -euo pipefail
 
@@ -26,17 +30,26 @@ fi
 [ -e /dev/kvm ] || die "нет /dev/kvm, загрузка на TCG здесь не принимается"
 
 install -m 0644 "$TOOL/usr/share/OVMF/OVMF_VARS.fd" "$TOOL/work/ovmf-vars.fd"
-# Жёсткая ссылка: QEMU видит тот же файл образа без подключения репозитория.
-ln -f "$IMG" "$TOOL/work/agos.img" || die "корень сборки должен быть на том же диске, что и образ"
+DISK="$AGOS_ROOT/build/out/disk.img"
+if [ ! -f "$DISK" ] || [ "$IMG" -nt "$DISK" ]; then
+	cp --sparse=always "$IMG" "$DISK"
+	truncate -s 32G "$DISK"
+fi
+# Жёсткая ссылка: QEMU видит тот же файл диска без подключения репозитория.
+ln -f "$DISK" "$TOOL/work/disk.img" || die "корень сборки должен быть на том же диске, что и образ"
 
-serial_args="-nographic"
-if [ "${AGOS_BOOT_CHECK:-}" = 1 ]; then
-	: > "$AGOS_ROOT/build/out/serial.log"
-	ln -f "$AGOS_ROOT/build/out/serial.log" "$TOOL/work/serial.log"
-	serial_args="-display none -monitor none -serial file:/work/serial.log"
+serial_args="-nographic -smbios type=1,product=agos-console"
+if [ "${AGOS_MONITOR:-}" = 1 ]; then
+	serial_args="-display none -serial stdio -monitor unix:/work/monitor.sock,server=on,wait=off"
 fi
 
-disk_args=(-blockdev driver=file,node-name=img,filename=/work/agos.img -blockdev driver=raw,node-name=hd,file=img)
+disk_args=(-blockdev driver=file,node-name=img,filename=/work/disk.img)
+if [ "${AGOS_SLOW:-}" = 1 ]; then
+	disk_args+=(-object throttle-group,id=slow,x-bps-read=25000000,x-iops-read=1500,x-bps-write=8000000,x-iops-write=100
+		-blockdev driver=raw,node-name=fast,file=img -blockdev driver=throttle,node-name=hd,throttle-group=slow,file=fast)
+else
+	disk_args+=(-blockdev driver=raw,node-name=hd,file=img)
+fi
 if [ "${AGOS_USB:-}" = 1 ]; then
 	disk_args+=(-device qemu-xhci -device usb-kbd -device usb-storage,id=stick,drive=hd,removable=on,bootindex=0)
 else
@@ -51,8 +64,8 @@ fi
 in_tool /usr/bin/qemu-system-x86_64 \
 	-machine q35,accel=kvm \
 	-cpu host \
-	-m 2048 \
-	-smp 2 \
+	-m "${AGOS_MEMORY:-4096}" \
+	-smp "${AGOS_CPUS:-2}" \
 	-no-reboot \
 	$serial_args \
 	-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \

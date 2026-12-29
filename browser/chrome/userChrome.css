@@ -1,0 +1,96 @@
+/* Окно браузера в стиле AgOS. Числа и цвета: /usr/share/agos/style/agos.css */
+@import url("file:///usr/share/agos/style/agos.css");
+@import url("tokens.css");
+
+:root {
+  --toolbox-background-color: var(--agos-bar) !important;
+  --toolbox-background-color-inactive: var(--agos-bar) !important;
+  --toolbox-text-color: var(--agos-text) !important;
+  --toolbox-text-color-inactive: var(--agos-text) !important;
+  --inactive-titlebar-opacity: 1 !important;
+  --toolbar-background-color: var(--agos-bar) !important;
+  --toolbar-text-color: var(--agos-text) !important;
+  --chrome-content-separator-color: var(--agos-line) !important;
+  --tabs-navbar-separator-color: transparent !important;
+  --sidebar-background-color: var(--agos-bar) !important;
+  --sidebar-text-color: var(--agos-text) !important;
+  --sidebar-border-color: var(--agos-line) !important;
+
+  --toolbar-field-background-color: var(--agos-field) !important;
+  --toolbar-field-background-color-focus: var(--agos-field) !important;
+  --toolbar-field-border-color: var(--agos-line) !important;
+  --toolbar-field-border-color-focus: var(--agos-accent) !important;
+  --toolbar-field-text-color: var(--agos-text) !important;
+  --toolbar-field-text-color-focus: var(--agos-text) !important;
+  --urlbar-border-radius: var(--agos-radius-field) !important;
+  --urlbar-min-height: 36px !important;
+  --urlbarview-background-color-selected: var(--agos-surface-selected) !important;
+  --urlbarview-background-color-hover: var(--agos-surface-hover) !important;
+  --urlbarview-text-color-selected: var(--agos-text) !important;
+  /* Пустая вкладка, пока страница не пришла. */
+  --tabpanel-background-color: var(--agos-bg) !important;
+  --urlbar-box-background-color: var(--agos-surface) !important;
+  --urlbar-box-background-color-hover: var(--agos-surface-hover) !important;
+
+  --toolbarbutton-border-radius: var(--agos-radius-field) !important;
+  --toolbarbutton-background-color-hover: var(--agos-surface-hover) !important;
+  --toolbarbutton-background-color-active: var(--agos-surface-selected) !important;
+  --toolbarbutton-icon-fill: var(--agos-text) !important;
+  --toolbarbutton-icon-fill-attention: var(--agos-accent) !important;
+
+  --tabstrip-inner-border: none !important;
+  --tab-border-radius: var(--agos-radius-field) !important;
+  --tab-min-height: 36px !important;
+  --tab-background-color-selected: var(--agos-surface-selected) !important;
+  --tab-background-color-hover: var(--agos-surface-hover) !important;
+  --tab-selected-bgcolor: var(--agos-surface-selected) !important;
+  --tab-selected-textcolor: var(--agos-text) !important;
+  --tab-selected-shadow: none !important;
+
+  font-family: var(--agos-font), sans-serif !important;
+  font-size: var(--agos-size-small) !important;
+}
+
+/* Закрыть и свернуть окно можно полосой AgOS наверху экрана. */
+.titlebar-buttonbox-container,
+.titlebar-spacer { display: none !important; }
+
+#navigator-toolbox { border-bottom: 1px solid var(--agos-line) !important; }
+#nav-bar { border-top: none !important; padding: 2px var(--agos-gap-small) 6px !important; }
+#TabsToolbar { padding-inline: var(--agos-gap-small) !important; }
+
+.tabbrowser-tab:not([selected]) .tab-label { color: var(--agos-muted) !important; }
+.tabbrowser-tab[selected] .tab-label { font-weight: var(--agos-weight-medium) !important; }
+
+.urlbar-background { box-shadow: none !important; }
+
+/* Меню: строка 14 с подсветкой, как в списках AgOS. */
+menupopup, panel {
+  font-family: var(--agos-font), sans-serif !important;
+  font-size: var(--agos-size-small) !important;
+}
+menupopup {
+  appearance: none !important;
+  --panel-background: var(--agos-surface) !important;
+  --panel-background-color: var(--agos-surface) !important;
+  --panel-border-color: var(--agos-line) !important;
+  --panel-border-radius: var(--agos-radius-field) !important;
+  background-color: transparent !important;
+}
+menupopup > :is(menuitem, menu) {
+  appearance: none !important;
+  min-height: 32px !important;
+  margin-inline: 4px !important;
+  border-radius: 10px !important;
+  color: var(--agos-text) !important;
+}
+menupopup > :is(menuitem, menu)[_moz-menuactive]:not([disabled]) { background-color: var(--agos-surface-hover) !important; }
+menupopup > :is(menuitem, menu)[disabled] { opacity: 0.45 !important; }
+menupopup > menuseparator { appearance: none !important; border-top: 1px solid var(--agos-line) !important; margin: 4px 12px !important; padding: 0 !important; }
+
+/* Картинка, раскрывающая список вкладок и Firefox View: лишнее на одном окне. */
+#firefox-view-button, #fxa-toolbar-menu-button { display: none !important; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .toolbarbutton-1, .tab-background { transition: background-color var(--agos-motion) !important; }
+}

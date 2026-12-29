@@ -12,3 +12,4 @@ __pycache__/
 .packages/
 build/out/
 *.img
+target/

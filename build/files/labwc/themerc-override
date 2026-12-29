@@ -1,0 +1,21 @@
+# Диалоги и список окон по Alt+Tab. Цвета из style/agos.css.
+border.width: 1
+window.active.border.color: #2b2d34
+window.inactive.border.color: #2b2d34
+window.active.title.bg.color: #0e0f15
+window.inactive.title.bg.color: #0e0f15
+window.active.label.text.color: #f1f1f6
+window.inactive.label.text.color: #b4b7c6
+window.active.button.unpressed.image.color: #b4b7c6
+window.inactive.button.unpressed.image.color: #b4b7c6
+window.titlebar.padding.height: 8
+window.titlebar.padding.width: 10
+osd.bg.color: #181a20
+osd.border.color: #2b2d34
+osd.border.width: 1
+osd.label.text.color: #f1f1f6
+osd.window-switcher.style-classic.padding: 10
+osd.window-switcher.style-classic.item.padding.x: 14
+osd.window-switcher.style-classic.item.padding.y: 11
+osd.window-switcher.style-classic.item.active.border.color: #181a20
+osd.window-switcher.style-classic.item.active.bg.color: #2d2f37

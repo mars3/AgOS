@@ -20,7 +20,7 @@ if [ ! -e "$soft" ]; then
 fi
 clear
 echo "AgOS работает, но экран не запустился (код $code)."
-echo "Сфотографируйте этот текст. Выключить: Ctrl+Alt+F2, войти как root без пароля, poweroff."
+echo "Сфотографируйте этот текст. Выключить: Ctrl+Alt+F2, войти как root с паролем диска, poweroff."
 echo
 tail -n 25 "$log"
 sleep 30
