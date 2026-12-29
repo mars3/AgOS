@@ -9,6 +9,12 @@ mkdir -p "$CACHE"
 tiny=$CACHE/stories15M-q4_0.gguf
 [ -s "$tiny" ] || curl -fsSL --retry 3 -o "$tiny" https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories15M-q4_0.gguf
 sudo modprobe zram
+# На машинах GitHub zram0 иногда уже занят их собственной подкачкой, и проверке своей не включить.
+# Освобождаем только там: на своей машине чужую подкачку не трогать.
+if [ -n "${CI:-}" ] && grep -q '^/dev/zram0 ' /proc/swaps; then
+	sudo swapoff /dev/zram0
+	echo 1 | sudo tee /sys/block/zram0/reset > /dev/null
+fi
 
 docker run --rm -i --privileged -v "$PWD:/repo:ro" -v "$tiny:/tiny.gguf:ro" alpine:3.25.1 sh -eu <<'IN'
 apk add --no-cache -q llama-server libggml-cpu earlyoom openrc curl python3
