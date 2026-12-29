@@ -75,7 +75,7 @@ grep -E 'SIGTERM to process' /tmp/oom.log | head -1 | grep -q "process $model .*
 kill $(jobs -p) 2>/dev/null || true
 
 echo "--- службу прав не закрывает и ядро"
-cp /repo/control/openrc/agos-journal /etc/init.d/agos-journal
+install -m 0755 /repo/control/openrc/agos-journal /etc/init.d/agos-journal
 sed -i 's/need localmount/true/' /etc/init.d/agos-journal
 printf '#!/bin/sh\nexec sleep 600\n' > /usr/libexec/agos-journal
 chmod +x /usr/libexec/agos-journal
@@ -86,7 +86,7 @@ echo "oom_score_adj: $(cat /proc/$guarded/oom_score_adj)"
 [ "$(cat /proc/$guarded/oom_score_adj)" = -1000 ]
 
 echo "--- сжатая подкачка"
-cp /repo/hw/agos-memory.openrc /etc/init.d/agos-memory
+install -m 0755 /repo/hw/agos-memory.openrc /etc/init.d/agos-memory
 sed -i 's/need localmount/true/' /etc/init.d/agos-memory
 rc-service agos-memory start
 grep zram0 /proc/swaps
