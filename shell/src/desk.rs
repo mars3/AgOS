@@ -91,6 +91,15 @@ pub fn another(id: &str) -> bool {
     true
 }
 
+/// Блокировка экрана (ADR 0051). `agos-lock` живёт, пока экран не откроют паролем, и второй раз не запускается.
+pub fn lock() {
+    std::thread::spawn(|| {
+        if let Err(e) = std::process::Command::new("/usr/libexec/agos-lock").status() {
+            eprintln!("agos-lock: {e}");
+        }
+    });
+}
+
 pub fn launch(id: &str, what: Option<&str>) -> Result<String, String> {
     let app = apps::load().into_iter().find(|a| a.id == id).ok_or("Такого приложения нет")?;
     let show = || windows::show(|w| app.owns(&w.app));

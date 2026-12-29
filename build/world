@@ -12,6 +12,7 @@ wpa_supplicant
 wireless-regdb
 seatd
 hyprland
+hyprlock
 labwc
 jemalloc
 qt6-qtbase
