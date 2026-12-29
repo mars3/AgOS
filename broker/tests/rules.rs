@@ -241,7 +241,7 @@ fn module_cannot_change_rights() {
 
 #[test]
 fn registry_decides_the_level() {
-    assert_eq!(TOOLS.len(), 77);
+    assert_eq!(TOOLS.len(), 80);
     for t in TOOLS {
         assert_eq!(TOOLS.iter().filter(|x| x.name == t.name).count(), 1, "{}", t.name);
     }
@@ -484,7 +484,7 @@ fn trusted_agent_gets_small_things_and_commands() {
 /// Решение Марса, ADR 0038: одно «да» на дело, следующее дело спрашивает заново.
 #[test]
 fn one_yes_covers_the_whole_task_and_nothing_else() {
-    let whole = ["disk.write_hidden", "disk.trash", "shell.change", "system.run", "system.repair", "program.install", "program.remove"];
+    let whole = ["disk.write_hidden", "disk.trash", "shell.change", "system.run", "system.repair", "system.doctor.services", "program.install", "program.remove"];
     assert_eq!(TOOLS.iter().filter(|t| t.whole).map(|t| t.name).collect::<Vec<_>>(), whole);
     let mut b = broker();
     let of = |task| Facts { own: true, task, text: "x".into(), ..Default::default() };
@@ -541,4 +541,16 @@ fn stop_button_also_stops_small_things() {
 
 fn agent_with(b: &mut B, tool: &str) -> Decision {
     b.submit(Actor::Agent, bare(tool, "x"), Facts { text: "x".into(), ..Default::default() }, NOW).unwrap()
+}
+
+/// Доктор смотрит без вопроса, а чинит только с «да» (ADR 0047).
+#[test]
+fn doctor_looks_freely_and_mends_after_yes() {
+    let mut b = broker();
+    assert!(matches!(b.submit(Actor::Agent, bare("system.doctor.check", ""), Facts::default(), 0), Ok(Decision::Allowed { .. })));
+    for (tool, level) in [("system.doctor.sound", 1), ("system.doctor.services", 2)] {
+        let own = Facts { own: true, ..Facts::default() };
+        let d = b.submit(Actor::Agent, bare(tool, ""), own, 0).unwrap();
+        assert_eq!(q(d).level, level, "{tool}");
+    }
 }

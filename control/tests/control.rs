@@ -420,3 +420,39 @@ fn long_work_does_not_hold_the_rest() {
     thread::sleep(Duration::from_secs(4));
     assert!(b.dir.join("home/ИИ/начало").exists() && !b.dir.join("home/ИИ/конец").exists());
 }
+
+/// Доктор через настоящие службы: проверка без вопроса и для программы через MCP, починка после «да» (ADR 0047).
+#[test]
+fn doctor_checks_at_once_and_mends_after_yes() {
+    let b = bench("doctor", 5000);
+    let system = b.dir.join("system");
+    let put = |path: &str, text: &str| {
+        let p = system.join(path);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, text).unwrap();
+        fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    };
+    put("proc/asound/cards", " 0 [PCH]: HDA-Intel\n");
+    put("usr/bin/amixer", "#!/bin/sh\nd=${0%/*}; case \"$*\" in *sset*) : > $d/on ;; esac; [ -e $d/on ] && echo 'Playback 40 [50%] [on]' || echo 'Playback 0 [0%] [off]'\n");
+    let l = UnixListener::bind(b.dir.join("root.sock")).unwrap();
+    let hands = Root { home: b.dir.join("home"), system: system.clone(), ..Root::default() };
+    thread::spawn(move || root::serve(hands, &l, peer::me().uid));
+    let mut h = b.human();
+    let Reply::Done { said, undoable: false } = b.agent(outside("system.doctor.check", "", "")).join().unwrap() else { panic!() };
+    assert!(said.contains("✗ Звук: выключен"), "{said}");
+    let no = b.agent(outside("system.doctor.sound", "", ""));
+    let card = h.card();
+    assert_eq!((card.what.as_str(), card.by.as_str()), ("Включить звук", "DeepSeek"));
+    assert!(card.details.contains("50 %"), "{}", card.details);
+    h.say(card.id, false);
+    assert!(matches!(no.join().unwrap(), Reply::Denied(_)));
+    assert!(!system.join("usr/bin/on").exists(), "после отказа ничего не меняется");
+    let yes = b.agent(ask("system.doctor.sound", "", ""));
+    let card = h.card();
+    h.say(card.id, true);
+    assert!(matches!(yes.join().unwrap(), Reply::Done { said, .. } if said == "Звук включён"));
+    // Чинить нечего: человека не спрашивают.
+    assert!(matches!(b.agent(ask("system.doctor.sound", "", "")).join().unwrap(), Reply::Denied(why) if why.contains("нечего")));
+    assert!(matches!(b.agent(ask("system.doctor.services", "", "")).join().unwrap(), Reply::Denied(why) if why.contains("работают")));
+    assert!(b.journal().contains("system.doctor.sound"));
+}

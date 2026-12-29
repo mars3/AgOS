@@ -100,7 +100,7 @@ fn output(cmd: &mut Command) -> Res<String> {
 }
 
 /// Громкость из строки amixer. Микрофон бывает в той же строке: `84 [80%] [-4.80dB] Capture [off]`.
-fn playback(line: &str) -> Option<u32> {
+pub(crate) fn playback(line: &str) -> Option<u32> {
     let ours = line.split("Capture").next()?;
     let percent = ours.split('[').find_map(|p| p.split_once("%]")?.0.parse().ok())?;
     Some(if ours.contains("[off]") { 0 } else { percent })

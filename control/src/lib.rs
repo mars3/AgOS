@@ -14,6 +14,7 @@ pub mod desk;
 pub mod command;
 pub mod crash;
 pub mod disk;
+pub mod doctor;
 pub mod journal;
 pub mod keys;
 pub mod root;

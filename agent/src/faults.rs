@@ -64,6 +64,20 @@ pub fn agrees(question: &str) -> bool {
     !words.is_empty() && words.len() <= 3 && words.iter().all(|w| ["да", "давай", "почини", "исправь", "чини", "попробуй", "хорошо", "ок", "yes", "это", "его", "пожалуйста"].contains(w)) && !["это", "его", "пожалуйста"].contains(&words[0])
 }
 
+/// Просьба к доктору системы (ADR 0047): какой инструмент.
+/// Только фраза целиком: «проверь систему уравнений» это уже не к нему.
+pub fn doctor(question: &str) -> Option<&'static str> {
+    let q = question.to_lowercase().replace('ё', "е");
+    let words: Vec<&str> = q.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && !["пожалуйста", "please"].contains(w)).collect();
+    DOCTOR.iter().find(|(_, phrases)| phrases.contains(&words.join(" ").as_str())).map(|(tool, _)| *tool)
+}
+
+const DOCTOR: &[(&str, &[&str])] = &[
+    ("system.doctor.check", &["проверь систему", "проверь компьютер", "проверь ноутбук", "проверь пк", "диагностика", "диагностика системы", "сделай диагностику", "запусти диагностику", "доктор", "доктор системы", "запусти доктора", "что не так с компьютером", "что с компьютером", "check the system", "system check"]),
+    ("system.doctor.sound", &["почини звук", "исправь звук"]),
+    ("system.doctor.services", &["почини службы", "исправь службы", "запусти службы"]),
+];
+
 /// Имя файла программы, под которым её сбой записан.
 fn program(app: &App) -> String {
     app.exec.first().map_or(String::new(), |p| p.rsplit('/').next().unwrap_or(p).to_string())
@@ -126,5 +140,17 @@ mod tests {
             assert_eq!(of(q), None, "{q}");
         }
         assert!(agrees("Да, почини") && agrees("давай") && !agrees("да, открой браузер") && !agrees("это") && !agrees(""));
+    }
+
+    #[test]
+    fn words_for_the_doctor() {
+        for q in ["Проверь систему", "проверь компьютер, пожалуйста", "Диагностика", "Запусти доктора", "Что не так с компьютером?", "Check the system"] {
+            assert_eq!(doctor(q), Some("system.doctor.check"), "{q}");
+        }
+        assert_eq!(doctor("Почини звук!"), Some("system.doctor.sound"));
+        assert_eq!(doctor("Почини службы"), Some("system.doctor.services"));
+        for q in ["Проверь систему уравнений", "Кто такой доктор Хаус?", "Включи звук", "Почини Wi-Fi", "Проверь обновления", "Переведи: проверь систему", ""] {
+            assert_eq!(doctor(q), None, "{q}");
+        }
     }
 }

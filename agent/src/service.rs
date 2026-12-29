@@ -109,6 +109,11 @@ impl Agent {
             }
         }
         let offered = self.offered.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(tool) = faults::doctor(&question).filter(|_| !find) {
+            writeln!(s, "{}", State::Ready.word())?;
+            self.doctor(&mut s, &question, tool, settings)?;
+            return s.write_all(&[0]);
+        }
         if !find {
             // «Да» на предложение починить, сделанное только что.
             let agreed = offered.filter(|(when, _)| faults::agrees(&question) && when.elapsed() < Duration::from_secs(600)).map(|(_, about)| (Want::Fix, about));
@@ -154,6 +159,17 @@ impl Agent {
         // Конец ответа человек видит, когда следующий вопрос уже можно задать.
         drop(talking);
         s.write_all(&[0])
+    }
+
+    /// Доктор (ADR 0047). Отчёт проверки человек видит как есть, без пересказа моделью.
+    fn doctor(&self, s: &mut UnixStream, question: &str, tool: &str, settings: Settings) -> io::Result<()> {
+        let task = self.memory.next();
+        let request = Ask { tool: tool.into(), reason: skills::words(question), task, ..Ask::default() };
+        let (End::Said { text, .. } | End::Read(text)) = skills::request(&self.broker, &request, tool == "system.doctor.check", s)?;
+        s.write_all(text.as_bytes())?;
+        let messages = vec![json!({"role": "user", "content": question}), json!({"role": "assistant", "content": text})];
+        self.memory.done(Turn { id: task, messages, files: true, short: settings.short, ..Turn::default() }, settings.memory);
+        Ok(())
     }
 
     /// Разбор сбоя. Известную причину говорит код, и модель для этого не нужна.

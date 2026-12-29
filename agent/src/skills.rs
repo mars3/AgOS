@@ -152,6 +152,18 @@ fn work() -> Vec<Value> {
     ]
 }
 
+/// Доктор для программ через MCP (ADR 0047). Модели эти функции не показывают: её просьбы
+/// разбирает `faults::doctor` по словам человека.
+pub fn doctor() -> Vec<Value> {
+    let what = json!({"what": {"type": "string", "enum": ["wifi", "browser"], "description": "wifi: запустить модуль Wi‑Fi и сеть заново. browser: закрыть браузер и открывать без видеокарты"}});
+    vec![
+        function("check_system", "Проверить всю систему: сеть, звук, видеокарту, сжатую память, место для моделей, журнал, копии системы, службы. Только читает", json!({})),
+        function("fix_sound", "Включить выключенный звук. Человек сначала разрешит", json!({})),
+        function("fix_services", "Запустить остановленные службы AgOS. Человек сначала разрешит", json!({})),
+        function("repair", "Починить Wi‑Fi или браузер. Человек сначала разрешит", what),
+    ]
+}
+
 /// Что делает рабочий шаг, словами для человека.
 pub fn step(call: &Call) -> String {
     let args: Value = serde_json::from_str(&call.arguments).unwrap_or_default();
@@ -291,6 +303,10 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "install_program" => ("program.install", arg("name")?, String::new(), true),
         "remove_program" => ("program.remove", arg("name")?, String::new(), true),
         "pc_specs" => ("system.specs", String::new(), String::new(), true),
+        "check_system" => ("system.doctor.check", String::new(), String::new(), true),
+        "fix_sound" => ("system.doctor.sound", String::new(), String::new(), false),
+        "fix_services" => ("system.doctor.services", String::new(), String::new(), false),
+        "repair" => ("system.repair", arg("what")?, String::new(), false),
         "read_journal" => ("journal.read", String::new(), String::new(), true),
         _ => return None,
     };

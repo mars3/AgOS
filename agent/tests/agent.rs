@@ -679,3 +679,17 @@ fn unknown_fault_is_read_by_the_model_as_a_guess() {
     assert!(!b.call("ask\nПочини Wi‑Fi").1.contains("Скажите"));
     assert_eq!(asked.try_iter().count(), 1);
 }
+
+/// Доктор (ADR 0047): модель не нужна, отчёт человек видит как есть.
+#[test]
+fn doctor_needs_no_model() {
+    let b = bench("doctor", true, "503 Loading", |_| panic!("модель не нужна"));
+    let asked = doer(&b, |a| match a["tool"].as_str().unwrap() {
+        "system.doctor.check" => done("Неисправностей: 1.\n\n✗ Звук: выключен"),
+        "system.doctor.sound" => done("Звук включён"),
+        t => panic!("{t}"),
+    });
+    assert_eq!(b.call("ask\nПроверь систему").1, "Неисправностей: 1.\n\n✗ Звук: выключен");
+    assert_eq!(b.call("ask\nПочини звук").1, "Готово. Звук включён");
+    assert_eq!(asked.try_iter().map(|a| a["tool"].clone()).collect::<Vec<_>>(), ["system.doctor.check", "system.doctor.sound"]);
+}
