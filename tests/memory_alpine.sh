@@ -33,7 +33,9 @@ done
 ask
 loaded=$(anon)
 sleep 12
-get /props | grep -q '"is_sleeping":true'
+get /props > /tmp/props || { cat /tmp/llm.log; exit 1; }
+echo "props: $(head -c 2000 /tmp/props)"
+grep -q '"is_sleeping":true' /tmp/props
 asleep=$(anon)
 get /health
 echo
