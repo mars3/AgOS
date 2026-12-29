@@ -68,7 +68,7 @@ python3 /tmp/hog.py llama-server 30 &
 model=$!
 sleep 3
 # Те же слова, что в службе, только пороги такие, чтобы сработал сразу, и без настоящего сигнала.
-args=$(sed -n 's/^command_args="\(.*\)"$/\1/p' /repo/hw/agos-oom.openrc | sed 's/-m 5 -s 10/-m 100 -s 100/')
+args=$(sed -n 's/^command_args="\(.*\)"$/\1/p' /repo/hw/agos-oom.openrc | sed 's/-m 5 -s 10/-m 99 -s 100/')
 eval "timeout 5 earlyoom --dryrun $args" > /tmp/oom.log 2>&1 || true
 head -20 /tmp/oom.log
 grep -E 'SIGTERM to process' /tmp/oom.log | head -1 | grep -q "process $model .*llama-server"
