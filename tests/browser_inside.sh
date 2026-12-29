@@ -125,7 +125,6 @@ wlrctl pointer move -62 166; sleep 0.5; wlrctl pointer click; sleep 2; wtype -k 
 check "кнопка возвращает обычный вид одному сайту" is ffffff
 timeout 20 $b http://localhost:8000/plain.html; shot k-other 4
 check "другой сайт остаётся тёмным" is 07080d
-wtype -M ctrl o -m ctrl; shot b-filechooser 4; wtype -k Escape; sleep 1
 timeout 20 $b "$site/motion.html#usual"; sleep 4
 check "на обычном компьютере движение не тронуто" grep -q 'GET /motion-usual-false-infinite ' /tmp/http.log
 # Галочка «Меньше эффектов» под кнопкой тёмного вида.
@@ -133,6 +132,7 @@ wlrctl pointer move -5000 -5000; sleep 0.3; wlrctl pointer move 1210 68; sleep 0
 wlrctl pointer move -125 260; sleep 0.5; wlrctl pointer click; shot n-less 2; wtype -k Escape; sleep 1
 timeout 20 $b "$site/motion.html#calm"; sleep 4
 check "галочка убирает движение на сайтах" grep -q 'GET /motion-calm-false-1 ' /tmp/http.log
+wtype -M ctrl o -m ctrl; shot b-filechooser 4; wtype -k Escape; sleep 1
 # Зависший браузер: окно мёртвое, адрес из другой программы ждёт. Firefox в таком случае просил перезагрузку.
 main=$(pgrep -o firefox-esr); kill -STOP "$main"
 $b $site/after > /dev/null 2>&1 &

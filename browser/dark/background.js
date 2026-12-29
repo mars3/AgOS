@@ -52,6 +52,7 @@ const calm = { code: CALM, allFrames: true, matchAboutBlank: true, cssOrigin: "u
 let calmed = null;
 
 async function reduce() {
+  const was = calmed !== null;
   calmed?.unregister();
   calmed = null;
   const less = isLess();
@@ -63,7 +64,8 @@ async function reduce() {
   } else {
     await browser.browserSettings.imageAnimationBehavior.clear({});
   }
-  for (const tab of await browser.tabs.query({})) {
+  // Открытым страницам: добавить или убрать то, что добавляли.
+  for (const tab of less || was ? await browser.tabs.query({}) : []) {
     if (isPage(tab.url ?? "")) {
       await (less ? browser.tabs.insertCSS(tab.id, calm) : browser.tabs.removeCSS(tab.id, calm)).catch(console.warn);
     }
