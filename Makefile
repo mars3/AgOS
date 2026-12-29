@@ -76,6 +76,7 @@ lock-check:
 
 build-check:
 	python3 tests/test_build.py
+	python3 tests/test_update.py
 
 run:
 	build/run.sh
@@ -91,7 +92,15 @@ verify-invariants:
 sign: INVARIANTS = --release
 sign: verify-invariants
 
-usb test test-vm verify-reproducible sbom cve-report bundle sign:
+# Папка с пакетом обновления из собранного образа, без подписи (ADR 0048).
+bundle:
+	python3 build/bundle.py
+
+# Ключа здесь нет: печатает, чем подписать на своей машине, и проверяет подпись.
+sign:
+	python3 build/bundle.py --sign
+
+usb test test-vm verify-reproducible sbom cve-report:
 	@echo "Цель «$@» относится к вехе позже M4 и ещё не сделана." >&2
 	@echo "Сейчас проверяются: make m0-check, make m2-check и make m3-check" >&2
 	@exit 2

@@ -155,6 +155,7 @@ EOF
 build/voice.sh
 build/tts.sh
 build/control.sh
+build/update.sh
 build/cloud.sh
 build/ai.sh
 build/filemanager.sh
@@ -190,6 +191,7 @@ add_svc boot bootmisc
 add_svc boot syslog
 add_svc boot agos-protect-disks
 add_svc boot agos-sound
+add_svc boot agos-migrate
 add_svc default dbus
 add_svc default networkmanager
 add_svc default seatd

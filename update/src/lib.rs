@@ -1,4 +1,5 @@
-//! Проверка пакета обновления (ADR 0006, 0047). Ничего не ставит.
+//! Обновление AgOS из папки с пакетом (ADR 0006, 0047, 0048): проверка здесь,
+//! постановка в другую копию в `install`.
 //!
 //! Пакет это папка: `manifest`, `manifest.sig` и файлы из `FILES`. Подписан
 //! манифест целиком, а файлы связаны с ним размером и sha256. Способа принять
@@ -12,6 +13,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use sha2::{Digest, Sha256};
+
+mod install;
+pub use install::{Slot, Target, install, keep, partitions, previous, verify_menu};
 
 pub const FILES: [&str; 3] = ["system.squashfs", "vmlinuz-lts", "initramfs-lts"];
 const MANIFEST: &str = "manifest";
@@ -28,6 +32,7 @@ pub enum Refusal {
     Older,
     BadFloor,
     BadSource,
+    Write(String),
 }
 
 impl fmt::Display for Refusal {
@@ -41,6 +46,7 @@ impl fmt::Display for Refusal {
             Refusal::Older => write!(f, "версия старее уже стоявшей"),
             Refusal::BadFloor => write!(f, "испорчена запись о поставленной версии"),
             Refusal::BadSource => write!(f, "источник обновлений не задан системной настройкой"),
+            Refusal::Write(what) => write!(f, "поставить не получилось, работающая копия не тронута: {what}"),
         }
     }
 }
@@ -109,7 +115,7 @@ fn signed(manifest: &[u8], signature: &Path, anchor: &Path) -> bool {
     child.wait().is_ok_and(|status| status.success()) && written
 }
 
-struct Entry {
+pub(crate) struct Entry {
     name: &'static str,
     size: u64,
     sha256: String,
@@ -149,13 +155,20 @@ fn parse(manifest: &[u8]) -> Result<(Version, Vec<Entry>), Refusal> {
     Ok((version, entries))
 }
 
+pub(crate) fn open(path: &Path) -> io::Result<File> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(io::Error::other("не обычный файл"));
+    }
+    File::open(path)
+}
+
 fn matches(path: &Path, entry: &Entry) -> bool {
     let read = || -> io::Result<bool> {
         let meta = fs::symlink_metadata(path)?;
         if !meta.is_file() || meta.len() != entry.size {
             return Ok(false);
         }
-        let mut file = File::open(path)?;
+        let mut file = open(path)?;
         let mut hash = Sha256::new();
         let mut block = vec![0; 1 << 16];
         loop {
@@ -173,10 +186,18 @@ fn matches(path: &Path, entry: &Entry) -> bool {
 
 /// Можно ли ставить пакет. `floor` это высшая версия, которая уже стояла:
 /// она не уменьшается, когда система возвращается на другую копию (M3).
-///
-/// Ставящий (M6) всё равно обязан сверить прочитанное обратно с разделом:
-/// между этой проверкой и записью файл на флешке могли подменить.
 pub fn check(package: &Path, anchor: &Path, installed: &Version, floor: Option<&Version>) -> Result<Version, Refusal> {
+    verified(package, anchor, installed, floor).map(|(version, _)| version)
+}
+
+/// Между этой проверкой и записью файл на флешке могли подменить, поэтому
+/// `install` сверяет с манифестом то, что прочитано обратно с диска.
+fn verified(
+    package: &Path,
+    anchor: &Path,
+    installed: &Version,
+    floor: Option<&Version>,
+) -> Result<(Version, Vec<Entry>), Refusal> {
     if small(anchor, SMALL).is_none() {
         return Err(Refusal::NoAnchor);
     }
@@ -205,7 +226,7 @@ pub fn check(package: &Path, anchor: &Path, installed: &Version, floor: Option<&
             return Err(Refusal::WrongFile(entry.name.into()));
         }
     }
-    Ok(version)
+    Ok((version, entries))
 }
 
 pub fn read_floor(path: &Path) -> Result<Option<Version>, Refusal> {
