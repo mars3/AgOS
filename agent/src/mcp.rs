@@ -49,7 +49,7 @@ fn tool(name: &str) -> &str {
 }
 
 fn tools() -> Vec<Value> {
-    // Окно «Программы» ставит и удаляет через этот же вход, доктор (ADR 0048) тоже.
+    // Окно «Программы» ставит и удаляет через этот же вход, доктор (ADR 0061) тоже.
     // Подключённым агентам этих функций не дают: в COMMANDS их нет.
     let programs = skills::named(&["install_program".into(), "remove_program".into()], &[]);
     let commands = commands::COMMANDS.iter().map(commands::Command::function);

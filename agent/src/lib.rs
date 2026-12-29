@@ -49,7 +49,7 @@ pub const OPENAI_SOCKET: &str = "/run/agos/openai.sock";
 pub const MCP_SOCKET: &str = "/run/agos/mcp.sock";
 pub const LLM_DIR: &str = "/run/agos-llm";
 pub const LLM_SOCKET: &str = "/run/agos-llm/llm.sock";
-/// Модель другого своего устройства: сокет есть, пока оно отвечает (ADR 0048).
+/// Модель другого своего устройства: сокет есть, пока оно отвечает (ADR 0060).
 pub const BORROWED_SOCKET: &str = "/run/agos-link/llm.sock";
 pub const SETTINGS: &str = "/var/agos/ai/settings";
 pub const MODELS: &str = "/var/agos/models/llm";

@@ -64,7 +64,7 @@ pub fn agrees(question: &str) -> bool {
     !words.is_empty() && words.len() <= 3 && words.iter().all(|w| ["да", "давай", "почини", "исправь", "чини", "попробуй", "хорошо", "ок", "yes", "это", "его", "пожалуйста"].contains(w)) && !["это", "его", "пожалуйста"].contains(&words[0])
 }
 
-/// Просьба к доктору системы (ADR 0048): какой инструмент.
+/// Просьба к доктору системы (ADR 0061): какой инструмент.
 /// Только фраза целиком: «проверь систему уравнений» это уже не к нему.
 pub fn doctor(question: &str) -> Option<&'static str> {
     let q = question.to_lowercase().replace('ё', "е");

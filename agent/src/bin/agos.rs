@@ -109,7 +109,7 @@ agos учёба принеси [ФАЙЛ]              проверить обу
 agos учёба включи, выключи, назад      приложить слой, убрать, вернуть предыдущий
 agos учёба сотри                       стереть всё выученное";
 
-/// Обучение локальной модели (ADR 0039). Начинает его только человек.
+/// Обучение локальной модели (ADR 0043). Начинает его только человек.
 fn study(words: &[String]) -> (bool, String) {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let tell = |v: View, good: &str| if v.trouble.is_empty() { (true, good.to_string()) } else { (false, v.trouble) };

@@ -63,7 +63,7 @@ pub fn front() -> Option<Window> {
     list().into_iter().find(|w| w.active)
 }
 
-/// Кто перед человеком, для режима фокуса (ADR 0046): программа, к которой перешли, оживает.
+/// Кто перед человеком, для режима фокуса (ADR 0057): программа, к которой перешли, оживает.
 fn front_changed(windows: &[Window]) {
     let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else { return };
     let app = windows.iter().find(|w| w.active).map_or("", |w| &w.app);

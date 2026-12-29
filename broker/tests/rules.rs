@@ -108,7 +108,7 @@ fn sms_always_asks_and_fires_once() {
     let mut b = broker();
     b.grant(right(&["phone.sms"], Scope::Object("+77010000000".into()))).unwrap();
     let a = q(sms(&mut b));
-    // Опасное голосом не подтверждается: постороннее «да» не должно ничего отправить (ADR 0045).
+    // Опасное голосом не подтверждается: постороннее «да» не должно ничего отправить (ADR 0055).
     assert_eq!((a.level, a.why, a.touch_only), (2, Why::Change, true));
     assert_eq!(a.facts.text, "Плитку привезут в пятницу");
     assert_eq!(b.resolve(a.id, true, Input::Voice, NOW), Err(Error::NeedsTouch));
@@ -578,7 +578,7 @@ fn a_serious_label_raises_a_small_press() {
     assert!(matches!(press("window.type", "удалить"), Decision::Allowed { .. }));
 }
 
-/// Доктор смотрит без вопроса, а чинит только с «да» (ADR 0048).
+/// Доктор смотрит без вопроса, а чинит только с «да» (ADR 0061).
 #[test]
 fn doctor_looks_freely_and_mends_after_yes() {
     let mut b = broker();

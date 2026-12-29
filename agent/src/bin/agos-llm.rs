@@ -109,7 +109,7 @@ fn run() -> io::Result<()> {
             // Драйвер может уронить и весь компьютер, поэтому попытка записана до запуска.
             tries.begin(&now.gpu);
         }
-        // Выученное (ADR 0039) прикладывается к модели при запуске, её файл не меняется.
+        // Выученное (ADR 0043) прикладывается к модели при запуске, её файл не меняется.
         let learned = learn::active(Path::new(LORA)).unwrap_or_default().file;
         let lora = learn::adapter(Path::new(LORA), &weights).filter(|_| learned != broken);
         let mut server = serve(&weights, card.as_ref(), lora.as_deref())?;

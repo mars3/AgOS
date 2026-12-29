@@ -64,7 +64,7 @@ impl Agent {
     }
 
     pub fn state(&self) -> State {
-        // Модель другого устройства годится, даже когда своей здесь нет (ADR 0048).
+        // Модель другого устройства годится, даже когда своей здесь нет (ADR 0060).
         if llm::borrowed(&self.llm).is_some_and(llm::ready) {
             return State::Ready;
         }
@@ -133,7 +133,7 @@ impl Agent {
                 return s.write_all(&[0]);
             }
         }
-        // Пример считает код: сразу, без модели и без ошибок в счёте (ADR 0046).
+        // Пример считает код: сразу, без модели и без ошибок в счёте (ADR 0057).
         if let Some(text) = calc::answer(&question).filter(|_| !find) {
             let messages = vec![json!({"role": "user", "content": question}), json!({"role": "assistant", "content": text})];
             self.memory.done(Turn { id: self.memory.next(), messages, ..Turn::default() }, settings.memory);
@@ -177,7 +177,7 @@ impl Agent {
         s.write_all(&[0])
     }
 
-    /// Доктор (ADR 0048). Отчёт проверки человек видит как есть, без пересказа моделью.
+    /// Доктор (ADR 0061). Отчёт проверки человек видит как есть, без пересказа моделью.
     fn doctor(&self, s: &mut UnixStream, question: &str, tool: &str, settings: Settings) -> io::Result<()> {
         let task = self.memory.next();
         let request = Ask { tool: tool.into(), reason: skills::words(question), task, ..Ask::default() };

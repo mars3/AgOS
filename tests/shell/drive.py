@@ -204,7 +204,7 @@ def main():
     sh(f"chmod 777 /run/agos/agent.sock /run/agos/models.sock {RUN}/agos-voice.sock /tmp/asked")
     time.sleep(5)
 
-    # Первый запуск (ADR 0046): экран поверх домашнего, один Enter его закрывает и ничего не меняет.
+    # Первый запуск (ADR 0056): экран поверх домашнего, один Enter его закрывает и ничего не меняет.
     marker = "/home/agos/.config/agos/first-run"
     wait("первый запуск спросил службу моделей", lambda: "models " in asked())
     time.sleep(2)

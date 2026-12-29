@@ -107,7 +107,7 @@ pub struct Question {
     pub right: Option<Right>,
     pub level: u8,
     pub why: Why,
-    /// Голоса недостаточно: нужна клавиша или касание на экране доверия. Так с уровня 2 (решение Марса, ADR 0045).
+    /// Голоса недостаточно: нужна клавиша или касание на экране доверия. Так с уровня 2 (решение Марса, ADR 0055).
     pub touch_only: bool,
 }
 
@@ -431,7 +431,7 @@ impl<J: Journal> Broker<J> {
         self.log_revoked(&g)
     }
 
-    /// Блокировка экрана (ADR 0049): ждущие вопросы снимаются, «одно да» кончается,
+    /// Блокировка экрана (ADR 0062): ждущие вопросы снимаются, «одно да» кончается,
     /// новые вопросы до разблокировки не задаются. Действует сразу, даже без журнала.
     pub fn set_locked(&mut self, on: bool) -> Res<()> {
         self.locked = on;
@@ -604,7 +604,7 @@ impl<J: Journal> Broker<J> {
             // Если новая сцена снимает запрет текущей, ИИ получил бы больше, чем сейчас. Нужно «да».
             return Ok(if self.scenes.get(&self.scene).is_none_or(|old| old.is_subset(new)) { 0 } else { 1 });
         }
-        // Надпись кнопки сообщил инструмент. «Удалить» и «Оплатить» ждут «да», даже если он назвал дело мелким (ADR 0045).
+        // Надпись кнопки сообщил инструмент. «Удалить» и «Оплатить» ждут «да», даже если он назвал дело мелким (ADR 0055).
         let serious = PRESSES.contains(&tool.name) && commitment::consequence(&f.text).is_some();
         let level = if f.touches_others && tool.level == 1 { 2 } else { tool.level };
         Ok(if serious { level.max(2) } else { level })

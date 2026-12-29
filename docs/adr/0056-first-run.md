@@ -1,4 +1,4 @@
-# ADR 0046. Первый запуск
+# ADR 0056. Первый запуск
 
 Статус: предложено, 2026-12-29. Просьба: пункт 9 [разбора Gleam OS](https://claude.ai/artifact/JZvqsUzyfnryNwpNkrMM2T)
 и пункт 5 [разбора Omarchy](https://claude.ai/artifact/LvoH1MjDkm9YpJkwH9nWiU).

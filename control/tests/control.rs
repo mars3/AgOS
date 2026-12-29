@@ -441,7 +441,7 @@ fn long_work_does_not_hold_the_rest() {
     assert!(b.dir.join("home/ИИ/начало").exists() && !b.dir.join("home/ИИ/конец").exists());
 }
 
-/// Доктор через настоящие службы: проверка без вопроса и для программы через MCP, починка после «да» (ADR 0048).
+/// Доктор через настоящие службы: проверка без вопроса и для программы через MCP, починка после «да» (ADR 0061).
 #[test]
 fn doctor_checks_at_once_and_mends_after_yes() {
     let b = bench("doctor", 5000);

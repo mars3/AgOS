@@ -47,7 +47,7 @@ fi
 
 /usr/libexec/agos-gpu ok
 
-# Как вернуть попытку, зависит от платформы и её загрузчика (ADR 0048).
+# Как вернуть попытку, зависит от платформы и её загрузчика (ADR 0060).
 if /usr/sbin/agos-platform boot-good; then
 	touch /run/agos-boot-ok
 	logger -t agos-health "копия $slot: загрузка удачная"

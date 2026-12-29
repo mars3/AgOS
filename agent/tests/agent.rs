@@ -73,7 +73,7 @@ fn bench(name: &str, model: bool, health: &'static str, reply: impl Fn(&mut Unix
             assert!(head.starts_with("POST /v1/chat/completions "));
             let mut body = vec![0; len];
             r.read_exact(&mut body).unwrap();
-            // Ступень 2 (ADR 0046): уверенный вызов только на «режет», иначе «дальше». Проверки разговора её не видят.
+            // Ступень 2 (ADR 0058): уверенный вызов только на «режет», иначе «дальше». Проверки разговора её не видят.
             if String::from_utf8_lossy(&body).contains("\"logprobs\":true") {
                 let said = if String::from_utf8_lossy(&body).contains("режет") {
                     r#"{"choices":[{"message":{"tool_calls":[{"function":{"name":"set_brightness","arguments":"{\"percent\":\"-20\"}"}}]},"logprobs":{"content":[{"logprob":-0.05}]}}]}"#
@@ -713,7 +713,7 @@ fn a_phrase_without_known_words_goes_through_the_small_step() {
     assert_eq!(b.call("ask\nскучно что-то мне").1, "Больше нечего");
 }
 
-/// Доктор (ADR 0048): модель не нужна, отчёт человек видит как есть.
+/// Доктор (ADR 0061): модель не нужна, отчёт человек видит как есть.
 #[test]
 fn doctor_needs_no_model() {
     let b = bench("doctor", true, "503 Loading", |_| panic!("модель не нужна"));

@@ -25,7 +25,7 @@ speed-tool tests/speed/target/x86_64-unknown-linux-musl/release/agos-speed:
 	cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path tests/speed/Cargo.toml
 
 # Ступени железа, выгрузка модели в простое, earlyoom и zram (ADR 0045). Нужны Docker и sudo.
-# У раздела данных ровно один ключ (ADR 0046). Нужен cryptsetup.
+# У раздела данных ровно один ключ (ADR 0056). Нужен cryptsetup.
 key-check:
 	tests/key_check.sh
 
@@ -163,7 +163,7 @@ trust-check:
 wifi-check:
 	tests/wifi_vm.sh
 
-# Платформа и свои устройства (ADR 0048). Туннелю нужны root, wg и nft, ключу ssh-tpm-agent с CGO.
+# Платформа и свои устройства (ADR 0060). Туннелю нужны root, wg и nft, ключу ssh-tpm-agent с CGO.
 .PHONY: device-check
 device-check:
 	cargo test --locked --manifest-path peer/Cargo.toml

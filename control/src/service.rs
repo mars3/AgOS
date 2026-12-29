@@ -78,7 +78,7 @@ pub enum Say {
     Lock { locked: bool },
 }
 
-/// Право, которое действует сейчас без нового вопроса (ADR 0049).
+/// Право, которое действует сейчас без нового вопроса (ADR 0062).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Held {
     pub id: u64,
@@ -422,7 +422,7 @@ impl Service {
         self.note(Record { actor: "outside".into(), tool: "cli.told".into(), object: ask.object.clone(), level, decision: Some("told".into()), note: ask.by.clone(), ..Record::default() })
     }
 
-    /// Обученный слой проверен и сейчас включится (ADR 0039). Без записи в журнале служба его не включает.
+    /// Обученный слой проверен и сейчас включится (ADR 0043). Без записи в журнале служба его не включает.
     fn learned(&self, ask: &Ask) -> Reply {
         if ask.object.is_empty() || ask.object.len() > 5 || !ask.object.bytes().all(|b| b.is_ascii_digit()) {
             return Reply::Denied("Непонятно, что записать".into());
