@@ -133,7 +133,7 @@ impl Trust {
             row![dot, what, press("Отозвать", false, Some(Message::Revoke(h.id)))].spacing(10).align_y(iced::Alignment::Center).into()
         });
         let all = scrollable(iced::widget::Column::with_children(rows).spacing(8));
-        container(all).padding(10).width(Length::Fill).height(Length::Fill).style(|_| boxed(SURFACE, ACCENT, 1.0, 16.0)).into()
+        container(all).padding(10).width(Length::Fill).height(Length::Fill).style(|_| boxed(SURFACE, ACCENT, 1.0, 0.0)).into()
     }
 
     fn view(&self, id: window::Id) -> Element<'_, Message> {
