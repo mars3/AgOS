@@ -214,8 +214,8 @@ pub struct Broker<J: Journal> {
 }
 
 /// Инструменты, которые нажимают на кнопку или ссылку: в `Facts::text` у них надпись.
-// `desk.press` это стол агента из соседней ветки (ADR 0054): после сведения проверка действует и там.
-const PRESSES: &[&str] = &["window.follow", "window.press", "desk.press"];
+// Стол агента (ADR 0054) проверяется так же, как экран человека.
+const PRESSES: &[&str] = &["window.follow", "window.press", "desk.follow", "desk.press"];
 
 /// Дольше одно «да» не живёт, даже если дело не кончилось.
 const TASK: u64 = 3600;

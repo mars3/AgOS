@@ -3,6 +3,7 @@
 use crate::assist;
 use crate::net;
 use crate::panel;
+use crate::pilot;
 use crate::system::{self, Battery, Clock};
 use crate::task::{Part, Task, blocking};
 use agos_shell::agents::{self, Show};
@@ -27,6 +28,10 @@ pub enum Message {
     Trouble(Option<String>, bool),
     Show(ObjectId),
     Close(ObjectId),
+    /// Открыть или убрать окно со снимком стола агента.
+    Look,
+    Shot(Option<String>),
+    StopPilot,
 }
 
 pub struct Bar {
@@ -42,6 +47,11 @@ pub struct Bar {
     crashed: Option<String>,
     /// Панель агентов ещё ни разу не открывали.
     invite: bool,
+    /// Стол агента: что на нём открыто.
+    pilot: Option<String>,
+    looking: bool,
+    /// Снимок стола и его номер: файл один и тот же, а рисованию нужен новый адрес.
+    shot: Option<(String, u64)>,
 }
 
 fn now() -> Task<Message> {
@@ -55,7 +65,7 @@ fn key(w: &Window) -> String {
 
 impl Bar {
     pub fn new(strip: Sender<assist::Message>, panel: Sender<panel::Message>) -> (Bar, Task<Message>) {
-        let bar = Bar { strip, panel, ticks: 0, listed: apps::changed(), apps: apps::load(), windows: vec![], now: (None, None), link: None, crashed: None, invite: false };
+        let bar = Bar { strip, panel, ticks: 0, listed: apps::changed(), apps: apps::load(), windows: vec![], now: (None, None), link: None, crashed: None, invite: false, pilot: None, looking: false, shot: None };
         (bar, Task::batch([now(), blocking(net::link, Message::Link)]))
     }
 
@@ -91,6 +101,8 @@ impl Part for Bar {
             "talk" => Message::Talk,
             "agents" => Message::Agents,
             "main" => Message::AskMain,
+            "look" => Message::Look,
+            "stop" => Message::StopPilot,
             "show" => Message::Show(window()?),
             "close" => Message::Close(window()?),
             _ => return None,
@@ -107,7 +119,12 @@ impl Part for Bar {
                 }
                 self.ticks += 1;
                 let link = if self.ticks.is_multiple_of(3) { blocking(net::link, Message::Link) } else { Task::none() };
-                return Task::batch([now(), link, blocking(|| (agents::crashes().into_iter().next().map(|c| c.program), !agents::invited()), |(c, i)| Message::Trouble(c, i))]);
+                self.pilot = pilot::open();
+                if self.pilot.is_none() {
+                    (self.looking, self.shot) = (false, None);
+                }
+                let shot = if self.looking { blocking(pilot::shot, Message::Shot) } else { Task::none() };
+                return Task::batch([shot, now(), link, blocking(|| (agents::crashes().into_iter().next().map(|c| c.program), !agents::invited()), |(c, i)| Message::Trouble(c, i))]);
             }
             Message::Now(n) => self.now = n,
             Message::Link(l) => self.link = l,
@@ -116,6 +133,15 @@ impl Part for Bar {
             Message::Talk => drop(self.strip.send(assist::Message::Call)),
             Message::Agents => drop(self.panel.send(panel::Message::Toggle)),
             Message::AskMain => Show::Ask("main".into()).open(),
+            Message::Look => {
+                self.looking = !self.looking;
+                if self.looking {
+                    return blocking(pilot::shot, Message::Shot);
+                }
+                self.shot = None;
+            }
+            Message::Shot(at) => self.shot = at.filter(|_| self.looking).map(|at| (at, self.shot.as_ref().map_or(1, |s| s.1 + 1))),
+            Message::StopPilot => return Task::new(|_| pilot::stop()),
             Message::Trouble(crashed, invite) => (self.crashed, self.invite) = (crashed, invite),
             Message::Show(id) => _ = windows::show(|w| w.id == id),
             Message::Close(id) => _ = windows::close(|w| w.id == id),
@@ -132,6 +158,9 @@ impl Part for Bar {
             "time": self.now.0.map_or("--:--".into(), Clock::time),
             "crashed": self.crashed.as_deref().map(shorten),
             "invite": self.invite,
+            "pilot": self.pilot,
+            "looking": self.looking,
+            "shot": self.shot.as_ref().map(|(at, n)| format!("file://{at}?{n}")),
         })
     }
 }

@@ -50,7 +50,7 @@ fn answer(mut s: &UnixStream, ring: &impl Fn(Ring) -> bool) -> std::io::Result<(
     Ok(())
 }
 
-fn act(parts: &[&str], ring: &impl Fn(Ring) -> bool) -> Result<String, String> {
+pub fn act(parts: &[&str], ring: &impl Fn(Ring) -> bool) -> Result<String, String> {
     match parts {
         ["open", id] => launch(id, None),
         ["open", id, what] => launch(id, Some(what)),

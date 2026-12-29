@@ -41,6 +41,8 @@ pub const TOOLS_SOCKET: &str = "/run/agos/tools.sock";
 pub const ROOT_SOCKET: &str = "/run/agos/root.sock";
 /// Сюда подключается экран человека (`desk.rs`).
 pub const DESK_SOCKET: &str = "/run/agos/desk.sock";
+/// Сюда подключается стол агента (ADR 0054), говорит тем же языком.
+pub const PILOT_SOCKET: &str = "/run/agos/pilot.sock";
 pub const KEYS_SOCKET: &str = "/run/agos/keys.sock";
 /// Серверы MCP вызывает `agos-cloud`: сеть и ключи есть только там (ADR 0027).
 pub const MCP_SOCKET: &str = "/run/agos/mcp-call.sock";

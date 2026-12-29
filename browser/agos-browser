@@ -12,7 +12,8 @@ set -eu
 
 run=${XDG_RUNTIME_DIR:?нет сеанса}
 display=${WAYLAND_DISPLAY:?нет экрана}
-home=/home/agos
+# У агента на его столе свой дом и свой профиль, без паролей человека (ADR 0054).
+home=${HOME:-/home/agos}
 
 name=agos-browser
 profile=$home/.local/share/agos-browser

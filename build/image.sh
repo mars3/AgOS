@@ -204,6 +204,7 @@ add_svc default agos-broker
 add_svc default agos-keys
 add_svc default agos-search
 add_svc default agos-tools
+add_svc default agos-pilot
 add_svc default agos-trust
 add_svc default agos-cloud
 add_svc default agos-agent

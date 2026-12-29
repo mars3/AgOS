@@ -50,6 +50,18 @@ PanelWindow {
             add: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Style.slide } }
             displaced: Transition { NumberAnimation { property: "x"; duration: Style.slide; easing.type: Easing.OutQuint } }
         }
+        // Стол агента открыт: это видно всегда, пока он не закрыт (ADR 0054).
+        RowLayout {
+            visible: window.bar.pilot !== null && window.bar.pilot !== undefined
+            spacing: 6
+            Small {
+                text: "ИИ в своём окне" + (window.bar.pilot ? ": " + window.bar.pilot : "")
+                color: Style.accent
+                font.weight: Font.Medium
+            }
+            Press { padX: 12; padY: 4; size: Style.small; label: window.bar.looking ? "Скрыть" : "Смотреть"; onAct: Core.send("bar", "look") }
+            Press { padX: 12; padY: 4; size: Style.small; look: "danger"; label: "Стоп"; onAct: Core.send("bar", "stop") }
+        }
         Press {
             Layout.fillHeight: true
             implicitWidth: agents.implicitWidth + 28

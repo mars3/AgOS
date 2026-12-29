@@ -37,6 +37,8 @@ fn bench(name: &str, patience: u64) -> Bench {
     let (d, tools) = (listen("desk.sock"), Arc::new(tools));
     let screen = tools.clone();
     thread::spawn(move || screen.desk.serve(&d, me));
+    let (p, own) = (listen("pilot.sock"), tools.clone());
+    thread::spawn(move || own.pilot.serve(&p, me));
     thread::spawn(move || tools::serve(&t, &tools, me));
     let service = Service::new(dir.join("journal.sock"), dir.join("tools.sock"), dir.join("root.sock"), Duration::from_millis(patience));
     let (s1, s2) = (service.clone(), service.clone());
@@ -123,8 +125,12 @@ impl Bench {
 
 /// Экран человека: на странице ссылка «Новости», ссылка «Удалить письмо» и кнопка «Найти».
 fn desk(b: &Bench) -> Arc<std::sync::Mutex<Vec<String>>> {
+    screen(b, "desk.sock")
+}
+
+fn screen(b: &Bench, socket: &str) -> Arc<std::sync::Mutex<Vec<String>>> {
     let done = Arc::new(std::sync::Mutex::new(vec![]));
-    let (s, log) = (UnixStream::connect(b.dir.join("desk.sock")).unwrap(), done.clone());
+    let (s, log) = (UnixStream::connect(b.dir.join(socket)).unwrap(), done.clone());
     thread::spawn(move || {
         for line in std::io::BufRead::lines(BufReader::new(&s)) {
             let line = line.unwrap();
@@ -524,4 +530,24 @@ fn standing_right_is_shown_revoked_by_touch_and_ends_with_the_task() {
     assert!(h.held().is_empty());
     // Внешнему агенту это не дано.
     assert!(matches!(b.agent(Ask { task: 1, ..outside("task.done", "", "") }).join().unwrap(), Reply::Denied(_)));
+}
+
+#[test]
+fn the_agents_own_desktop_never_reaches_the_screen_of_the_person() {
+    let b = bench("pilot", 5000);
+    let (theirs, own) = (desk(&b), screen(&b, "pilot.sock"));
+    let mut h = b.human();
+    assert!(matches!(b.agent(ask("desk.open", "example.org/a?q=secret", "")).join().unwrap(), Reply::Done { .. }));
+    assert!(matches!(b.agent(ask("desk.follow", "новости", "")).join().unwrap(), Reply::Done { .. }));
+    assert!(matches!(b.agent(ask("desk.type", "Тема", "привет")).join().unwrap(), Reply::Done { .. }));
+    assert_eq!(own.lock().unwrap().split_off(0), ["open\tagos-browser\thttps://example.org/a?q=secret", "press\tagos-browser#2", "write\tagos-browser#3\tпривет"]);
+    // Важная кнопка ждёт «да» и на своём столе агента.
+    let pressing = b.agent(ask("desk.follow", "удалить письмо", ""));
+    let card = h.card();
+    assert!(card.details.contains("на столе агента"), "{}", card.details);
+    h.say(card.id, false);
+    assert!(matches!(pressing.join().unwrap(), Reply::Denied(_)));
+    assert!(own.lock().unwrap().is_empty() && theirs.lock().unwrap().is_empty());
+    // В журнал идёт имя сайта, а не адрес со словами.
+    assert!(!b.journal().contains("secret"));
 }

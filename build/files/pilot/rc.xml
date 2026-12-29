@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <core><decoration>server</decoration></core>
+  <!-- Стол агента (ADR 0054): окна во весь стол, ни меню, ни сочетаний клавиш. -->
+  <windowRules>
+    <windowRule type="normal" serverDecoration="no"><action name="Maximize"/></windowRule>
+  </windowRules>
+  <keyboard/>
+  <mouse><context name="Root"><mousebind button="Right" action="Press"><action name="None"/></mousebind></context></mouse>
+</labwc_config>

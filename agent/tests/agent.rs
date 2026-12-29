@@ -152,6 +152,18 @@ fn new_program_lands_in_its_folder() {
 }
 
 #[test]
+fn background_requests_never_touch_the_screen_of_the_person() {
+    let apps = [agos_control::apps::App { name: "Браузер".into(), ..Default::default() }];
+    for q in ["Открой в фоне wikipedia.org", "Нажми «поиск» у себя в браузере", "Найди это на своём столе"] {
+        let names: Vec<_> = agos_agent::skills::functions(q, &apps).iter().map(|f| f["function"]["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(names, ["desk_open", "desk_look", "desk_press", "desk_type", "desk_close"], "{q}");
+    }
+    for q in ["Открой браузер", "Сделай фон темнее", "Расскажи о своём дне"] {
+        assert!(!agos_agent::skills::background(q), "{q}");
+    }
+}
+
+#[test]
 fn broken_answer_is_not_passed_off_as_whole() {
     let b = bench("broken", true, "200 OK", |s| chunked(s, &event("Небо"), false));
     let (state, text) = b.call("ask\nПочему?");

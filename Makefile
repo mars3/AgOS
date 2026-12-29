@@ -1,7 +1,7 @@
 # AgOS, этап 1. Закрыты вехи M0–M4.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: key-check memory-check m0-check m2-check m3-check speed-check build-check device-check shell-check screen-check voice-check tts-check ai-check browser-check openers-check office-check program-check cloud-check gpu-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: key-check memory-check m0-check m2-check m3-check speed-check build-check device-check shell-check screen-check pilot-check voice-check tts-check ai-check browser-check openers-check office-check program-check cloud-check gpu-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
@@ -89,6 +89,10 @@ clean:
 
 shell-check:
 	cd shell && cargo test --locked
+
+# Стол агента на Alpine: настоящие labwc, Firefox и редактор. Нужны Docker и root.
+pilot-check:
+	tests/pilot_alpine.sh
 
 # Экран на настоящем Hyprland под Alpine: клавиши, окна, границы программ. Нужны Docker, root и vkms.
 screen-check:
