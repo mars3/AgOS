@@ -84,7 +84,7 @@ fn own_body(asked: &Value) -> Value {
         "messages": messages,
         "stream": asked["stream"].as_bool().unwrap_or(false),
         "max_tokens": asked["max_tokens"].as_u64().unwrap_or(MAX_OWN_TOKENS).min(MAX_OWN_TOKENS),
-        "temperature": 0,
+        "temperature": crate::llm::temperature(),
         "chat_template_kwargs": {"enable_thinking": false},
     });
     if let Some(tools) = asked["tools"].as_array().filter(|t| !t.is_empty()) {

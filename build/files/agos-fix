@@ -1,0 +1,66 @@
+#!/bin/sh
+# Починка по просьбе человека (ADR 0042). Запускает agos-root после «да», от root.
+#   agos-fix wifi      включить Wi‑Fi, запустить модуль и сеть заново
+#   agos-fix browser   закрыть браузер и до выключения открывать его без видеокарты
+# Последняя строка говорит, что вышло на самом деле.
+set -u
+
+SYS=${AGOS_SYS:-/sys}
+RUN=${AGOS_RUN:-/run}
+WAIT=${AGOS_WAIT:-45}
+INIT=${AGOS_INIT:-/etc/init.d}
+
+fail() { echo "$*"; exit 1; }
+card() { ls -d "$SYS"/class/net/*/wireless 2>/dev/null | head -n 1 | sed 's|/wireless$||'; }
+module() {
+	for dev in "$SYS"/bus/pci/devices/*; do
+		case "$(cat "$dev/class" 2>/dev/null)" in 0x0280*) echo "$dev"; return ;; esac
+	done
+}
+# Ждёт, пока команда не удастся.
+until_ok() {
+	n=0
+	until "$@"; do
+		[ $n -lt "$WAIT" ] || return 1
+		n=$((n + 1)); sleep 1
+	done
+}
+here() { [ -n "$(card)" ]; }
+online() { [ "$(cat "$(card)/operstate" 2>/dev/null)" = up ]; }
+
+wifi() {
+	rfkill unblock wifi 2>/dev/null || rfkill unblock wlan 2>/dev/null
+	nmcli radio wifi on 2>/dev/null
+	if ! here || ! online; then
+		# Служба Wi‑Fi начнёт счёт попыток сначала и сбросит порт, если модуль не ответил.
+		[ ! -x "$INIT/agos-wifi" ] || rc-service -q agos-wifi restart > /dev/null 2>&1
+		dev=$(module)
+		if [ -n "$dev" ]; then
+			# Отключить и подключить драйвер: он загрузит в модуль программу заново.
+			driver=$(readlink -f "$dev/driver" 2>/dev/null)
+			[ ! -d "$driver" ] || { echo "${dev##*/}" > "$driver/unbind"; sleep 1; }
+			modprobe -b "$(cat "$dev/modalias" 2>/dev/null)" 2>/dev/null
+			[ -e "$dev/driver" ] || echo "${dev##*/}" > "$SYS/bus/pci/drivers_probe"
+		else
+			echo 1 > "$SYS/bus/pci/rescan"
+		fi 2>/dev/null
+	fi
+	until_ok here || fail "Модуль Wi‑Fi не ответил. Выключите компьютер полностью, отсоедините зарядку на полминуты и включите"
+	online || rc-service -q networkmanager restart > /dev/null 2>&1
+	until_ok online || fail "Модуль Wi‑Fi работает, но к сети не подключился. Выберите сеть на полосе"
+	echo "Wi‑Fi подключён"
+}
+
+browser() {
+	id=$(id -u agos) || fail "Нет пользователя agos"
+	own=$RUN/user/$id/agos-browser-watch
+	# Пометку ставит сам человек: его папка могла оказаться ссылкой.
+	su -s /bin/sh agos -c "mkdir -p '$own' && touch '$own/no-gpu'" || fail "Не получилось"
+	pkill -TERM -u agos -f /usr/lib/firefox-esr/ 2>/dev/null
+	n=0
+	while pgrep -u agos -f /usr/lib/firefox-esr/ > /dev/null && [ $n -lt 10 ]; do sleep 1; n=$((n + 1)); done
+	pkill -KILL -u agos -f /usr/lib/firefox-esr/ 2>/dev/null
+	echo "Браузер закрыт. Откройте его снова: до выключения компьютера он обойдётся без видеокарты"
+}
+
+case "${1:-}" in wifi|browser) "$1" ;; *) echo "agos-fix wifi|browser"; exit 2 ;; esac
