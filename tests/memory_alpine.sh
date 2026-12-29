@@ -20,7 +20,11 @@ echo "--- модель уходит из памяти в простое"
 llama-server --model /tiny.gguf --host /run/llm.sock --parallel 1 --ctx-size 4096 --cache-ram 0 --ctx-checkpoints 4 \
 	--load-mode none --reasoning off --offline --no-ui --no-slots --device none --sleep-idle-seconds 5 > /tmp/llm.log 2>&1 &
 pid=$!
-get() { curl -fsS --max-time 60 --unix-socket /run/llm.sock "http://localhost$1" "${@:2}"; }
+get() {
+	path=$1
+	shift
+	curl -fsS --max-time 60 --unix-socket /run/llm.sock "http://localhost$path" "$@"
+}
 ask() { get /completion -H 'Content-Type: application/json' -d '{"prompt":"Once upon a time","n_predict":16}' | grep -q '"content"'; }
 # Память самого процесса: файл модели в кэше ядро отдаст и так.
 anon() { awk '/^RssAnon/ { print int($2 / 1024) }' "/proc/$pid/status"; }
@@ -33,9 +37,7 @@ done
 ask
 loaded=$(anon)
 sleep 12
-get /props > /tmp/props || { cat /tmp/llm.log; exit 1; }
-echo "props: $(head -c 2000 /tmp/props)"
-grep -q '"is_sleeping":true' /tmp/props
+get /props | grep -q '"is_sleeping":true'
 asleep=$(anon)
 get /health
 echo
