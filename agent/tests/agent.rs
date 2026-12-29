@@ -698,5 +698,5 @@ fn a_phrase_without_known_words_goes_through_the_small_step() {
     let ask = asked.recv().unwrap();
     assert_eq!((ask["tool"].as_str(), ask["object"].as_str()), (Some("display.brightness"), Some("-20")));
     // Без уверенного вызова идёт обычный разговор.
-    assert_eq!(b.call("ask\nскучно сегодня что-то").1, "Больше нечего");
+    assert_eq!(b.call("ask\nскучно что-то мне").1, "Больше нечего");
 }
