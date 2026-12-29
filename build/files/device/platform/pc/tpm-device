@@ -1,0 +1,6 @@
+#!/bin/sh
+# Где TPM этого компьютера.
+root=$(cd "$(dirname "$0")/../../../../.." && pwd)
+device=${root%/}/dev/tpmrm0
+[ -e "$device" ] || { echo "agos-platform: на этом компьютере нет TPM 2.0 или он выключен в настройках прошивки" >&2; exit 3; }
+echo "$device"

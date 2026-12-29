@@ -1,0 +1,17 @@
+#!/bin/sh
+# Возвращает своей копии попытку загрузки в systemd-boot (ADR 0023).
+dir=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$dir/../../../../.." && pwd)
+root=${root%/}
+. "$root/usr/share/agos/boot.sh"
+
+slot=$("$dir/slot") || exit 1
+# Когда поверх копии лежит записываемый слой, у корня нет своего диска:
+# номер раздела системы init кладёт в /run/agos-system (ADR 0037).
+if [ -r "$root/run/agos-system" ]; then
+	number=$(cat "$root/run/agos-system")
+else
+	number=$(mountpoint -d /)
+fi
+part=$(readlink -f "$root/sys/dev/block/$number")
+set_tries "$(disk_of "${part##*/}")" "$slot" +1

@@ -151,6 +151,7 @@ build/office.sh
 build/programs.sh
 build/gpu.sh
 build/memory.sh
+build/device.sh
 
 echo "agos: что читать в память заранее"
 chroot "$ROOTFS" /bin/sh < build/files/agos-warm-list > "$ROOTFS/usr/share/agos/warm"
@@ -187,6 +188,8 @@ add_svc boot agos-memory
 add_svc default agos-oom
 add_svc boot agos-wifi
 add_svc boot agos-migrate
+# В boot, а не default: безопасный режим убирает службы agos из default.
+add_svc boot agos-firewall
 add_svc default dbus
 add_svc default networkmanager
 add_svc default seatd
@@ -204,6 +207,10 @@ add_svc default agos-tools
 add_svc default agos-trust
 add_svc default agos-cloud
 add_svc default agos-agent
+# agos-share и agos-borrow запускает agos-device, когда человек их включил.
+add_svc default agos-link
+add_svc default agos-share
+add_svc default agos-borrow
 add_svc default agos-warm
 add_svc default agos-health
 add_svc shutdown mount-ro

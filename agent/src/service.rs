@@ -64,6 +64,10 @@ impl Agent {
     }
 
     pub fn state(&self) -> State {
+        // Модель другого устройства годится, даже когда своей здесь нет (ADR 0048).
+        if llm::borrowed(&self.llm).is_some_and(llm::ready) {
+            return State::Ready;
+        }
         if let Err(why) = model::find(&self.models) {
             return why;
         }

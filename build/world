@@ -70,3 +70,6 @@ intel-media-driver
 earlyoom
 openssl
 systemd-efistub
+nftables
+wireguard-tools-wg
+openssh-client-default

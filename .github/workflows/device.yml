@@ -1,0 +1,59 @@
+name: Свои устройства
+
+# Образ не собирается: только проверки платформы и своих устройств (ADR 0048).
+on:
+  push:
+    branches: [main, claude/project-thread-9n3f1w]
+  pull_request:
+    paths:
+      - peer/**
+      - build/files/device/**
+      - tests/test_device.py
+      - tests/device_alpine.sh
+      - .github/workflows/device.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tunnel:
+    name: Туннель, брандмауэр, ключ в TPM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+          cache: false
+      - name: Программы
+        run: sudo apt-get update && sudo apt-get install -y wireguard-tools nftables openssh-client libssl-dev
+      - name: ssh-tpm-agent с моделью TPM
+        run: |
+          cd peer/tpm
+          CGO_ENABLED=1 go build -o /tmp/tpm-bin/ \
+            github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-agent \
+            github.com/foxboron/ssh-tpm-agent/cmd/ssh-tpm-keygen
+      - name: make device-check
+        run: |
+          out=$(sudo env PATH="/tmp/tpm-bin:$PATH" RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" make device-check 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          # Пропуск здесь значит, что проверка ничего не проверила.
+          ! echo "$out" | grep -q "skipped"
+
+  alpine:
+    name: Alpine и busybox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: В контейнере
+        run: |
+          sudo modprobe wireguard
+          docker run --rm --privileged --sysctl net.ipv6.conf.all.disable_ipv6=0 \
+            -v "$PWD:/src:ro" alpine:3.25 /src/tests/device_alpine.sh
