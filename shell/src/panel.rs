@@ -182,6 +182,9 @@ impl Panel {
             let words = row![container(small(format!("{name}: {used} %"))).width(Length::Fill), small(w.left(now))];
             row = row.push(container(column![words, bar].spacing(5)).padding(Padding::from([0, 14]).bottom(6)));
         }
+        if let Some(old) = limits.and_then(|l| l.old(now)) {
+            row = row.push(container(small(old)).padding(Padding::from([0, 14]).bottom(6)));
+        }
         row.into()
     }
 

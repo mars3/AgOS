@@ -208,6 +208,19 @@ impl Limits {
         [("5 часов", self.hours), ("неделя", self.week)].into_iter().filter_map(|(n, w)| Some((n, w?)))
     }
 
+    /// Claude Code называет пределы только во время разговора, поэтому цифры могут быть старыми.
+    /// Свежие, моложе четверти часа, не помечаются.
+    pub fn old(&self, now: u64) -> Option<String> {
+        let minutes = now.saturating_sub(self.at) / 60;
+        let ago = match minutes {
+            0..15 => return None,
+            15..60 => format!("{minutes} мин"),
+            60..1440 => format!("{} ч", minutes / 60),
+            _ => format!("{} д", minutes / 1440),
+        };
+        Some(format!("Узнано {ago} назад, обновится при следующем разговоре"))
+    }
+
     pub fn words(&self, now: u64) -> String {
         self.windows().map(|(n, w)| format!("{n}: {} %", w.percent(now))).collect::<Vec<_>>().join(", ")
     }
@@ -237,6 +250,15 @@ mod tests {
         assert_eq!(free_name(&KINDS[0], &[]), "Основной");
         assert_eq!(free_name(&KINDS[0], &[a("Основной")]), "Основной 2");
         assert_eq!(free_name(&KINDS[1], &[a("Основной")]), "Основной");
+    }
+
+    #[test]
+    fn old_limits_are_marked() {
+        let l = Limits { at: 1000, ..Limits::default() };
+        assert_eq!(l.old(1000 + 14 * 60), None);
+        assert_eq!(l.old(1000 + 15 * 60).unwrap(), "Узнано 15 мин назад, обновится при следующем разговоре");
+        assert!(l.old(1000 + 7200).unwrap().starts_with("Узнано 2 ч"));
+        assert!(l.old(1000 + 200_000).unwrap().starts_with("Узнано 2 д"));
     }
 
     #[test]
