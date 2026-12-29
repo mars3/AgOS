@@ -15,6 +15,7 @@ ShellRoot {
     Strip { }
     Alarm { }
     Fault { }
+    Pilot { }
     // Клавиши, которые в Hyprland приходят без запуска программ. В запасном labwc их заменяет rc.xml.
     LazyLoader {
         active: !!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")

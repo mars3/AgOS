@@ -25,6 +25,12 @@ install -D -m 0644 shell/fonts/Exo2-LICENSE.txt "$ROOTFS/usr/share/licenses/exo2
 # Мышь, клавиатуру и видеовыход выдаёт seatd, и только группе экрана agos-desk. Самого человека в ней нет:
 # иначе любая его программа читала бы и нажимала клавиши. Группа video нужна программам для рисования.
 chroot "$ROOTFS" /usr/sbin/adduser -D -u 1000 agos
+# Свой рабочий стол агента (ADR 0054): отдельный пользователь без групп, свой композитор labwc.
+install -m 0755 -t "$ROOTFS/usr/libexec" "$BUILT/agos-pilot"
+install -D -m 0644 -t "$ROOTFS/etc/agos/pilot" build/files/pilot/rc.xml
+install -D -m 0755 build/files/pilot/agos-pilot "$ROOTFS/etc/init.d/agos-pilot"
+chroot "$ROOTFS" /usr/sbin/addgroup -S agos-pilot
+chroot "$ROOTFS" /usr/sbin/adduser -S -D -H -h /var/agos/pilot -s /sbin/nologin -G agos-pilot agos-pilot
 chroot "$ROOTFS" /usr/sbin/addgroup agos video
 chroot "$ROOTFS" /usr/sbin/addgroup -S agos-desk
 grep -q 'command_args:-' "$ROOTFS/etc/init.d/seatd" || { echo "agos: seatd не возьмёт группу из conf.d" >&2; exit 1; }

@@ -98,7 +98,7 @@ impl Agent {
         let apps = apps::load();
         let task = self.memory.next();
         // «Найди в интернете» и кнопка поиска важнее: там слова человека, а не команда.
-        let commands = if find { vec![] } else { instant::parse(&question, &apps, &front) };
+        let commands = if find || skills::background(&question) { vec![] } else { instant::parse(&question, &apps, &front) };
         if !commands.is_empty() {
             writeln!(s, "{}", State::Ready.word())?;
             let mut turn = Turn { id: task, messages: vec![json!({"role": "user", "content": question})], ..Turn::default() };
@@ -157,11 +157,16 @@ impl Agent {
         if question.split_whitespace().count() <= 8 && follows(question) {
             more.extend(past.last().into_iter().flat_map(|t| t.tools.iter().cloned()).filter(|n| skills::is_work(n)));
         }
+        // Дело в стороне: опыт и прошлая просьба не должны добавить рук на экране человека.
+        let aside = skills::background(question);
+        if aside {
+            more.clear();
+        }
         more.retain(|n| !functions.iter().any(|f| skills::name(f) == n));
         functions.extend(skills::named(&more, apps));
         let mut job = Job { agent: self, question, task, settings, past, lesson, functions, window: llm::window(&self.llm), retry: skills::can_retry(question) };
         let mut turn = Turn { id: task, short: settings.short, learn: true, model: self.model(), ..Turn::default() };
-        if !job.run(s, &mut turn)? {
+        if !job.run(s, &mut turn)? && !aside {
             // Модель отказалась от того, что умеет. Человек этого не видел: заходим с руками.
             let core: Vec<String> = skills::CORE.iter().map(|n| n.to_string()).filter(|n| !job.functions.iter().any(|f| skills::name(f) == n)).collect();
             job.functions.extend(skills::named(&core, apps));

@@ -492,7 +492,7 @@ pub fn field(said: &str) -> Res<String> {
         right.remove(0)
     };
     if f.role == PASSWORD {
-        return Err("Пароли голосом не ввожу".into());
+        return Err("Пароли ИИ не вводит".into());
     }
     let name = f.name.clone();
     Ok(format!("{}\t{name}", app.keep(f)))

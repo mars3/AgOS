@@ -14,6 +14,7 @@ mod home;
 mod link;
 mod net;
 mod panel;
+mod pilot;
 mod say;
 mod sound;
 mod system;

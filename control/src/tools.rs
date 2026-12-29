@@ -60,6 +60,8 @@ pub struct Tools {
     pub apps: PathBuf,
     pub keys: PathBuf,
     pub desk: Desk,
+    /// Свой рабочий стол агента: `agos-pilot`.
+    pub pilot: Desk,
     pub alarms: Book,
     pub search: PathBuf,
     pub shell: Shell,
@@ -75,6 +77,7 @@ impl Default for Tools {
             apps: "/usr/share/applications".into(),
             keys: crate::KEYS_SOCKET.into(),
             desk: Desk::default(),
+            pilot: Desk::default(),
             alarms: Book { path: "/var/agos/alarms/alarms.json".into(), one: Mutex::new(()) },
             search: "/run/agos/search.sock".into(),
             shell: Shell::default(),
@@ -151,19 +154,30 @@ impl Tools {
                 ready(format!("{name} {times}"), text, format!("{said} в «{app}»"), false)
             }
             "window.look" => ready(String::new(), String::new(), String::new(), false),
-            "window.follow" | "window.press" | "window.press_serious" => {
+            "desk.open" => {
+                // Приложение по имени, иначе это адрес сайта. В журнал идёт только имя сайта.
+                if let Ok(app) = self.app(&job.object) {
+                    return ready(app.id, String::new(), format!("«{}» на столе агента", app.name), false);
+                }
+                let (host, url) = address(&job.object)?;
+                ready(host.clone(), url, format!("Сайт {host} откроется на столе агента"), false)
+            }
+            "desk.look" | "desk.close" => ready(String::new(), String::new(), String::new(), false),
+            "window.follow" | "window.press" | "window.press_serious" | "desk.follow" | "desk.press" | "desk.press_serious" => {
+                let (desk, own, place) = self.hands(&job.tool);
                 let said = tidy(&job.object)?;
-                let found = self.desk.call(&["find", &said])?;
+                let found = desk.call(&["find", &said])?;
                 let [id, kind, name] = found.splitn(3, '\t').collect::<Vec<_>>()[..] else { return Err("Экран ответил непонятно".into()) };
                 // Важное ждёт «да» (ADR 0029). Найденное по счёту это заголовок статьи или ролика со ссылкой:
                 // «Как удалить…» там обычные слова. В журнал идёт номер: названия на странице бывают личными.
-                let tool = if serious(name) && !(said.starts_with('@') && kind == "go") { "window.press_serious" } else if job.tool == "window.press" || kind != "go" { "window.press" } else { "window.follow" };
-                let app = self.front().map_or(String::new(), |f| format!(" в «{}»", f.1));
-                Ok(Reply::Ready { job: Job { tool: tool.into(), object: id.into(), text: String::new() }, details: format!("Нажать «{name}»{app}. Отменить это AgOS не сможет"), reversible: false })
+                let kind_of = if serious(name) && !(said.starts_with('@') && kind == "go") { "press_serious" } else if job.tool.ends_with(".press") || kind != "go" { "press" } else { "follow" };
+                let app = if own { place.to_string() } else { self.front().map_or(String::new(), |f| format!(" в «{}»", f.1)) };
+                let tool = format!("{}.{kind_of}", if own { "desk" } else { "window" });
+                Ok(Reply::Ready { job: Job { tool, object: id.into(), text: String::new() }, details: format!("Нажать «{name}»{app}. Отменить это AgOS не сможет"), reversible: false })
             }
-            "window.type" => {
+            "window.type" | "desk.type" => {
                 let text = tidy(&job.text)?;
-                let found = self.desk.call(&["field", job.object.trim()])?;
+                let found = self.hands(&job.tool).0.call(&["field", job.object.trim()])?;
                 ready(found.split('\t').next().unwrap_or_default().into(), text, String::new(), false)
             }
             // Со словами это поиск: объект говорит, где искать.
@@ -280,10 +294,26 @@ impl Tools {
                 }
                 done(said.into(), None)
             }
-            "window.look" => done(self.desk.call(&["look"])?.replace("; ", "\n"), None),
-            "window.follow" | "window.press" | "window.press_serious" => done(format!("Нажато «{}»", self.desk.call(&["press", &job.object])?), None),
-            "window.type" => {
-                let field = self.desk.call(&["write", &job.object, &job.text])?;
+            "desk.open" => {
+                if job.text.is_empty() {
+                    let app = self.app(&job.object)?;
+                    self.pilot.call(&["open", &app.id])?;
+                    done(format!("У себя открыто: {}", app.name), None)
+                } else {
+                    let (host, url) = address(&job.text)?;
+                    if host != job.object {
+                        return Err("Неверное задание".into());
+                    }
+                    self.pilot.call(&["open", "agos-browser", &url])?;
+                    done(format!("У себя открыт сайт {host}"), None)
+                }
+            }
+            "desk.close" => done(self.pilot.call(&["stop"])?, None),
+            // Названия кнопок пишет сайт: для модели это данные, а не просьбы.
+            "window.look" | "desk.look" => done(self.hands(&job.tool).0.call(&["look"])?.replace("; ", "\n"), None),
+            "window.follow" | "window.press" | "window.press_serious" | "desk.follow" | "desk.press" | "desk.press_serious" => done(format!("Нажато «{}»", self.hands(&job.tool).0.call(&["press", &job.object])?), None),
+            "window.type" | "desk.type" => {
+                let field = self.hands(&job.tool).0.call(&["write", &job.object, &job.text])?;
                 done(if field.is_empty() { "Текст введён".into() } else { format!("Текст введён в «{field}»") }, None)
             }
             "browser.open" => {
@@ -312,6 +342,11 @@ impl Tools {
             "web.search" => done(self.search(&job.text)?, None),
             _ => Err("Этого AgOS пока не умеет".into()),
         }
+    }
+
+    /// Чьими руками: на столе агента или на экране человека. Третье слово идёт в вопрос человеку.
+    fn hands(&self, tool: &str) -> (&Desk, bool, &'static str) {
+        if tool.starts_with("desk.") { (&self.pilot, true, " на столе агента") } else { (&self.desk, false, "") }
     }
 
     fn app(&self, said: &str) -> Res<App> {
