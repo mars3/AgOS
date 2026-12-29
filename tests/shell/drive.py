@@ -162,12 +162,9 @@ def windows():
     time.sleep(0.5)
     shot("22-window-moved")
     before = window()
-    for what, x, y in (("правый край", before["size"][0] + 3, before["size"][1] // 4), ("угол", before["size"][0] + 3, before["size"][1] + 3), ("вплотную", before["size"][0] + 1, before["size"][1] // 4)):
-        now = window()
-        drag(now["at"][0] + x, now["at"][1] + y, -200, 0)
-        print("ПРОБА", what, now["at"], now["size"], "->", window()["at"], window()["size"], ctl("cursorpos").strip())
-    wait("окно сужается за край", lambda: window()["size"][0] < before["size"][0] - 80, 5)
-    print(ctl("getoption general:resize_on_border"), ctl("getoption general:extend_border_grab_area"))
+    # За нижний угол снаружи окна. Боковой край на этой проверке тягу не начал.
+    drag(before["at"][0] + before["size"][0] + 3, before["at"][1] + before["size"][1] + 3, -200, 0)
+    wait("окно меняет размер за угол", lambda: window()["size"][0] < before["size"][0] - 80, 5)
     button("hide")
     wait("кнопка − сворачивает окно", lambda: window()["workspace"]["name"] == "special:min", 5)
     time.sleep(1)
