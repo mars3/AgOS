@@ -1,6 +1,6 @@
 //! Разговор экрана с `agos-agent`. Одно соединение, один запрос.
 //!
-//! Запрос: первая строка `status`, `ask`, `find`, `settings` или `set`, дальше текст, затем конец записи.
+//! Запрос: первая строка `status`, `group` (реплика в общем разговоре, дальше его текст), `ask`, `find`, `settings` или `set`, дальше текст, затем конец записи.
 //! `ask` несёт вопрос, после него через пробел может стоять `app_id` окна, которое видит человек:
 //! «найди» в открытом браузере и на домашнем экране значит разное. `find` вопрос, ответ на который надо искать в интернете,
 //! `set` одну настройку вида `short=0` или `web=1`.
@@ -57,6 +57,8 @@ pub enum Request {
     /// Вопрос и окно перед человеком, если оно известно.
     Ask(String, String),
     Find(String),
+    /// Очередь своей модели в общем разговоре: на входе весь разговор.
+    Group(String),
     Settings,
     Set(String),
     TooLong,
@@ -84,10 +86,11 @@ pub fn read_request(r: &mut impl Read) -> io::Result<Request> {
         "status" => Ok(Request::Status),
         "settings" => Ok(Request::Settings),
         "set" => Ok(Request::Set(rest.trim().to_string())),
-        "ask" | "find" if rest.trim().is_empty() => Err(bad("пустой вопрос")),
-        "ask" | "find" if rest.chars().count() > MAX_QUESTION => Ok(Request::TooLong),
+        "ask" | "find" | "group" if rest.trim().is_empty() => Err(bad("пустой вопрос")),
+        "ask" | "find" | "group" if rest.chars().count() > MAX_QUESTION => Ok(Request::TooLong),
         "ask" => Ok(Request::Ask(rest.trim().to_string(), front.to_string())),
         "find" => Ok(Request::Find(rest.trim().to_string())),
+        "group" => Ok(Request::Group(rest.trim().to_string())),
         _ => Err(bad("неизвестный запрос")),
     }
 }
@@ -153,6 +156,8 @@ mod tests {
         assert_eq!(read("ask agos-browser\nНайди плов"), Some(Request::Ask("Найди плов".into(), "agos-browser".into())));
         assert_eq!(read("ask a/b\nНайди плов"), None);
         assert_eq!(read("find\nКурс"), Some(Request::Find("Курс".into())));
+        assert_eq!(read("group\nЧеловек: привет"), Some(Request::Group("Человек: привет".into())));
+        assert_eq!(read("group\n"), None);
         assert_eq!(read("settings\n"), Some(Request::Settings));
         assert_eq!(read("set\nweb=0\n"), Some(Request::Set("web=0".into())));
         assert_eq!(read("ask\n  \n"), None);

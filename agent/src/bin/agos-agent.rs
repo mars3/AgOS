@@ -33,7 +33,9 @@ fn run() -> io::Result<()> {
     };
     peer::leave_network()?;
     peer::become_user(user)?;
-    let own = Arc::new(Agent::new(client.uid, MODELS.into(), LLM_SOCKET.into(), agos_control::BROKER_SOCKET.into(), SETTINGS.into()));
+    let mut own = Agent::new(client.uid, MODELS.into(), LLM_SOCKET.into(), agos_control::BROKER_SOCKET.into(), SETTINGS.into());
+    own.cloud = Some(agos_cloud::CHAT_SOCKET.into());
+    let own = Arc::new(own);
     let agents = Arc::new(Outside { client: client.uid, cloud: agos_cloud::CHAT_SOCKET.into(), broker: agos_control::BROKER_SOCKET.into() });
     let programs = Arc::new(OpenAi { agent: own.clone(), outside: agents.clone() });
     std::thread::spawn(move || agents.serve(&outside));

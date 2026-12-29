@@ -1,6 +1,7 @@
 //! «Агенты»: подключить внешние ИИ и спросить сразу нескольких (ADR 0027).
 //! Сюда же ведут панель на полосе и сочетания клавиш (ADR 0030): `agos-agents ask main`, `crash`, `game`, `rules`, `model`.
-//! Ответы стоят рядом. Идея одного вопроса многим взята у ChatALL, код свой.
+//! Двое и больше говорят в одном общем разговоре и читают друг друга (ADR 0065) или отвечают порознь,
+//! ответы стоят рядом. Идея одного вопроса многим взята у ChatALL, код свой.
 
 mod connect;
 mod local;
@@ -22,7 +23,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 use talk::cloud::{Agent, Ask, Reply};
-use talk::{Bot, OWN, Piece, Round};
+use talk::{Bot, Floor, OWN, Piece, Round};
 
 const LINE: &str = "line";
 const PAGE: &str = "page";
@@ -37,6 +38,12 @@ struct App {
     removing: Option<String>,
     line: String,
     rounds: Vec<Round>,
+    /// Двое и больше отвечают в общем разговоре, а не порознь.
+    together: bool,
+    /// Очередь нынешнего круга общего разговора.
+    floor: Option<Floor>,
+    /// Может ли своя модель спрашивать подключённый ИИ. `None`: служба ИИ не отвечает.
+    consult: Option<bool>,
     /// Номер разговора: опоздавшие слова прошлого не попадут в новый.
     talk: usize,
     connect: Option<Connect>,
@@ -65,6 +72,11 @@ enum Message {
     Heard { talk: usize, round: usize, answer: usize, piece: Piece },
     Stop,
     New,
+    Together(bool),
+    Consult(bool),
+    Consults(Option<bool>),
+    /// Пусть ИИ обсудят дальше без нового вопроса.
+    Discuss,
     Copy(String),
     Best(usize, usize),
     Hide(usize, usize),
@@ -112,6 +124,11 @@ fn recall() -> BTreeSet<String> {
     text.map_or_else(|| BTreeSet::from([OWN.into()]), |t| t.lines().map(Into::into).collect())
 }
 
+/// Отметка «отвечают порознь». Нет её, значит разговор общий.
+fn apart() -> Option<PathBuf> {
+    Some(memory()?.with_file_name("agents-apart"))
+}
+
 fn columns(answers: usize) -> usize {
     answers.clamp(1, 3)
 }
@@ -125,6 +142,9 @@ impl App {
             removing: None,
             line: String::new(),
             rounds: vec![],
+            together: !apart().is_some_and(|p| p.exists()),
+            floor: None,
+            consult: None,
             talk: 0,
             connect: None,
             servers: None,
@@ -136,7 +156,8 @@ impl App {
             wanted: Some(show),
             redraw: false,
         };
-        (app, Task::batch([manage(Ask::Agents).map(Message::Agents), operation::focus(LINE)]))
+        let consult = blocking(|| talk::consult(None)).map(Message::Consults);
+        (app, Task::batch([manage(Ask::Agents).map(Message::Agents), consult, operation::focus(LINE)]))
     }
 
     fn bots(&self) -> Vec<Bot> {
@@ -148,7 +169,20 @@ impl App {
     }
 
     fn running(&self) -> bool {
-        self.rounds.last().is_some_and(|r| r.answers.iter().any(|a| a.running()))
+        self.floor.as_ref().is_some_and(Floor::waiting) || self.rounds.last().is_some_and(|r| r.answers.iter().any(|a| a.running()))
+    }
+
+    /// Следующая реплика общего разговора, если очередь не пуста.
+    fn speak(&mut self) -> Task<Message> {
+        let Some(floor) = &mut self.floor else { return Task::none() };
+        let Some(task) = talk::turn(&mut self.rounds, floor) else { return Task::none() };
+        let (talk, round) = (self.talk, self.rounds.len() - 1);
+        Task::batch([task.map(move |(answer, piece)| Message::Heard { talk, round, answer, piece }), operation::snap_to_end(PAGE)])
+    }
+
+    /// Общий разговор идёт, когда он включён и отмечены хотя бы двое.
+    fn shared(&self) -> bool {
+        self.together && self.asked().len() > 1
     }
 
     fn ready(&self) -> bool {
@@ -202,6 +236,12 @@ impl App {
                 if let Some(facts) = self.attached.take() {
                     question = format!("{question}\n\n{facts}");
                 }
+                if self.shared() {
+                    self.floor = Some(Floor::open(&question, self.asked(), self.consult == Some(true)));
+                    self.rounds.push(Round { shared: true, question, answers: vec![] });
+                    return self.speak();
+                }
+                self.floor = None;
                 let (round, tasks) = talk::ask(&self.rounds, &question, self.asked());
                 self.rounds.push(round);
                 let (talk, round) = (self.talk, self.rounds.len() - 1);
@@ -209,13 +249,41 @@ impl App {
                 return Task::batch(hear.chain([operation::snap_to_end(PAGE)]));
             }
             Message::Heard { talk, round, answer, piece } => {
+                let last = round + 1 == self.rounds.len();
                 if let Some(a) = self.rounds.get_mut(round).filter(|_| talk == self.talk).and_then(|r| r.answers.get_mut(answer)) {
                     a.hear(piece);
+                    // Договорил в общем разговоре: очередь следующего.
+                    if !a.running() && self.floor.is_some() && last {
+                        let (who, said) = (a.bot.clone(), a.said.agent());
+                        if let Some(floor) = &mut self.floor {
+                            floor.heard(&who, &said);
+                        }
+                        return self.speak();
+                    }
                 }
             }
-            Message::Stop => self.rounds.iter_mut().flat_map(|r| &mut r.answers).for_each(|a| a.stop()),
+            Message::Together(on) => {
+                self.together = on;
+                if let Some(path) = apart() {
+                    let _ = if on { std::fs::remove_file(path) } else { std::fs::create_dir_all(path.parent().expect("папка есть")).and_then(|()| std::fs::write(path, "")) };
+                }
+            }
+            Message::Consult(on) => return blocking(move || talk::consult(Some(on))).map(Message::Consults),
+            Message::Consults(now) => self.consult = now,
+            Message::Discuss => {
+                if !self.running() && self.shared() {
+                    self.floor = Some(Floor::again(self.asked(), self.consult == Some(true)));
+                    self.rounds.push(Round { shared: true, question: String::new(), answers: vec![] });
+                    return self.speak();
+                }
+            }
+            Message::Stop => {
+                self.floor = None;
+                self.rounds.iter_mut().flat_map(|r| &mut r.answers).for_each(|a| a.stop());
+            }
             Message::New => {
                 self.rounds.clear();
+                self.floor = None;
                 self.talk += 1;
                 return operation::focus(LINE);
             }
@@ -459,16 +527,23 @@ impl App {
 
     fn page(&self) -> Element<'_, Message> {
         if self.rounds.is_empty() {
+            let shared = self.shared();
             let hint = if self.agents.is_empty() {
                 "Подключите ChatGPT, Claude, Gemini или другой ИИ. Потом один вопрос уйдёт сразу всем, кого вы отметили слева."
+            } else if shared {
+                "Все отмеченные читают друг друга и отвечают по очереди. Обратиться к одному: @Имя."
             } else {
                 "Отметьте слева, кого спросить. Ответы появятся рядом, их можно сравнить."
             };
-            let words = column![text("Один вопрос, несколько ответов").size(BIG).font(LIGHT).color(TEXT), text(hint).size(BODY).color(MUTED).center()];
+            let name = if shared { "Общий разговор" } else { "Один вопрос, несколько ответов" };
+            let words = column![text(name).size(BIG).font(LIGHT).color(TEXT), text(hint).size(BODY).color(MUTED).center()];
             return container(words.spacing(14).align_x(Alignment::Center).max_width(520)).center(Length::Fill).into();
         }
         let rounds = self.rounds.iter().enumerate().map(|(i, r)| self.round(i, r));
-        let page = column(rounds).spacing(34).padding(24);
+        let mut page = column(rounds).spacing(34).padding(24);
+        if self.rounds.last().is_some_and(|r| r.shared) && !self.running() && self.shared() {
+            page = page.push(press(label("Пусть обсудят дальше"), Look::Glass, Some(Message::Discuss)).padding([10, 16]));
+        }
         scrollable(page).id(PAGE).direction(thin()).width(Length::Fill).height(Length::Fill).anchor_bottom().into()
     }
 
@@ -479,8 +554,12 @@ impl App {
         if hidden > 0 {
             head = head.push(press(text(format!("Показать скрытые: {hidden}")).size(SMALL), Look::Glass, Some(Message::ShowAll(i))).padding([10, 16]));
         }
-        let wide = columns(shown.len());
-        let mut all = column![head].spacing(14);
+        // В общем разговоре реплики идут одна под другой, как в чате.
+        let wide = if round.shared { 1 } else { columns(shown.len()) };
+        let mut all = column![].spacing(14);
+        if !round.question.is_empty() || hidden > 0 {
+            all = all.push(head);
+        }
         for line in shown.chunks(wide) {
             let mut cells = row(line.iter().map(|(j, a)| answer(i, *j, a))).spacing(14);
             // Последний ряд не растягивается: столбцы остаются ровными.
@@ -509,7 +588,12 @@ impl App {
         } else if asked.is_empty() {
             text("Отметьте слева, кого спросить").color(ACCENT)
         } else if out.is_empty() {
-            text("Вопрос не покинет этот компьютер").color(MUTED)
+            match self.consult {
+                Some(true) if !self.agents.is_empty() => text("Если свой ИИ затруднится, ваш вопрос уйдёт в интернет подключённому").color(MUTED),
+                _ => text("Вопрос не покинет этот компьютер").color(MUTED),
+            }
+        } else if self.shared() {
+            text(format!("Весь общий разговор уйдёт в интернет: {}", out.join(", "))).color(MUTED)
         } else {
             let more = match asked.len() {
                 1 if agents::rules::trusted() => ". Мелкие дела и команды в своей папке сделает сам",
@@ -524,7 +608,18 @@ impl App {
             let words = column![text("Уйдёт вместе с вопросом").size(SMALL).font(ui::MEDIUM).color(ACCENT), text(facts).size(SMALL).color(MUTED)].spacing(6);
             input = input.push(card(row![container(words).width(Length::Fill), off]).padding([12, 16]));
         }
-        let input = input.push(row![field, button].spacing(12).align_y(Alignment::Center)).push(note.size(SMALL));
+        let mut input = input.push(row![field, button].spacing(12).align_y(Alignment::Center)).push(note.size(SMALL));
+        if !self.agents.is_empty() {
+            let choice = |on: bool, words: &'static str, then: fn(bool) -> Message| checkbox(on).label(words).size(20).text_size(SMALL).style(mark).on_toggle(then);
+            let mut choices = row![].spacing(28);
+            if asked.len() > 1 {
+                choices = choices.push(choice(self.together, "Общий разговор: читают и отвечают друг другу", Message::Together));
+            }
+            if let Some(on) = self.consult {
+                choices = choices.push(choice(on, "Свой ИИ спрашивает подключённый, когда затрудняется", Message::Consult));
+            }
+            input = input.push(choices);
+        }
         column![divider(), container(input).padding([14, 24])].into()
     }
 }
