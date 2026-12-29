@@ -51,6 +51,13 @@ fn visible(desk: &Desk) -> Vec<Window> {
     desk.entries.iter().filter(|e| !e.child && !e.window.app.is_empty()).map(|e| e.window.clone()).collect()
 }
 
+/// Кто перед человеком, для режима фокуса (ADR 0046): программа, к которой перешли, оживает.
+fn front_changed(windows: &[Window]) {
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else { return };
+    let app = windows.iter().find(|w| w.active).map_or("", |w| &w.app);
+    let _ = std::fs::write(std::path::Path::new(&dir).join("agos-front"), app);
+}
+
 /// Новый список после каждой перемены. Композитор не умеет: список не придёт никогда.
 pub fn watch() -> UnboundedReceiver<Vec<Window>> {
     let (tx, rx) = unbounded();
@@ -153,10 +160,14 @@ impl Dispatch<Handle, ()> for Watch {
             }
             handle::Event::Closed => {
                 desk.entries.remove(at).handle.destroy();
-                let _ = watch.0.unbounded_send(visible(&desk));
+                let now = visible(&desk);
+                front_changed(&now);
+                let _ = watch.0.unbounded_send(now);
             }
             handle::Event::Done => {
-                let _ = watch.0.unbounded_send(visible(&desk));
+                let now = visible(&desk);
+                front_changed(&now);
+                let _ = watch.0.unbounded_send(now);
             }
             _ => {}
         }

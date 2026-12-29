@@ -87,6 +87,16 @@ fn phrase(s: &str) -> Option<Call> {
     }
 }
 
+/// Режим фокуса (ADR 0046). Окно перед человеком не замораживается.
+fn focus(s: &str, front: &str) -> Option<Call> {
+    let state = match s {
+        "тишина" | "режим тишины" | "включи режим тишины" | "режим фокуса" | "включи режим фокуса" | "включи фокус" | "не отвлекайте меня" | "не отвлекай меня" | "focus mode" | "focus mode on" => "on",
+        "выключи режим тишины" | "выключи режим фокуса" | "выключи фокус" | "хватит тишины" | "конец тишины" | "верни программы" | "разморозь программы" | "focus mode off" => "off",
+        _ => return None,
+    };
+    Some(call("focus", json!({"state": state, "front": front})))
+}
+
 /// «Напечатай в поле Тема: привет». Текст берётся из сказанного без правок, с большими буквами.
 fn typing(said: &str) -> Option<Call> {
     let said = said.trim();
@@ -317,7 +327,7 @@ fn after<'a>(s: &'a str, starts: &[&str]) -> Option<&'a str> {
 }
 
 fn one(s: &str, apps: &[App], front: &str) -> Option<Call> {
-    inside(s, front).or_else(|| search(s, front)).or_else(|| phrase(s)).or_else(|| moves(s)).or_else(|| alarm(s)).or_else(|| level(s)).or_else(|| press(s)).or_else(|| open(s, apps)).or_else(|| close(s, apps))
+    focus(s, front).or_else(|| inside(s, front)).or_else(|| search(s, front)).or_else(|| phrase(s)).or_else(|| moves(s)).or_else(|| alarm(s)).or_else(|| level(s)).or_else(|| press(s)).or_else(|| open(s, apps)).or_else(|| close(s, apps))
 }
 
 fn moves(s: &str) -> Option<Call> {
@@ -575,6 +585,14 @@ mod tests {
             format!("{}({args})", c.name)
         };
         parse(s, &apps, front).into_iter().map(short).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn quiet_is_focus_mode() {
+        assert_eq!(said("Тишина"), "focus(|on)");
+        assert_eq!(inside_of("agos-browser", "включи режим фокуса"), "focus(agos-browser|on)");
+        assert_eq!(said("верни программы"), "focus(|off)");
+        assert_eq!(said("тишина в библиотеке"), "");
     }
 
     #[test]

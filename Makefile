@@ -27,6 +27,8 @@ speed-tool tests/speed/target/x86_64-unknown-linux-musl/release/agos-speed:
 # Ступени железа, выгрузка модели в простое, earlyoom и zram (ADR 0045). Нужны Docker и sudo.
 memory-check:
 	tests/hwprobe_check.sh
+	tests/hwquirks_check.sh
+	tests/focus_check.sh
 	tests/memory_alpine.sh
 
 # Диктовка под Alpine вместе с настоящей моделью. Нужен Docker.

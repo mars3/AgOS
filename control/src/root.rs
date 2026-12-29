@@ -22,7 +22,7 @@ type Res<T> = std::result::Result<T, String>;
 
 /// Всё, что умеет эта служба. Остальные просьбы брокер относит в `agos-tools`.
 pub fn ours(tool: &str) -> bool {
-    tool.starts_with("disk.") || tool.starts_with("shell.") || tool.starts_with("program.") || ["system.run", "log.read", "system.repair"].contains(&tool)
+    tool.starts_with("disk.") || tool.starts_with("shell.") || tool.starts_with("program.") || ["system.run", "log.read", "system.repair", "system.focus"].contains(&tool)
 }
 
 /// Сколько ждать дела. Скачать большую программу на медленной сети это минуты.
@@ -43,13 +43,15 @@ pub struct Root {
     pub program: PathBuf,
     /// Починка Wi‑Fi и браузера.
     pub fix: PathBuf,
+    /// Режим фокуса: замораживает фоновые программы.
+    pub focus: PathBuf,
     /// Кто такой человек. `None`: служба уже работает от него, так в тестах и в `--as-human`.
     pub human: Option<User>,
 }
 
 impl Default for Root {
     fn default() -> Root {
-        Root { home: "/home/agos".into(), bwrap: "/usr/bin/bwrap".into(), program: "/usr/sbin/agos-program".into(), fix: "/usr/sbin/agos-fix".into(), human: None }
+        Root { home: "/home/agos".into(), bwrap: "/usr/bin/bwrap".into(), program: "/usr/sbin/agos-program".into(), fix: "/usr/sbin/agos-fix".into(), focus: "/usr/libexec/agos-focus".into(), human: None }
     }
 }
 
@@ -96,6 +98,14 @@ impl Root {
                 "browser" => ready("browser".into(), String::new(), "Закрыть браузер и до выключения компьютера открывать его без видеокарты. Несохранённое на сайтах пропадёт"),
                 _ => Err("Это AgOS чинить не умеет".into()),
             },
+            "system.focus" => {
+                let front = job.text.trim();
+                let plain = front.len() <= 64 && front.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+                if !["on", "off"].contains(&job.object.as_str()) || !plain {
+                    return Err("Непонятно, включить или выключить тишину".into());
+                }
+                ready(job.object.clone(), front.into(), "")
+            }
             "program.find" => {
                 let words = job.object.trim();
                 if words.is_empty() || words.len() > 100 || words.starts_with('-') || words.chars().any(|c| hidden(c) || c == '\n') {
@@ -124,6 +134,14 @@ impl Root {
                 c.arg(&job.object);
                 // Брошенная посередине починка оставила бы человека без сети.
                 let said = self.shell(c, false, "system.repair", &|| false)?;
+                let last = said.trim().lines().last().unwrap_or("").to_string();
+                if said.starts_with("Код ошибки ") || said.starts_with("Остановлено") { Err(last) } else { done(last) }
+            }
+            "system.focus" => {
+                let mut c = Command::new(&self.focus);
+                c.arg(&job.object).arg(&job.text);
+                // Брошенная посередине заморозка оставила бы программы спящими без сторожа.
+                let said = self.shell(c, false, "system.focus", &|| false)?;
                 let last = said.trim().lines().last().unwrap_or("").to_string();
                 if said.starts_with("Код ошибки ") || said.starts_with("Остановлено") { Err(last) } else { done(last) }
             }
@@ -302,6 +320,19 @@ mod tests {
         let Reply::Ready { job, .. } = r.prepare(&Job { tool: tool.into(), object: object.into(), text: text.into() })? else { panic!() };
         let Reply::Done { said, .. } = r.run(&job, &|| false)? else { panic!() };
         Ok(said)
+    }
+
+    #[test]
+    fn quiet_runs_the_focus_script() {
+        let mut r = root("focus");
+        r.focus = r.home.join("focus");
+        fs::write(&r.focus, "#!/bin/sh\necho \"$1 $2\"\n").unwrap();
+        fs::set_permissions(&r.focus, fs::Permissions::from_mode(0o755)).unwrap();
+        let job = |object: &str, text: &str| Job { tool: "system.focus".into(), object: object.into(), text: text.into() };
+        assert!(r.prepare(&job("stop", "")).is_err());
+        assert!(r.prepare(&job("on", "a; reboot")).is_err());
+        let Ok(Reply::Ready { job, .. }) = r.prepare(&job("on", "agos-browser")) else { panic!("не готово") };
+        assert!(matches!(r.run(&job, &|| false), Ok(Reply::Done { said, .. }) if said == "on agos-browser"));
     }
 
     #[test]

@@ -7,10 +7,15 @@ on:
   pull_request:
     paths:
       - hw/**
+      - focus/**
+      - broker/**
+      - control/**
       - agent/**
       - voice/**
       - tts/**
       - tests/hwprobe_check.sh
+      - tests/hwquirks_check.sh
+      - tests/focus_check.sh
       - tests/memory_alpine.sh
       - .github/workflows/memory.yml
   workflow_dispatch:
@@ -32,6 +37,8 @@ jobs:
           persist-credentials: false
       - run: make m0-check memory-check
       - run: cargo test --locked --manifest-path agent/Cargo.toml
+      - run: cargo test --locked --manifest-path broker/Cargo.toml
+      - run: cargo test --locked --manifest-path control/Cargo.toml
   speech:
     runs-on: ubuntu-24.04
     timeout-minutes: 40

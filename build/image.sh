@@ -177,6 +177,7 @@ add_svc() {
 echo "agos: службы OpenRC"
 add_svc sysinit devfs
 add_svc sysinit dmesg
+add_svc sysinit agos-hwquirks
 add_svc sysinit udev
 add_svc sysinit udev-trigger
 add_svc sysinit udev-settle

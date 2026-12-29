@@ -1,0 +1,157 @@
+#!/bin/sh
+# Режим фокуса (ADR 0046): фоновые программы замораживаются через cgroup v2.
+#   agos-focus on [app_id окна перед человеком]
+#   agos-focus off
+# Замораживается только то, что есть в таблице focus-apps. Программа, к окну которой
+# человек перешёл, оживает сама: экран пишет её app_id в файл front.
+set -eu
+
+apps=${AGOS_FOCUS_APPS:-/usr/share/agos/focus-apps}
+state=${AGOS_FOCUS_STATE:-/run/agos/focus}
+front=${AGOS_FOCUS_FRONT:-/run/user/1000/agos-front}
+proc=${AGOS_FOCUS_PROC:-/proc}
+cg=${AGOS_FOCUS_CG:-/sys/fs/cgroup}
+uid=${AGOS_FOCUS_UID:-1000}
+# Забытая тишина кончается сама.
+limit=${AGOS_FOCUS_LIMIT:-3600}
+
+# Свой cgroup2, если система смонтировала старый набор или ничего.
+if [ ! -e "$cg/cgroup.procs" ]; then
+	cg=/run/agos/cgroup
+	mkdir -p "$cg"
+	[ -e "$cg/cgroup.procs" ] || mount -t cgroup2 none "$cg"
+fi
+
+# Один процесс обратно туда, откуда взят.
+back() {
+	echo "$1" 2>/dev/null > "$cg$2/cgroup.procs" || echo "$1" 2>/dev/null > "$cg/cgroup.procs" || :
+}
+
+# thaw [app_id]: вернуть всё или только одну программу.
+thaw() {
+	[ -f "$state" ] || return 0
+	only=${1:-}
+	[ ! -e "$cg/agos-focus/cgroup.freeze" ] || echo 0 > "$cg/agos-focus/cgroup.freeze"
+	: > "$state.left"
+	while read -r pid from app; do
+		if [ -z "$only" ] || [ "$app" = "$only" ]; then
+			back "$pid" "$from"
+		else
+			echo "$pid $from $app" >> "$state.left"
+		fi
+	done < "$state"
+	if [ -s "$state.left" ]; then
+		mv "$state.left" "$state"
+		echo 1 > "$cg/agos-focus/cgroup.freeze"
+	else
+		rm -f "$state" "$state.left" "$state.token"
+	fi
+}
+
+# Строки «pid программа» для всего, что пора заморозить.
+pick() {
+	keep=$1
+	found=' '
+	kept=' '
+	mine=
+	for dir in "$proc"/[0-9]*; do
+		pid=${dir##*/}
+		[ "$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "$dir/status" 2>/dev/null)" = "$uid" ] || continue
+		exe=$(readlink "$dir/exe" 2>/dev/null) || continue
+		mine="$mine $pid"
+		while read -r app glob; do
+			case $app in '' | '#'*) continue ;; esac
+			# shellcheck disable=SC2254
+			case $exe in
+				$glob)
+					if [ "$app" = "$keep" ]; then
+						kept="$kept$pid "
+					else
+						found="$found$pid "
+						echo "$pid $app"
+					fi
+					break
+					;;
+			esac
+		done < "$apps"
+	done
+	# Помощники замороженной программы замерзают вместе с ней.
+	more=1
+	while [ $more = 1 ]; do
+		more=0
+		for pid in $mine; do
+			case "$found$kept" in *" $pid "*) continue ;; esac
+			parent=$(sed -n 's/^PPid:[[:space:]]*//p' "$proc/$pid/status" 2>/dev/null) || :
+			case $found in
+				*" $parent "*)
+					found="$found$pid "
+					more=1
+					# Имя берётся у родителя, чтобы ожить вместе с ним.
+					echo "$pid ^$parent"
+					;;
+			esac
+		done
+	done
+}
+
+on() {
+	thaw
+	mkdir -p "$cg/agos-focus" "$(dirname "$state")"
+	pick "$1" > "$state.pick"
+	: > "$state"
+	names=' '
+	while read -r pid app; do
+		case $app in
+			^*) app=$(echo "$names" | sed -n "s/.* ${app#^}=\([^ ]*\) .*/\1/p") ;;
+		esac
+		names="$names$pid=$app "
+		from=$(sed -n 's/^0:://p' "$proc/$pid/cgroup" 2>/dev/null) || continue
+		# Успел закрыться: не беда.
+		echo "$pid" 2>/dev/null >> "$cg/agos-focus/cgroup.procs" || continue
+		echo "$pid $from $app" >> "$state"
+	done < "$state.pick"
+	rm -f "$state.pick"
+	if [ ! -s "$state" ]; then
+		rm -f "$state"
+		echo "Фоновых программ нет, приглушать нечего"
+		return 0
+	fi
+	echo 1 > "$cg/agos-focus/cgroup.freeze"
+	token="$$-$(date +%s)"
+	echo "$token" > "$state.token"
+	setsid "$0" watch "$token" < /dev/null > /dev/null 2>&1 &
+	echo "Фоновые программы приглушены. Чтобы вернуть, скажите «верни программы»"
+}
+
+# Сторож: оживляет программу, к которой перешли, и всё по истечении срока.
+watch() {
+	left=$limit
+	while [ -f "$state.token" ] && [ "$(cat "$state.token")" = "$1" ]; do
+		if [ "$left" -le 0 ]; then
+			thaw
+			break
+		fi
+		# Файл пишет человек: только обычный файл и только начало.
+		if [ -f "$front" ]; then
+			seen=$(head -c 64 "$front")
+			if [ -n "$seen" ] && cut -d' ' -f3 "$state" 2>/dev/null | grep -qxF -e "$seen"; then
+				thaw "$seen"
+			fi
+		fi
+		sleep 1
+		left=$((left - 1))
+	done
+}
+
+case ${1:-} in
+	on) on "${2:-}" ;;
+	off)
+		thaw
+		echo "Фоновые программы снова работают"
+		;;
+	watch) watch "$2" ;;
+	*)
+		echo "agos-focus on [программа] | off" >&2
+		exit 2
+		;;
+esac
