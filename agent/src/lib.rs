@@ -14,6 +14,7 @@
 pub mod aside;
 pub mod calc;
 pub mod faults;
+pub mod commands;
 pub mod instant;
 pub mod gpu;
 pub mod llm;

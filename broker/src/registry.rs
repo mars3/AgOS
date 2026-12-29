@@ -150,6 +150,33 @@ pub const TOOLS: &[Tool] = &[
     t("security.disable_journal", "Отключить журнал", 4, Human),
 ];
 
+/// Инструмент по имени во время сборки. Имени нет в списке, значит нет и уровня риска,
+/// и программа, которая на него ссылается, не соберётся.
+pub const fn known(name: &str) -> &'static Tool {
+    let mut i = 0;
+    while i < TOOLS.len() {
+        if same(TOOLS[i].name.as_bytes(), name.as_bytes()) {
+            return &TOOLS[i];
+        }
+        i += 1;
+    }
+    panic!("инструмента нет в реестре: у него нет уровня риска");
+}
+
+const fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 pub fn find(name: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|t| t.name == name)
 }
