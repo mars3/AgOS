@@ -1,0 +1,11 @@
+# Codex перед каждой командой и правкой файла пишет в журнал AgOS (ADR 0031).
+[hooks]
+managed_dir = "/usr/bin"
+
+[[hooks.PreToolUse]]
+matcher = "^(Bash|apply_patch)$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/usr/bin/agos-code told"
+timeout = 20

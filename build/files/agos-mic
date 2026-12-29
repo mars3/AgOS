@@ -24,7 +24,8 @@ ready=$XDG_RUNTIME_DIR/mic-$card
 if [ ! -e "$ready" ]; then
 	: > "$ready"
 	{
-		alsactl init "$card"
+		# Карту, которую при включении настроила служба agos-sound, не сбрасываем: там громкость человека.
+		[ -e "/run/agos-sound-$card" ] || alsactl init "$card"
 		amixer -q -c "$card" sset Capture 80% cap
 		amixer -q -c "$card" sset 'Internal Mic Boost' 1
 	} > /dev/null 2>&1

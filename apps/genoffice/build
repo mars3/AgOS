@@ -1,0 +1,27 @@
+#!/bin/sh
+# Собирает офис под Alpine: .agos/build <исходники> <куда>. Запускать внутри Alpine, см. build/office.sh.
+set -eu
+apk add --no-cache -q nodejs npm cargo git python3
+src=$1
+out=$2
+cd "$src"
+# Сам Electron берётся из electron.lock, загруженный через npm не подходит к Alpine.
+export ELECTRON_SKIP_BINARY_DOWNLOAD=1 CI=1 npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
+npm ci --ignore-scripts
+node .agos/brand.mjs . .agos/agos.css
+log=$(mktemp -d)
+make() {
+	for name in "$@"; do
+		npm run build -w "@genoffice/$name" > "$log/$name" 2>&1 || { cat "$log/$name" >&2; return 1; }
+		echo "agos: офис, собрано: $name"
+	done
+}
+# Каждая сборка занимает до 2 ГБ памяти, поэтому по две сразу.
+make docs markdown pdf shell & one=$!
+make sheets slides html whiteboard & two=$!
+wait $one
+wait $two
+npm run notices > /dev/null
+cargo build --release --locked --manifest-path apps/sheets/native/xlsx-engine/Cargo.toml
+strip apps/sheets/native/xlsx-engine/target/release/xlsx-sidecar 2>/dev/null || true
+.agos/pack . "$out"

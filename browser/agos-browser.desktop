@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Браузер
+Comment=Сайты, почта, видео и карты
+Exec=/usr/bin/agos-browser %u
+StartupWMClass=agos-browser
+X-AgOS-Icon=browser
+X-AgOS-Order=10
+Keywords=интернет;веб;сайты;файрфокс;firefox;

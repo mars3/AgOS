@@ -1,0 +1,13 @@
+# Electron из Alpine edge и библиотеки, которых нет в Alpine 3.25 или которые там старее. Лежат отдельно, в /usr/lib/agos-genoffice.
+# Офису нужен Electron 43. Старые версии Alpine удаляет: копии хранит артефакт agos-packages. Решения: docs/adr/0028-office.md
+crc32c 1.1.2-r3 41a1ba0573e548a01c9b1632fc3b057ccdd176704b2a6fd4050783ac8d160c05
+double-conversion 3.4.0-r0 1e4171dd8061814922a7cfa38b0aac943fcfbfa5fcef3a3c56ec4764a66290ef
+electron 43.9.1-r1 067b71e6d3dc56aace3b548e7596ea5c5f29f86921c2022c383a5a215c138e40
+electron-lang 43.9.1-r1 0f04e06c87b9269b47cdcf878e0a3fe4962cf1c8ae48ee15f54068d80b276955
+harfbuzz-subset 15.1.0-r0 357fb6b96968aa31b672d6d1408f11e503d08d34fddc909ee306568c6ad5339e
+hdrhistogram-c 0.12.1-r0 d1746ccb4e6684e6a83742dc680f7d27c6556f33eb005c5136e3fbb02e5ff44b
+libxml2 2.15.4-r0 e0e7beb49166e31178bd4e7706a17c97701aad8ed12aa5c9cf1e77a231214954
+libxslt 1.1.45-r0 ecc063cb20b8819f29b099084639282e803478b73817d23156681ee744b35a3a
+llhttp 9.4.4-r0 f4ef3515682bd3e8016025a396906d8713a31b6a7e15cb406440200a318e358e
+minizip 1.4-r0 98e3058e9c2d05fab62c71f258891ab4f505d831eb1f7434d375f188db96008a
+openh264 2.6.0-r0 b654774afec6a447ae98d72916abda74f56e855484fb5246f1ba434ea3eac20e

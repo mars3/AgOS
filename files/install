@@ -1,0 +1,17 @@
+#!/bin/sh
+# files/install <папка сборки> <корень системы>: раскладывает файловый менеджер по местам.
+set -eu
+cd "$(dirname "$0")/.."
+ready=$1
+root=$2
+share=$root/usr/share/agos/files
+install -D -m 0755 "$ready/rustyfiles" "$root/usr/libexec/agos/rustyfiles"
+for file in "$ready"/licenses/*; do
+	install -D -m 0644 "$file" "$root/usr/share/licenses/rustyfiles/$(basename "$file")"
+done
+install -D -m 0755 files/agos-files "$root/usr/bin/agos-files"
+install -D -m 0644 files/agos-files.desktop "$root/usr/share/applications/agos-files.desktop"
+install -D -m 0644 files/mimeapps.list "$root/usr/share/applications/mimeapps.list"
+install -D -m 0644 files/settings.toml "$share/settings.toml"
+install -D -m 0644 files/user-dirs.dirs "$share/user-dirs.dirs"
+files/theme/make style "$share/theme"

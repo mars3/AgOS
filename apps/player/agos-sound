@@ -1,0 +1,26 @@
+#!/sbin/openrc-run
+# После включения звук у многих карт выключен в микшере. Возвращаем прошлую громкость,
+# а карту, которую видим впервые, настраивает alsactl.
+description="Громкость звуковых карт"
+state=/var/lib/alsa/asound.state
+
+depend() {
+	after udev-settle modules
+	before agos-voice agos-tools
+}
+
+start() {
+	ebegin "Звук"
+	mkdir -p "${state%/*}"
+	for dir in /proc/asound/card[0-9]*; do
+		[ -d "$dir" ] || continue
+		card=${dir#/proc/asound/card}
+		alsactl -f "$state" restore "$card" > /dev/null 2>&1 || true
+		: > "/run/agos-sound-$card"
+	done
+	eend 0
+}
+
+stop() {
+	[ ! -e /proc/asound/card0 ] || alsactl -f "$state" store > /dev/null 2>&1 || true
+}

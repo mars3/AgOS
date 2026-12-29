@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# Процесс стартует от root, чтобы уйти из сети, и сразу становится agos-tts.
+
+name="Озвучка ответов"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-tts
+respawn_delay=2
+respawn_max=5
+
+depend() {
+	need localmount
+}
+
+start_pre() {
+	checkpath -d -m 0755 /run/agos
+}

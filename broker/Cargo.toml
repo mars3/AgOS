@@ -1,0 +1,12 @@
+[package]
+name = "agos-broker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Правила прав AgOS: что ИИ можно, что нельзя, о чём спросить человека"
+
+# Зависимостей нет намеренно: это доверенная часть системы.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"

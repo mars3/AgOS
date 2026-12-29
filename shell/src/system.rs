@@ -112,10 +112,51 @@ pub struct Machine {
     pub model: String,
     pub cpu: String,
     pub graphics: String,
+    /// Кто рисует экран: видеокарта или процессор.
+    pub painter: String,
+    /// Откуда работает система: от этого зависит, как быстро открываются программы.
+    pub system: String,
     pub wifi: String,
     pub sound: String,
     pub kernel: String,
     pub version: String,
+}
+
+fn vendor(id: &str) -> String {
+    match id {
+        "0x8086" => "Intel".to_string(),
+        "0x1002" | "0x1022" => "AMD".into(),
+        "0x10de" => "NVIDIA".into(),
+        "0x14c3" => "MediaTek".into(),
+        "0x10ec" => "Realtek".into(),
+        "0x168c" | "0x17cb" => "Qualcomm".into(),
+        "0x14e4" => "Broadcom".into(),
+        "0x1af4" | "0x1b36" | "0x1234" => "Виртуальная машина".into(),
+        other => format!("Устройство {}", other.trim_start_matches("0x")),
+    }
+}
+
+/// Диск, с которого работает система, и как он подключён.
+fn system_disk(sys: &Path, root_dev: &str) -> String {
+    let Ok(path) = fs::canonicalize(sys.join("dev/block").join(root_dev)) else { return String::new() };
+    // Скорость есть только у устройств USB, у ближайшего к диску и берём.
+    let Some(usb) = path.ancestors().find(|p| p.join("speed").is_file() && p.join("bcdDevice").is_file()) else {
+        return "Внутренний диск".into();
+    };
+    match read(usb.join("speed")).parse::<f64>() {
+        Ok(s) if s >= 5000.0 => "Флешка или внешний диск, USB 3".into(),
+        // Устройство USB 3 на медленном соединении называет себя 2.10.
+        Ok(_) if read(usb.join("version")) == "2.10" => "Флешка или внешний диск, USB 2. В порту USB 3 будет быстрее".into(),
+        _ => "Флешка или внешний диск, USB 2 (медленно)".into(),
+    }
+}
+
+/// Чью видеокарту открыл композитор. Не открыл никакую: рисует процессор.
+fn painter(proc: &Path, sys: &Path) -> String {
+    let labwc = fs::read_dir(proc).into_iter().flatten().flatten().find(|e| read(e.path().join("comm")) == "labwc");
+    let files = labwc.and_then(|e| fs::read_dir(e.path().join("fd")).ok()).into_iter().flatten().flatten();
+    let card = files.filter_map(|f| fs::read_link(f.path()).ok()).find_map(|p| Some(p.to_str()?.strip_prefix("/dev/dri/")?.to_string()).filter(|n| n.starts_with("renderD")));
+    card.map_or("Процессор".into(), |c| format!("Видеокарта {}", vendor(&read(sys.join("class/drm").join(c).join("device/vendor")))))
 }
 
 /// Производитель и драйвер устройств PCI одного класса.
@@ -125,17 +166,7 @@ fn pci(sys: &Path, class: &str) -> String {
         if !read(e.path().join("class")).starts_with(class) {
             continue;
         }
-        let vendor = match read(e.path().join("vendor")).as_str() {
-            "0x8086" => "Intel".to_string(),
-            "0x1002" | "0x1022" => "AMD".into(),
-            "0x10de" => "NVIDIA".into(),
-            "0x14c3" => "MediaTek".into(),
-            "0x10ec" => "Realtek".into(),
-            "0x168c" | "0x17cb" => "Qualcomm".into(),
-            "0x14e4" => "Broadcom".into(),
-            "0x1af4" | "0x1b36" | "0x1234" => "Виртуальная машина".into(),
-            other => format!("Устройство {}", other.trim_start_matches("0x")),
-        };
+        let vendor = vendor(&read(e.path().join("vendor")));
         let driver = fs::read_link(e.path().join("driver")).ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
         let line = match driver {
             Some(d) => format!("{vendor}, работает ({d})"),
@@ -160,6 +191,8 @@ impl Machine {
             model: or(if product.starts_with(&vendor) { product } else { format!("{vendor} {product}").trim().to_string() }, "Не определена"),
             cpu: or(cpu, "Не определён"),
             graphics: or(pci(sys, "0x03"), "Не найдена"),
+            painter: painter(Path::new("/proc"), sys),
+            system: or(system_disk(sys, &root_dev(&read("/proc/self/mountinfo"))), "Не определён"),
             wifi: or(pci(sys, "0x0280"), "Не найден (USB-адаптеры здесь не видны)"),
             sound: or(pci(sys, "0x0403"), "Не найден"),
             kernel: read("/proc/sys/kernel/osrelease"),
@@ -215,16 +248,23 @@ fn output(cmd: &str, args: &[&str]) -> String {
 impl State {
     pub fn load() -> State {
         let sys = Path::new("/sys");
+        let (clock, battery) = clock_and_battery();
         State {
             ticks: Ticks::parse(&read("/proc/stat")),
             memory: memory(&read("/proc/meminfo")),
-            disk: root_disk(&output("df", &["-kP", "/"])),
+            // Копия системы всегда заполнена, поэтому место считается по данным.
+            disk: root_disk(&output("df", &["-kP", "/home"])),
             uptime_min: read("/proc/uptime").split('.').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) / 60,
-            battery: battery(sys),
+            battery,
             others: other_disks(sys, &root_dev(&read("/proc/self/mountinfo"))),
-            clock: Clock::parse(&output("date", &["+%H %M %u %d %m"])),
+            clock,
         }
     }
+}
+
+/// Для полосы: только часы и батарея.
+pub fn clock_and_battery() -> (Option<Clock>, Option<Battery>) {
+    (Clock::parse(&output("date", &["+%H %M %u %d %m"])), battery(Path::new("/sys")))
 }
 
 /// «7,6 ГБ», «512 ГБ», «1,8 ТБ». Как в Windows, 1 ГБ = 1024³.
@@ -301,5 +341,45 @@ mod tests {
         let got = other_disks(&dir, &dev);
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(got, [Disk { name: "Samsung SSD 980".into(), bytes: 512110190592, read_only: true }]);
+    }
+
+    #[test]
+    fn says_what_the_system_runs_from() {
+        let dir = std::env::temp_dir().join(format!("agos-shell-disk-{}", std::process::id()));
+        let usb = dir.join("devices/pci0000:00/usb1/1-2");
+        let part = usb.join("1-2:1.0/host0/block/sda/sda2");
+        let inner = dir.join("devices/pci0000:00/nvme/nvme0n1/nvme0n1p2");
+        for p in [&part, &inner, &dir.join("dev/block")] {
+            fs::create_dir_all(p).unwrap();
+        }
+        fs::write(usb.join("bcdDevice"), "0100").unwrap();
+        std::os::unix::fs::symlink(&part, dir.join("dev/block/8:2")).unwrap();
+        std::os::unix::fs::symlink(&inner, dir.join("dev/block/259:2")).unwrap();
+        let mut said = Vec::new();
+        for (speed, version) in [("480", "2.00"), ("480", "2.10"), ("5000", "3.20")] {
+            fs::write(usb.join("speed"), speed).unwrap();
+            fs::write(usb.join("version"), format!(" {version}\n")).unwrap();
+            said.push(system_disk(&dir, "8:2"));
+        }
+        let (inner, none) = (system_disk(&dir, "259:2"), system_disk(&dir, "1:1"));
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(said[0].ends_with("(медленно)") && said[1].ends_with("будет быстрее") && said[2].ends_with("USB 3"), "{said:?}");
+        assert_eq!((inner.as_str(), none.as_str()), ("Внутренний диск", ""));
+    }
+
+    #[test]
+    fn says_who_draws_the_screen() {
+        let dir = std::env::temp_dir().join(format!("agos-shell-gpu-{}", std::process::id()));
+        let (proc, sys) = (dir.join("proc"), dir.join("sys"));
+        fs::create_dir_all(proc.join("7/fd")).unwrap();
+        fs::write(proc.join("7/comm"), "labwc\n").unwrap();
+        std::os::unix::fs::symlink("/dev/dri/card0", proc.join("7/fd/3")).unwrap();
+        fs::create_dir_all(sys.join("class/drm/renderD128/device")).unwrap();
+        fs::write(sys.join("class/drm/renderD128/device/vendor"), "0x8086\n").unwrap();
+        let before = painter(&proc, &sys);
+        std::os::unix::fs::symlink("/dev/dri/renderD128", proc.join("7/fd/4")).unwrap();
+        let after = painter(&proc, &sys);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((before.as_str(), after.as_str()), ("Процессор", "Видеокарта Intel"));
     }
 }

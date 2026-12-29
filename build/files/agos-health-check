@@ -1,0 +1,52 @@
+#!/bin/sh
+# Возвращает своей копии системы попытку загрузки, когда экран работает.
+# Без этого загрузчик в следующий раз выберет другую копию (ADR 0023).
+# Полная проверка служб и перезагрузка через пять минут — веха M7.
+. /usr/share/agos/boot.sh
+
+slot=
+for word in $(cat /proc/cmdline); do
+	case "$word" in
+	agos.slot=a | agos.slot=b) slot=${word#agos.slot=} ;;
+	agos.safe=1) exit 0 ;;
+	esac
+done
+[ -n "$slot" ] || exit 1
+[ ! -e /run/agos-boot-ok ] || exit 0
+
+# Состояние службы networkmanager не годится: без сети OpenRC считает её
+# неактивной, и ноутбук без Wi‑Fi не отметил бы ни одной загрузки.
+# Домашний экран ищется целой строкой: верхняя полоса — тоже agos-shell.
+works() {
+	pgrep -x -f /usr/bin/agos-shell > /dev/null && pidof labwc > /dev/null && pidof NetworkManager > /dev/null
+}
+
+# Видно и на экране выключения, и в журнале ядра.
+complain() {
+	echo "<3>agos-health: копия $slot: $*" > /dev/kmsg
+}
+
+if [ "$1" = --now ]; then
+	if ! works; then
+		complain "экран не работал, загрузка не засчитана"
+		exit 0
+	fi
+else
+	# Экран, который падает сразу после запуска, работающим не считается.
+	seconds=0
+	while [ $seconds -lt 15 ]; do
+		sleep 1
+		if works; then seconds=$((seconds + 1)); else seconds=0; fi
+	done
+fi
+
+part=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
+if set_tries "$(disk_of "${part##*/}")" "$slot" +1; then
+	touch /run/agos-boot-ok
+	logger -t agos-health "копия $slot: загрузка удачная"
+else
+	complain "не удалось записать счётчик"
+fi
+
+# Служба остаётся запущенной: завершившуюся OpenRC считает упавшей.
+[ "$1" = --now ] || while :; do sleep 3600; done

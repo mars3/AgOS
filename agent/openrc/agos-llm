@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+# Локальная модель. Стартует от root, чтобы уйти из сети, и сразу становится agos-llm.
+
+name="Локальная модель"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-llm
+output_log=/var/log/agos-llm.log
+error_log=/var/log/agos-llm.log
+respawn_delay=5
+respawn_max=5
+
+depend() {
+	need localmount
+}
+
+start_pre() {
+	# Нет модели или мало памяти: система работает дальше без ИИ.
+	/usr/libexec/agos-llm --check || return 1
+	# Журнал движка только с этого запуска. Вопросов и ответов в нём нет.
+	checkpath -d -m 0755 /run/agos
+	: > /var/log/agos-llm.log
+}

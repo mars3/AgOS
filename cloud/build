@@ -1,0 +1,9 @@
+#!/bin/sh
+# Собирает magpie: cloud/build <исходники> <куда>. Без окна и страницы: нужны только шлюз и команды.
+# Библиотеки Go сверяет по go.sum.
+set -eu
+if ! command -v go >/dev/null; then apk add --no-cache -q go; fi
+cd "$1"
+CGO_ENABLED=0 go build -tags nogui,grpcnotrace -trimpath -buildvcs=false -ldflags "-s -w -X main.version=agos" -o "$2/magpie" .
+cp LICENSE "$2/LICENSE.txt"
+cp THIRD_PARTY_NOTICES "$2/THIRD_PARTY_NOTICES.txt"

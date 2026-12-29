@@ -1,17 +1,61 @@
-# AgOS, этап 1. Закрыты вехи M0 и M1.
+# AgOS, этап 1. Закрыты вехи M0–M4.
 # Цели следующих вех специально завершаются ошибкой.
 
-.PHONY: m0-check m1-check build-check usb-check shell-check voice-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
+.PHONY: m0-check m2-check m3-check speed-check build-check shell-check voice-check tts-check ai-check browser-check openers-check office-check cloud-check lock-check image lock clean run usb test test-vm verify-reproducible sbom cve-report bundle sign
 
 m0-check:
 	python3 tests/m0_check.py
 
-m1-check: image
-	python3 tests/m1_boot.py
+# Две копии системы, пароль, шифрование, чужой диск. Нужны root и /dev/kvm.
+m2-check: image
+	python3 tests/m2_boot.py
+
+# Счётчик попыток и безопасный режим. Работает с диском, который оставил
+# m2-check: копия A на нём уже испорчена.
+m3-check:
+	python3 tests/m3_boot.py
+
+# Программы открываются быстро и с медленной флешки (ADR 0035). Нужны root и /dev/kvm.
+speed-check: tests/speed/target/x86_64-unknown-linux-musl/release/agos-speed
+	python3 -u tests/speed_boot.py
+
+# Собирается без root, поэтому отдельно: make speed-tool
+.PHONY: speed-tool
+speed-tool tests/speed/target/x86_64-unknown-linux-musl/release/agos-speed:
+	cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path tests/speed/Cargo.toml
 
 # Диктовка под Alpine вместе с настоящей моделью. Нужен Docker.
 voice-check:
 	tests/voice_alpine.sh --model
+
+# Озвучка под Alpine: голос читает, распознавание проверяет слова. Нужен Docker.
+tts-check:
+	tests/tts_alpine.sh
+
+# ИИ-служба под Alpine с настоящей моделью: 1,2 ГиБ скачивания. Нужен Docker.
+ai-check:
+	tests/ai_alpine.sh
+
+# Браузер под Alpine: вид, загрузки, границы доступа. Нужен Docker.
+browser-check:
+	tests/browser_alpine.sh
+	python3 tests/test_browser.py
+
+# Видео, музыка и тексты под Alpine. Нужен Docker.
+openers-check:
+	tests/openers_alpine.sh
+
+# Офис под Alpine: вид, помощник, границы доступа. Нужны Docker и root.
+office-check:
+	tests/office_alpine.sh
+
+# Внешние ИИ под Alpine: ключи, границы сети, журнал. Нужны Docker и интернет.
+cloud-check:
+	tests/cloud_alpine.sh
+
+# Настоящие Claude Code и Codex в песочнице под Alpine. Нужны Docker и интернет.
+code-check:
+	tests/code_alpine.sh
 
 image:
 	build/image.sh
@@ -30,10 +74,6 @@ shell-check:
 lock-check:
 	python3 build/packages.py covers
 
-# Собранный образ грузится как флешка и не меняет второй диск.
-usb-check:
-	python3 tests/usb_boot.py
-
 build-check:
 	python3 tests/test_build.py
 
@@ -41,6 +81,20 @@ run:
 	build/run.sh
 
 usb test test-vm verify-reproducible sbom cve-report bundle sign:
-	@echo "Цель «$@» относится к вехе позже M1 и ещё не сделана." >&2
-	@echo "Сейчас проверяются: make m0-check и make m1-check" >&2
+	@echo "Цель «$@» относится к вехе позже M4 и ещё не сделана." >&2
+	@echo "Сейчас проверяются: make m0-check, make m2-check и make m3-check" >&2
 	@exit 2
+
+# Правила прав: что ИИ можно, что нельзя и о чём спросить. Нужен Rust.
+.PHONY: broker-check
+broker-check:
+	cargo test --locked --manifest-path broker/Cargo.toml
+	cargo test --locked --manifest-path control/Cargo.toml
+	cargo test --locked --manifest-path cloud/Cargo.toml
+	cargo test --locked --manifest-path agent/Cargo.toml
+	cargo test --locked --manifest-path search/Cargo.toml
+
+# Экран доверия. Нужны заголовки libxkbcommon.
+.PHONY: trust-check
+trust-check:
+	cargo test --locked --manifest-path trust/Cargo.toml

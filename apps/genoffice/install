@@ -1,0 +1,20 @@
+#!/bin/sh
+# apps/genoffice/install <готовый офис> <папка с Electron> <корень системы>: раскладывает офис по местам.
+set -eu
+cd "$(dirname "$0")/../.."
+ready=$1
+electron=$2
+root=$3
+lib=$root/usr/lib/agos-genoffice
+rm -rf "$lib"
+mkdir -p "$(dirname "$lib")"
+cp -r "$electron" "$lib"
+# Под своим именем Electron считает себя готовой программой и берёт офис из resources.
+mv "$lib/electron" "$lib/agos-office"
+cp -r "$ready" "$lib/resources"
+mkdir -p "$root/usr/share/licenses/genoffice"
+mv "$lib/resources/licenses/"* "$root/usr/share/licenses/genoffice/"
+rmdir "$lib/resources/licenses"
+[ ! -f "$lib/LICENSES.chromium.html" ] || mv "$lib/LICENSES.chromium.html" "$root/usr/share/licenses/genoffice/"
+install -D -m 0755 apps/genoffice/agos-office "$root/usr/bin/agos-office"
+install -D -m 0644 apps/genoffice/agos-office.desktop "$root/usr/share/applications/agos-office.desktop"

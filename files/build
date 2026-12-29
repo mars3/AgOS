@@ -1,0 +1,11 @@
+#!/bin/sh
+# Собирает rustyfiles под Alpine: files/build <исходники> <куда>. Запускать внутри Alpine.
+set -eu
+apk add --no-cache -q cargo git pkgconf clang lld fontconfig-dev freetype-dev libxkbcommon-dev wayland-dev libxcb-dev alsa-lib-dev
+cd "$1"
+cargo build --release --locked -p rf-app --bin rustyfiles
+rm -rf "$2"
+mkdir -p "$2/licenses"
+cp "${CARGO_TARGET_DIR:-target}/release/rustyfiles" "$2/"
+cp LICENSE "$2/licenses/LICENSE.txt"
+cp THIRD-PARTY-NOTICES.md crates/rf-ui/assets/icons/LICENSE-LUCIDE crates/rf-app/assets/emoji/unicode-license.txt crates/rf-app/assets/fonts/OFL.txt "$2/licenses/"

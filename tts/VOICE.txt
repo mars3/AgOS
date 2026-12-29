@@ -1,0 +1,7 @@
+Голос озвучки: natasha (medium) из https://huggingface.co/rhasspy/piper-voices, лицензия CC BY 4.0.
+
+Записи: набор «natasha», SOVA TTS, http://dataset.sova.ai/SOVA-TTS/natasha, CC BY 4.0.
+Обучение начато с голоса hifi_tts_92 (Cori Samuel), набор Hi-Fi TTS, CC BY 4.0.
+Обучение: проект Piper, https://github.com/OHF-Voice/piper1-gpl. AgOS модель не менял.
+
+Текст лицензии: https://creativecommons.org/licenses/by/4.0/
