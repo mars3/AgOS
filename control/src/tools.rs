@@ -7,7 +7,7 @@ use crate::alarms::{self, Book};
 use crate::apps::{self, App};
 use crate::command::Shell;
 use crate::desk::Desk;
-use crate::{clock, keys, peer, sites, wire};
+use crate::{clock, keys, look, peer, sites, wire};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{BufReader, Result, Write};
@@ -133,6 +133,13 @@ impl Tools {
                 let name = names.find(|n| !self.notes.join(n).exists()).ok_or("Слишком много заметок сразу")?;
                 let details = format!("Файл «{name}» в папке «Заметки»");
                 ready(self.notes.join(name).to_string_lossy().into_owned(), text, details, true)
+            }
+            "ui.read" => ready(String::new(), String::new(), String::new(), false),
+            "ui.look" => {
+                let patch: serde_json::Value = serde_json::from_str(&job.text).map_err(|_| "Изменения должны быть объектом JSON")?;
+                // Та же проверка, что и на экране: человек не увидит вопроса о том, что не получится.
+                look::apply(&self.look()?, &patch)?;
+                ready("look".into(), patch.to_string(), format!("Вид экрана: {}", look::summary(&patch)), true)
             }
             "app.open" => ready(self.app(&job.object)?.id, String::new(), String::new(), false),
             "app.close" => {
@@ -261,6 +268,10 @@ impl Tools {
                 fs::rename(&path, to).map_err(|e| format!("Заметка не убрана: {e}"))?;
                 done("Заметка убрана в папку «.Корзина»".into(), None)
             }
+            "ui.read" => done(format!("{}\n## Сейчас\n\n```json\n{}\n```", look::GUIDE, self.look()?), None),
+            // Пустой текст это отмена: заплатка из брокера не возвращается.
+            "ui.look" if job.text.is_empty() => done(self.desk.call(&["unstyle"])?, None),
+            "ui.look" => done(self.desk.call(&["restyle", &job.text])?, Some(&job.object)),
             "app.open" => {
                 let app = self.app(&job.object)?;
                 self.desk.call(&["open", &app.id])?;
@@ -358,6 +369,11 @@ impl Tools {
             let names: Vec<_> = all.iter().map(|a| a.name.as_str()).collect();
             format!("Такого приложения нет. Есть: {}", names.join(", "))
         })
+    }
+
+    /// Вид экрана, как его сейчас рисуют.
+    fn look(&self) -> Res<serde_json::Value> {
+        serde_json::from_str(&self.desk.call(&["look_now"])?).map_err(|_| "Экран ответил непонятно".into())
     }
 
     /// Окно, которое сейчас видит человек: его `app_id` и название.

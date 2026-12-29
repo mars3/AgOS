@@ -8,7 +8,7 @@ Rectangle {
     readonly property bool shown: home.line === true
     readonly property bool listening: home.talk === "listening"
     implicitHeight: inside.implicitHeight + 28
-    color: Qt.rgba(0, 0, 0, 0.35)
+    color: Style.fade(Style.bg, 0.65)
 
     enabled: shown
     onShownChanged: if (shown) field.input.forceActiveFocus(); else field.input.focus = false

@@ -6,6 +6,7 @@
 //! Внутри открытого приложения: `find название` и `field название` отвечают номером, `press номер` и
 //! `write номер текст` действуют только по нему, `focus номер` ставит курсор, `look` перечисляет кнопки, `mark` запоминает
 //! курсор перед Ctrl+F, `seek текст` пишет в открывшуюся строку поиска. `site` называет сайт, открытый в браузере.
+//! `look_now` отдаёт вид экрана JSON-строкой, `restyle заплатка` меняет его, `unstyle` возвращает прежний (ADR 0064).
 //! Ответ начинается с `ok` или `no`.
 
 use crate::peer;
@@ -30,7 +31,7 @@ impl Desk {
         let mut talk = || -> std::io::Result<String> {
             s.write_all(line.as_bytes())?;
             let mut said = String::new();
-            BufReader::new((&s).take(4096)).read_line(&mut said)?;
+            BufReader::new((&s).take(64 * 1024)).read_line(&mut said)?;
             Ok(said)
         };
         let said = talk().ok().filter(|s| s.ends_with('\n')).ok_or("Экран не ответил")?;
