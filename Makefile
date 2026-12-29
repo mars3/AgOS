@@ -121,3 +121,8 @@ broker-check:
 .PHONY: trust-check
 trust-check:
 	cargo test --locked --manifest-path trust/Cargo.toml
+
+# Возврат адаптера Wi-Fi на ядре образа, в QEMU. Образ не нужен (ADR 0041).
+.PHONY: wifi-check
+wifi-check:
+	tests/wifi_vm.sh

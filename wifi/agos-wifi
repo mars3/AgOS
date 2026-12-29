@@ -1,0 +1,257 @@
+#!/bin/sh
+# Следит за встроенным адаптером Wi‑Fi: пропавший возвращает, причину пишет в журнал (ADR 0041).
+# /run/agos/wifi: одно слово (ok, off, lost, dead) и текст для экрана.
+#   agos-wifi        служба
+#   agos-wifi park   перед выключением и перезагрузкой: остановить адаптер
+# Журнал /var/log/agos-wifi.log. Только адаптеры PCI: USB ядро находит само.
+pci=/sys/bus/pci
+log=/var/log/agos-wifi.log
+known=/var/agos/wifi
+told=/run/agos/wifi
+# Проверка в виртуальной машине ставит обычную сетевую карту и торопит часы.
+class=${AGOS_WIFI_CLASS:-0x0280}
+fast=${AGOS_WIFI_FAST:-1}
+tick=5
+[ "$fast" = 1 ] || tick=1
+
+now() {
+	clock=$(($(cut -d. -f1 /proc/uptime) * fast))
+}
+
+note() {
+	echo "$(date '+%F %T') $*" >> "$log"
+	logger -t agos-wifi "$*" 2>/dev/null
+}
+
+tell() {
+	[ "$(cat "$told" 2>/dev/null)" = "$*" ] || { echo "$*" > "$told.new" && mv "$told.new" "$told"; }
+}
+
+# Флешку могли переставить в другой компьютер: там запомненный адрес чужой.
+machine() {
+	cat /sys/class/dmi/id/board_vendor /sys/class/dmi/id/board_name /sys/class/dmi/id/product_uuid 2>/dev/null | sha256sum | cut -c 1-16
+}
+
+find_card() {
+	for dev in $pci/devices/*; do
+		case "$(cat "$dev/class" 2>/dev/null)" in "$class"*) echo "${dev##*/}"; return ;; esac
+	done
+	return 1
+}
+
+driver_of() {
+	path=$(readlink "$pci/devices/$1/driver") && echo "${path##*/}"
+}
+
+# Порт, в который вставлен адаптер. Пусто: адаптер на корневой шине.
+port_of() {
+	path=$(readlink -f "$pci/devices/$1/..")
+	[ ! -e "$path/vendor" ] || echo "${path##*/}"
+}
+
+remember() {
+	new="$(machine) $card $(cat "$pci/devices/$card/vendor"):$(cat "$pci/devices/$card/device") $driver ${port:--}"
+	[ "$(cat "$known" 2>/dev/null)" = "$new" ] || echo "$new" > "$known"
+}
+
+# Экономия энергии: известная причина, по которой адаптер перестаёт отвечать.
+steady() {
+	echo on > "$pci/devices/$card/power/control"
+	for knob in l1_aspm l0s_aspm clkpm; do
+		[ ! -w "$pci/devices/$card/link/$knob" ] || echo 0 > "$pci/devices/$card/link/$knob"
+	done
+} 2>/dev/null
+
+switched_off() {
+	for kill in /sys/class/rfkill/*; do
+		[ "$(cat "$kill/type" 2>/dev/null)" = wlan ] || continue
+		[ "$(cat "$kill/soft")$(cat "$kill/hard")" = 00 ] || return 0
+	done
+	return 1
+}
+
+look() {
+	dev=$pci/devices/$card
+	state=$(look_card)
+	if [ "$state" != ok ] && switched_off; then state=off; fi
+}
+
+look_card() {
+	if [ ! -e "$dev" ]; then echo gone
+	# Адаптер в списке есть, но на шине не отвечает: читаются одни единицы.
+	elif [ "$(od -An -N2 -tx1 "$dev/config" 2>/dev/null | tr -d ' ')" = ffff ]; then echo silent
+	elif [ ! -e "$dev/driver" ] || [ -z "$(ls "$dev/net" 2>/dev/null)" ]; then echo idle
+	# NetworkManager держит адаптер включённым и без подключения. Выключен: драйвер не смог его поднять.
+	elif pidof NetworkManager > /dev/null && ! up; then echo stuck
+	else echo ok; fi
+}
+
+up() {
+	for flags in "$dev"/net/*/flags; do
+		[ $(($(cat "$flags" 2>/dev/null || echo 0) & 1)) = 0 ] || return 0
+	done
+	return 1
+}
+
+# Сколько ждать, прежде чем вмешаться: драйвер сначала сам перезапускает адаптер.
+patience() {
+	case "$1" in stuck) echo 90 ;; idle) echo 20 ;; *) echo 10 ;; esac
+}
+
+words() {
+	case "$1" in
+	gone) echo "адаптер пропал с шины PCI" ;;
+	silent) echo "адаптер не отвечает на шине PCI" ;;
+	idle) echo "драйвер не запустил адаптер" ;;
+	stuck) echo "драйвер не может включить адаптер" ;;
+	esac
+}
+
+# Всё, что нужно, чтобы понять причину потом: сообщения ядра живут до выключения.
+evidence() {
+	power=$(cat /sys/class/power_supply/*/online 2>/dev/null | head -n 1)
+	echo "  адаптер ${id:-неизвестен}, адрес ${card:-нет}, порт ${port:-нет}, драйвер ${driver:-нет}, ядро $(uname -r), зарядка ${power:-?}, работает $(cut -d. -f1 /proc/uptime) с"
+	dmesg | grep -iE "${card:-pcieport}|${port:-pcieport}|${driver:-pcieport}|iwl|wlan|80211|firmware|AER:|rfkill|asus" | tail -n 60 | sed 's/^/  /'
+} >> "$log"
+
+# За портом нет ни одного устройства.
+empty() {
+	! ls "$1" | grep -qE '^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$'
+}
+
+rescan() {
+	if [ -n "$port" ] && [ -e "$pci/devices/$port/rescan" ]; then
+		echo 1 > "$pci/devices/$port/rescan"
+	else
+		echo 1 > $pci/rescan
+	fi
+}
+
+# Первая попытка мягкая, следующие заново включают адаптер через порт.
+revive() {
+	[ ! -e "$pci/devices/$card" ] || modprobe -b "$(cat "$pci/devices/$card/modalias")" 2>/dev/null
+	if [ "$tries" = 1 ]; then
+		case "$1" in
+		gone) rescan; return ;;
+		idle) echo "$card" > $pci/drivers_probe; return ;;
+		esac
+	fi
+	[ ! -e "$pci/devices/$card" ] || echo 1 > "$pci/devices/$card/remove"
+	# Сброс порта заденет всех, кто за ним: только когда там пусто.
+	if [ -n "$port" ] && [ -w "$pci/devices/$port/reset_subordinate" ] && empty "$pci/devices/$port"; then
+		echo 1 > "$pci/devices/$port/reset_subordinate"
+		sleep 1
+	fi
+	rescan
+} 2>> "$log"
+
+# Адаптера нет, и на этом компьютере его ещё не видели. Так бывает и там, где его нет совсем,
+# поэтому попыток две: сбросить пустые порты и поискать.
+search() {
+	for try in 1 2; do
+		note "Адаптера нет. Сбрасываю пустые порты, попытка $try"
+		for path in $pci/devices/*; do
+			[ -w "$path/reset_subordinate" ] && empty "$path" && echo 1 > "$path/reset_subordinate"
+		done 2>> "$log"
+		sleep 2
+		echo 1 > $pci/rescan
+		sleep 3
+		card=$(find_card) && { note "Адаптер нашёлся после сброса портов"; return; }
+	done
+	evidence
+	return 1
+}
+
+# iwlwifi при перезагрузке адаптер не останавливает: тот остаётся включённым и после неё может не ответить.
+# cold и pci: перезагрузка со снятием питания, а не только сброс.
+park() {
+	echo cold > /sys/kernel/reboot/mode
+	echo pci > /sys/kernel/reboot/type
+	card=$(find_card) && [ -e "$pci/devices/$card/driver" ] || return 0
+	# Зависший драйвер не должен задержать выключение.
+	echo "$card" > "$pci/devices/$card/driver/unbind" &
+	n=0
+	while [ -e "$pci/devices/$card/driver" ] && [ $n -lt 5 ]; do sleep 1; n=$((n + 1)); done
+	return 0
+}
+[ "${1:-}" != park ] || { park; exit; }
+
+mkdir -p /run/agos
+[ "$(stat -c %s "$log" 2>/dev/null || echo 0)" -lt 262144 ] || { tail -c 131072 "$log" > "$log.new" && mv "$log.new" "$log"; }
+
+# Адаптера может не быть уже при включении: тогда берётся запомненный.
+seconds=0
+until card=$(find_card) || [ $seconds -ge 30 ]; do sleep 1; seconds=$((seconds + fast)); done
+id='' port='' driver=''
+if [ -z "$card" ]; then
+	if read -r where card id driver port < "$known" 2>/dev/null && [ "$where" = "$(machine)" ]; then
+		[ "$port" != - ] || port=
+	else
+		card='' id='' port='' driver=''
+		search || {
+			rm -f "$told"
+			while :; do sleep 3600; done
+		}
+	fi
+fi
+if [ -e "$pci/devices/$card" ]; then
+	id=$(cat "$pci/devices/$card/vendor"):$(cat "$pci/devices/$card/device")
+	port=$(port_of "$card")
+	driver=$(driver_of "$card")
+fi
+
+last= tries=0 wait=0 lost= healthy=0 seen=
+while :; do
+	now
+	look
+	if [ "$state" != "$last" ]; then
+		# Ядро могло завести адаптер заново: настройки энергии у него опять прежние.
+		[ "$state" != ok ] || steady
+		[ "$state $seen" != "ok ok" ] || note "Драйвер сам перезапустил адаптер: $(words "$last")"
+		last=$state since=$clock
+	fi
+	case "$state" in
+	ok)
+		if [ "$seen" != ok ]; then
+			seen=ok healthy=$clock
+			driver=$(driver_of "$card")
+			remember
+			tell ok
+			if [ -n "$lost" ]; then
+				note "Вернулся через $((clock - lost)) с, попыток $tries"
+				lost=
+			fi
+		fi
+		# Адаптер, который отпадает снова и снова, не начинает счёт сначала.
+		[ $((clock - healthy)) -lt 600 ] || tries=0 wait=0
+		;;
+	off)
+		[ "$seen" = off ] || note "Wi‑Fi выключен клавишей или настройкой"
+		seen=off lost=
+		tell "off Wi‑Fi выключен. Нажмите клавишу с самолётиком."
+		;;
+	*)
+		if [ $((clock - since)) -ge "$(patience "$state")" ]; then
+			if [ -z "$lost" ]; then
+				seen=lost lost=$since
+				note "Wi‑Fi отпал: $(words "$state")"
+				evidence
+				tell "lost Адаптер Wi‑Fi перестал отвечать. Возвращаю его."
+			fi
+			if [ $tries -ge 8 ]; then
+				[ "$seen" = dead ] || { note "Не вернулся за $tries попыток: $(words "$state")"; evidence; }
+				seen=dead
+				tell "dead Адаптер Wi‑Fi не отвечает. Выключите компьютер полностью, отсоедините зарядку на полминуты и включите."
+			elif [ $clock -ge $wait ]; then
+				tries=$((tries + 1))
+				note "Попытка $tries: $(words "$state")"
+				revive "$state"
+				now
+				case $tries in 1 | 2) pause=20 ;; 3 | 4) pause=60 ;; *) pause=300 ;; esac
+				wait=$((clock + pause))
+			fi
+		fi
+		;;
+	esac
+	sleep "$tick"
+done

@@ -132,6 +132,9 @@ cat > "$ROOTFS/etc/NetworkManager/conf.d/agos.conf" <<'EOF'
 auth-polkit=false
 plugins=keyfile
 EOF
+install -m 0644 wifi/networkmanager.conf "$ROOTFS/etc/NetworkManager/conf.d/agos-wifi.conf"
+install -D -m 0755 wifi/agos-wifi "$ROOTFS/usr/libexec/agos-wifi"
+install -m 0755 wifi/agos-wifi.openrc "$ROOTFS/etc/init.d/agos-wifi"
 
 build/voice.sh
 build/tts.sh
@@ -179,6 +182,7 @@ add_svc boot agos-gpu
 add_svc boot agos-hwprobe
 add_svc boot agos-memory
 add_svc default agos-oom
+add_svc boot agos-wifi
 add_svc default dbus
 add_svc default networkmanager
 add_svc default seatd
