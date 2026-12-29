@@ -83,9 +83,10 @@ part "$WORK/system.img" 1025
 boot() {
 	log="$WORK/$1"
 	: > "$log"
+	rm -f "$WORK/qemu.pid"
 	cp "$TOOL/usr/share/OVMF/OVMF_VARS.fd" "$WORK/vars.fd"
 	in_tool /usr/bin/qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 2048 -no-reboot \
-		-display none -serial stdio -monitor none \
+		-display none -serial stdio -monitor none -pidfile /work/qemu.pid \
 		-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
 		-drive if=pflash,format=raw,file=/work/vars.fd \
 		-drive if=virtio,format=raw,file=/work/disk.img < /dev/null > "$log" 2>&1 &
@@ -95,7 +96,9 @@ boot() {
 		kill -0 "$qemu" 2>/dev/null || break
 		sleep 1
 	done
-	kill "$qemu" 2>/dev/null || true
+	# $qemu это оболочка вокруг in_tool. Сам QEMU держит диск, гасим его по его номеру.
+	[ ! -s "$WORK/qemu.pid" ] || kill "$(cat "$WORK/qemu.pid")" 2>/dev/null || true
+	rm -f "$WORK/qemu.pid"
 	wait "$qemu" 2>/dev/null || true
 	grep -qF "$2" "$log" || { tail -n 40 "$log"; die "не дождались «$2»"; }
 	echo "uki: есть «$2»"
