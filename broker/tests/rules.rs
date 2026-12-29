@@ -241,7 +241,7 @@ fn module_cannot_change_rights() {
 
 #[test]
 fn registry_decides_the_level() {
-    assert_eq!(TOOLS.len(), 78);
+    assert_eq!(TOOLS.len(), 80);
     for t in TOOLS {
         assert_eq!(TOOLS.iter().filter(|x| x.name == t.name).count(), 1, "{}", t.name);
     }
@@ -479,6 +479,24 @@ fn trusted_agent_gets_small_things_and_commands() {
     }
     q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, ..trusted() }, NOW).unwrap());
     q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, own: true, ..trusted() }, NOW).unwrap());
+}
+
+/// ADR 0052: правила и навыки агентов меняются только с отдельным «да» рукой.
+#[test]
+fn rules_are_asked_every_time() {
+    let mut b = broker();
+    let own = || Facts { own: true, task: 7, text: "x".into(), ..Default::default() };
+    let mut send = |b: &mut B, tool: &str| b.submit(Actor::Agent, bare(tool, "x"), own(), NOW).unwrap();
+    let a = q(send(&mut b, "system.run"));
+    allowed(yes(&mut b, a.id));
+    for t in ["disk.write_rules", "disk.trash_rules"] {
+        let a = q(send(&mut b, t));
+        assert_eq!((a.level, a.touch_only), (2, true), "{t}");
+        assert_eq!(b.resolve(a.id, true, Input::Voice, NOW), Err(Error::NeedsTouch));
+        allowed(yes(&mut b, a.id));
+        // Это «да» было на один раз.
+        q(send(&mut b, t));
+    }
 }
 
 /// Решение Марса, ADR 0038: одно «да» на дело, следующее дело спрашивает заново.

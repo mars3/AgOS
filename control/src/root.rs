@@ -13,7 +13,7 @@ use crate::wire;
 use std::io::{BufReader, Result, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -126,7 +126,7 @@ impl Root {
         let done = |said: String| Ok(Reply::Done { said, undo: None });
         match job.tool.as_str() {
             "shell.run" => done(self.shell(self.sealed(&job.text), true, "shell.run", gone)?),
-            "shell.change" => done(self.shell(self.plain(&job.text), true, "shell.change", gone)?),
+            "shell.change" => done(self.shell(self.guarded(&job.text), true, "shell.change", gone)?),
             "system.run" => done(self.shell(self.plain(&job.text), false, "system.run", gone)?),
             "log.read" => done(serde_json::to_string(&self.logs().read(&job.object)).map_err(|e| e.to_string())?),
             "system.repair" => {
@@ -173,6 +173,32 @@ impl Root {
         let work = self.disk().work();
         c.args(["--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run", "--bind"]);
         c.arg(&work).arg(&work).arg("--chdir").arg(&work).args(["--", "/bin/sh", "-c", command]);
+        c
+    }
+
+    /// Команда с файлами человека после «да»: пишет везде, куда может человек, но не в правила и навыки
+    /// агентов (ADR 0052). Их меняют только `disk.write_rules` и `disk.trash_rules`, каждый раз с вопросом.
+    fn guarded(&self, command: &str) -> Command {
+        let mut c = Command::new(&self.bwrap);
+        c.args(["--die-with-parent", "--dev-bind", "/", "/"]);
+        let shared = self.home.join(".agents");
+        // Чтобы правила не подменили, переименовав папку над ними, каждая такая папка сама становится
+        // точкой монтирования: её тогда не переименовать.
+        let rules = self.disk().rules();
+        let mut above: Vec<&Path> = rules.iter().flat_map(|r| r.ancestors().skip(1)).filter(|a| a.starts_with(&self.home) && *a != self.home).collect();
+        above.sort();
+        above.dedup();
+        for dir in above.into_iter().filter(|d| d.is_dir()) {
+            c.arg("--bind").arg(dir).arg(dir);
+        }
+        for r in rules.iter().filter(|r| r.exists()) {
+            c.arg("--ro-bind").arg(r).arg(r);
+        }
+        // Папки ещё нет: на её месте пустая и только для чтения, иначе команда завела бы свои правила.
+        if !shared.exists() {
+            c.arg("--tmpfs").arg(&shared).arg("--remount-ro").arg(&shared);
+        }
+        c.args(["--", "/bin/sh", "-c", command]);
         c
     }
 
@@ -359,6 +385,29 @@ mod tests {
         assert!(act(&r, "system.repair", "rm -rf /", "").is_err());
         assert!(act(&r, "log.read", "browser", "").unwrap().contains("\"how\":"));
         assert!(act(&r, "log.read", "a\nb", "").is_err());
+    }
+
+    #[test]
+    fn open_command_cannot_touch_the_rules() {
+        let r = root("rules");
+        if !Command::new(&r.bwrap).args(["--dev-bind", "/", "/", "true"]).status().is_ok_and(|s| s.success()) {
+            return eprintln!("пропущено: bwrap здесь не работает");
+        }
+        let run = |c: &str| act(&r, "shell.change", "", c).unwrap_or_else(|e| e);
+        // Правил ещё нет: завести их команда тоже не может.
+        run("mkdir -p $HOME/.agents/skills/x; echo y > $HOME/.agents/AGENTS.md");
+        assert!(!r.home.join(".agents/AGENTS.md").exists() && !r.home.join(".agents/skills").exists());
+        fs::create_dir_all(r.home.join(".agents/skills")).unwrap();
+        fs::create_dir_all(r.home.join("Мои/цены")).unwrap();
+        fs::write(r.home.join(".agents/AGENTS.md"), "правило\n").unwrap();
+        fs::write(r.home.join("Мои/цены/SKILL.md"), "навык\n").unwrap();
+        std::os::unix::fs::symlink(r.home.join("Мои/цены"), r.home.join(".agents/skills/цены")).unwrap();
+        run("cd $HOME; echo чужое > .agents/AGENTS.md; echo чужое > Мои/цены/SKILL.md; rm -rf .agents Мои; mv .agents a; mv Мои b");
+        assert_eq!(fs::read_to_string(r.home.join(".agents/AGENTS.md")).unwrap(), "правило\n");
+        assert_eq!(fs::read_to_string(r.home.join("Мои/цены/SKILL.md")).unwrap(), "навык\n");
+        // Остальное рядом команда меняет как раньше.
+        run("cd $HOME; echo x > Мои/рядом.txt");
+        assert!(r.home.join("Мои/рядом.txt").exists());
     }
 
     #[test]

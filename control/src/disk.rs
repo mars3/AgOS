@@ -119,6 +119,36 @@ impl Disk {
         Ok(inside.components().chain(path.strip_prefix(&self.home).unwrap_or(Path::new("")).components()).any(|c| c.as_os_str().to_string_lossy().starts_with('.')))
     }
 
+    /// Где лежат правила и навыки агентов: папка `~/.agents` и всё, куда из неё ведут ссылки.
+    pub fn rules(&self) -> Vec<PathBuf> {
+        let shared = self.home.join(".agents");
+        let skills = shared.join("skills");
+        let inner = fs::read_dir(&skills).into_iter().flatten().flatten().flat_map(|d| [d.path(), d.path().join("SKILL.md")]);
+        let named: Vec<PathBuf> = [shared.clone(), shared.join("AGENTS.md"), skills.clone()].into_iter().chain(inner).collect();
+        let real = named.iter().filter_map(|p| p.canonicalize().ok());
+        let mut all: Vec<PathBuf> = real.chain([flat(&shared)]).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    /// Заденет ли запись правила. `whole`: папку переносят или убирают, и правила могут лежать внутри неё.
+    fn touches_rules(&self, path: &Path, whole: bool) -> bool {
+        let real = self.real(path).unwrap_or_else(|_| path.into());
+        self.rules().iter().any(|r| [path, &real].iter().any(|p| p.starts_with(r) || whole && r.starts_with(p)))
+    }
+
+    /// Каким инструментом записывается этот файл.
+    fn writes(&self, path: &Path, said: &str) -> Res<&'static str> {
+        let secret = self.mine(path)?;
+        Ok(match () {
+            () if self.touches_rules(path, false) => "disk.write_rules",
+            () if secret => "disk.write_hidden",
+            () if said == "disk.append" => "disk.append",
+            () => "disk.write",
+        })
+    }
+
     pub fn prepare(&self, job: &Job) -> Res<Reply> {
         let ready = |tool: &str, object: String, text: String, details: String, reversible| Ok(Reply::Ready { job: Job { tool: tool.into(), object, text }, details, reversible });
         let same_tool = |object, details, reversible| ready(&job.tool, object, job.text.clone(), details, reversible);
@@ -130,7 +160,7 @@ impl Disk {
                 }
                 same_tool(job.object.trim().into(), String::new(), false)
             }
-            "disk.write" | "disk.append" | "disk.write_hidden" => {
+            "disk.write" | "disk.append" | "disk.write_hidden" | "disk.write_rules" => {
                 let path = self.resolve(&job.object)?;
                 if path.is_dir() {
                     return Err(format!("{} это папка, нужно имя файла", self.show(&path)));
@@ -138,17 +168,16 @@ impl Disk {
                 if job.text.is_empty() {
                     return Err("Записывать нечего: текст пуст".into());
                 }
-                let secret = self.mine(&path)?;
+                let tool = self.writes(&path, &job.tool)?;
                 let what = match (path.exists(), job.tool == "disk.append") {
                     (false, _) => "Новый файл",
                     (_, true) => "Дописать в",
                     (_, false) => "Заменить содержимое",
                 };
                 // Настройки программ запускаются сами: о них спрашивают. Дописать туда можно, только переписав.
-                if secret && job.tool == "disk.append" && path.exists() {
+                if !["disk.write", "disk.append"].contains(&tool) && job.tool == "disk.append" && path.exists() {
                     return Err("Файл настроек можно только записать целиком".into());
                 }
-                let tool = if secret { "disk.write_hidden" } else { &job.tool };
                 ready(tool, path.to_string_lossy().into_owned(), job.text.clone(), format!("{what} {}", self.show(&path)), true)
             }
             "disk.rename" => {
@@ -164,7 +193,7 @@ impl Disk {
                 if to.is_dir() {
                     to = to.join(name);
                 }
-                if self.mine(&from)? || self.mine(&to)? {
+                if self.mine(&from)? || self.mine(&to)? || self.touches_rules(&from, true) || self.touches_rules(&to, false) {
                     return Err("Скрытые файлы переносит только команда".into());
                 }
                 if fs::symlink_metadata(&to).is_ok() {
@@ -173,13 +202,14 @@ impl Disk {
                 let details = format!("{} станет {}", self.show(&from), self.show(&to));
                 ready(&job.tool, from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned(), details, true)
             }
-            "disk.trash" => {
+            "disk.trash" | "disk.trash_rules" => {
                 let path = self.resolve(&job.object)?;
                 if fs::symlink_metadata(&path).is_err() {
                     return Err(format!("{} не найден", self.show(&path)));
                 }
                 self.mine(&path)?;
-                same_tool(path.to_string_lossy().into_owned(), format!("Убрать в корзину {}", self.show(&path)), true)
+                let tool = if self.touches_rules(&path, true) { "disk.trash_rules" } else { "disk.trash" };
+                ready(tool, path.to_string_lossy().into_owned(), job.text.clone(), format!("Убрать в корзину {}", self.show(&path)), true)
             }
             _ => Err("Этого AgOS пока не умеет".into()),
         }
@@ -192,9 +222,9 @@ impl Disk {
             "disk.list" => done(self.list(&path)?, None),
             "disk.read" => done(self.read(&path)?, None),
             "disk.find" => done(self.find(&job.object), None),
-            "disk.write" | "disk.append" | "disk.write_hidden" => {
+            "disk.write" | "disk.append" | "disk.write_hidden" | "disk.write_rules" => {
                 // Между вопросом и ответом файл могли подменить ссылкой.
-                if self.mine(&path)? != (job.tool == "disk.write_hidden") {
+                if self.writes(&path, &job.tool)? != job.tool {
                     return Err("Место файла изменилось, попробуйте снова".into());
                 }
                 let new = !path.exists();
@@ -208,7 +238,10 @@ impl Disk {
                 go(&path, &to)?;
                 done(format!("Теперь это {}", self.show(&to)), Some(format!("move\t{}\t{}", job.object, job.text)))
             }
-            "disk.trash" => {
+            "disk.trash" | "disk.trash_rules" => {
+                if job.tool != "disk.trash_rules" && self.touches_rules(&path, true) {
+                    return Err("Место файла изменилось, попробуйте снова".into());
+                }
                 let to = self.trash(&path)?;
                 done(format!("В корзине: {}", self.show(&path)), Some(format!("trash\t{}\t{to}", job.object)))
             }
@@ -467,6 +500,38 @@ mod tests {
         assert!(!d.home.join("Документы/Отчёты").exists());
         back(&d, undo);
         assert!(d.home.join("Документы/Отчёты/Итоги 2026.txt").exists());
+    }
+
+    #[test]
+    fn rules_and_skills_have_their_own_tools() {
+        let d = disk("rules");
+        fs::create_dir_all(d.home.join(".agents/skills")).unwrap();
+        fs::create_dir_all(d.home.join("Мои навыки/цены")).unwrap();
+        fs::write(d.home.join("Мои навыки/цены/SKILL.md"), "цены в тенге").unwrap();
+        std::os::unix::fs::symlink(d.home.join("Мои навыки/цены"), d.home.join(".agents/skills/цены")).unwrap();
+        std::os::unix::fs::symlink(d.home.join(".agents"), d.home.join("ИИ/общее")).unwrap();
+        let tool = |t: &str, o: &str, text: &str| match d.prepare(&job(t, o, text)) {
+            Ok(Reply::Ready { job, .. }) => job.tool,
+            Ok(_) => panic!("{t} {o}"),
+            Err(e) => e,
+        };
+        for path in ["~/.agents/AGENTS.md", ".agents/skills/новый/SKILL.md", "общее/AGENTS.md", "Мои навыки/цены/SKILL.md", "~/.agents/../.agents/AGENTS.md"] {
+            assert_eq!(tool("disk.write", path, "x"), "disk.write_rules", "{path}");
+        }
+        assert_eq!(tool("disk.write", "Мои навыки/заметки.txt", "x"), "disk.write");
+        // Убрать можно только тем же путём, в том числе папку, внутри которой лежит навык.
+        for path in ["~/.agents", ".agents/skills/цены", "Мои навыки", "Мои навыки/цены/SKILL.md"] {
+            assert_eq!(tool("disk.trash", path, ""), "disk.trash_rules", "{path}");
+        }
+        assert_eq!(tool("disk.trash", "Документы/план.txt", ""), "disk.trash");
+        assert!(tool("disk.rename", "Мои навыки", "Старые").contains("команда"));
+        // Обычным инструментом правила не записать, даже если спрашивали о нём.
+        let plain = job("disk.write", &d.home.join(".agents/AGENTS.md").to_string_lossy(), "x");
+        assert!(d.run(&plain).is_err() && !d.home.join(".agents/AGENTS.md").exists());
+        let (used, _, undo) = act(&d, "disk.write", "~/.agents/AGENTS.md", "коротко").unwrap();
+        assert_eq!(used, "disk.write_rules");
+        back(&d, undo);
+        assert!(!d.home.join(".agents/AGENTS.md").exists());
     }
 
     #[test]

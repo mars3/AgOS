@@ -299,7 +299,9 @@ impl<J: Journal> Broker<J> {
             Check::Allow { level, grants } => self.allow(actor, &request, &facts, level, &grants, None),
             Check::Ask { level, why, grants } => {
                 let what = registry::find(&request.tool).map_or(String::new(), |t| t.what.into());
-                self.ask(Question { id: 0, actor, what, request, facts, right: None, level, why, touch_only: level >= 3 || why != Why::Change }, grants)
+                // Правила самого ИИ меняются только рукой: чужой голос их не перепишет.
+                let touch_only = level >= 3 || why != Why::Change || request.tool.ends_with("_rules");
+                self.ask(Question { id: 0, actor, what, request, facts, right: None, level, why, touch_only }, grants)
             }
         }
     }
