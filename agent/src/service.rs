@@ -10,6 +10,7 @@ use crate::reading::{self, Check, Desk};
 use crate::search::{self, Plan, Source};
 use crate::settings::{Settings, Store};
 use crate::skills::End;
+use crate::verify;
 use crate::wire::{self, Request, State};
 use crate::faults::{self, Want};
 use crate::{calc, instant, llm, local, model, peer, skills};
@@ -612,6 +613,8 @@ impl Job<'_> {
         let mut out = Out { s, gap: "", open: false };
         let mut seen: Vec<(String, String)> = vec![];
         let (mut steps, mut last_good, mut told) = (vec![], true, false);
+        // Что случилось на самом деле, для проверки «готово».
+        let (mut changed, mut ran, mut last, mut checked) = (false, false, String::new(), true);
         for round in 0..ROUNDS {
             fit(&mut messages, start, budget);
             let (mut said, mut held, mut refused) = (String::new(), round == 0 && (self.retry || self.orders && mode == Mode::Work), false);
@@ -637,6 +640,7 @@ impl Job<'_> {
                 Err(_) if refused && self.retry => return Ok(false),
                 Err(_) if refused => {
                     out.text(NOTHING)?;
+                    checked = false;
                     turn.failed = true;
                     turn.learn = false;
                     turn.messages.extend(messages.drain(start..));
@@ -660,6 +664,7 @@ impl Job<'_> {
                 }
                 turn.messages.extend(messages.drain(start..));
                 turn.messages.push(json!({"role": "assistant", "content": said}));
+                last = said;
                 break;
             }
             let first = messages.len();
@@ -685,6 +690,9 @@ impl Job<'_> {
                     stop |= NO.iter().any(|w| text.ends_with(w));
                     turn.files |= !["pc_specs", "find_program", "search_memory", "remember"].contains(&call.name.as_str());
                     last_good = good;
+                    // Неудачная команда тоже запускалась: её настоящий вывод человек видел.
+                    ran |= ["run_command", "change_files", "system_command"].contains(&call.name.as_str()) && !text.is_empty() && !NO.iter().any(|w| text.ends_with(w));
+                    changed |= good && !["list_files", "find_files", "read_file", "find_program", "pc_specs", "search_memory"].contains(&call.name.as_str());
                     if good {
                         steps.push(key);
                     }
@@ -702,6 +710,7 @@ impl Job<'_> {
                         out.text(&text)?;
                         out.gap = "\n";
                         told = true;
+                        changed |= done;
                         messages.extend(exchange(call, n, &text));
                         // «Нет» относится ко всей просьбе.
                         stop |= !done && mode != Mode::Work || NO.iter().any(|w| text.ends_with(w));
@@ -731,6 +740,25 @@ impl Job<'_> {
                 last_good = false;
                 out.text(if steps.is_empty() { "Не получилось ответить. Спросите иначе" } else { "Дело длиннее, чем я делаю за раз. Скажите «продолжай», и пойду дальше" })?;
                 turn.messages.extend(messages.drain(start..));
+            }
+        }
+        if checked {
+            let mut missing = vec![];
+            for name in verify::files(self.question) {
+                let find = Call { name: "find_files".into(), arguments: json!({"name": name}).to_string(), ..Call::default() };
+                if let End::Read(found) = skills::ask(&self.agent.broker, &find, self.question, self.task, out.s)? && found == agos_control::disk::NONE {
+                    missing.push(name);
+                }
+            }
+            if let Some(note) = verify::note(self.question, boasts(&last), changed, ran, &missing) {
+                out.gap = "\n\n";
+                out.text(&note)?;
+                turn.failed = true;
+                turn.learn = false;
+                last_good = false;
+                if let Some(m) = turn.messages.last_mut().filter(|m| m["role"] == "assistant") {
+                    m["content"] = format!("{}\n\n{note}", m["content"].as_str().unwrap_or("")).into();
+                }
             }
         }
         // Приписки к вопросу нужны были только сейчас.

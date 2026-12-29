@@ -5,6 +5,7 @@
 
 use crate::llm::Call;
 use crate::peer;
+use crate::verify;
 use agos_control::apps::App;
 use agos_control::service::{Ask, Reply};
 use agos_control::{keys, wire};
@@ -75,7 +76,8 @@ pub fn functions(question: &str, apps: &[App]) -> Vec<Value> {
         if about(&["сайт"]) && about(&["приложени", "программ", "ярлык", "плитк"]) {
             names.extend(SITES);
         }
-        if about(SHELL) || about(SYSTEM) && (about(DO) || remove || make) {
+        // «Выполни uname -r» без слова «команда»: без функции модель выдумывала вывод (ADR 0064).
+        if about(SHELL) || verify::wants_command(&question) || about(SYSTEM) && (about(DO) || remove || make) {
             // Просят прямо от root: запертая run_command рядом только сбивает модель.
             let root = about(&["root", "рут", "sudo"]);
             names.extend(SYSTEMS.iter().filter(|n| !(root && **n == "run_command")));
