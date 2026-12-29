@@ -700,3 +700,38 @@ fn a_phrase_without_known_words_goes_through_the_small_step() {
     // Без уверенного вызова идёт обычный разговор.
     assert_eq!(b.call("ask\nскучно что-то мне").1, "Больше нечего");
 }
+
+/// Доктор (ADR 0048): модель не нужна, отчёт человек видит как есть.
+#[test]
+fn doctor_needs_no_model() {
+    let b = bench("doctor", true, "503 Loading", |_| panic!("модель не нужна"));
+    let asked = doer(&b, |a| match a["tool"].as_str().unwrap() {
+        "system.doctor.check" => done("Неисправностей: 1.\n\n✗ Звук: выключен"),
+        "system.doctor.sound" => done("Звук включён"),
+        t => panic!("{t}"),
+    });
+    assert_eq!(b.call("ask\nПроверь систему").1, "Неисправностей: 1.\n\n✗ Звук: выключен");
+    assert_eq!(b.call("ask\nПочини звук").1, "Готово. Звук включён");
+    assert_eq!(asked.try_iter().map(|a| a["tool"].clone()).collect::<Vec<_>>(), ["system.doctor.check", "system.doctor.sound"]);
+}
+
+/// «Одно да» живёт до конца просьбы (ADR 0038): кончив отвечать, агент говорит об этом службе прав.
+#[test]
+fn finished_request_gives_its_yes_back() {
+    let b = bench("done", true, "200 OK", |s| chunked(s, &calls(&[("set_volume", r#"{"percent":30}"#)]), true));
+    let asked = broker(&b, &[r#"{"waiting":{"what":"Изменить громкость","details":""}}"#, r#"{"done":{"said":"Готово","undoable":false}}"#]);
+    b.call("ask\nСделай тише");
+    let first = asked.recv().unwrap();
+    let end = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!((end["tool"].as_str(), &end["task"]), (Some("task.done"), &first["task"]));
+}
+
+/// Где не спрашивали, «да» не было и отдавать нечего.
+#[test]
+fn request_without_a_question_says_nothing_more() {
+    let b = bench("quiet", true, "200 OK", |s| chunked(s, &calls(&[("set_volume", r#"{"percent":30}"#)]), true));
+    let asked = broker(&b, &[r#"{"done":{"said":"Готово","undoable":false}}"#]);
+    b.call("ask\nСделай тише");
+    asked.recv().unwrap();
+    assert!(asked.recv_timeout(Duration::from_millis(500)).is_err());
+}

@@ -5,9 +5,10 @@
 //! лежит в слое overlay, выше любых окон, и забирает клавиатуру себе.
 
 mod link;
+mod lock;
 mod session;
 
-use agos_control::service::Card;
+use agos_control::service::{Answer, Card, Held, Say as Tell, Show};
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Background, Border, Color, Element, Event, Font, Length, Subscription, Task, Theme, border, event, font, keyboard, time, window};
 use iced_layershell::daemon;
@@ -46,6 +47,8 @@ enum Message {
     Card(Option<Card>),
     Say(bool),
     Ready,
+    Held(Vec<Held>),
+    Revoke(u64),
 }
 
 #[derive(Default)]
@@ -55,6 +58,9 @@ struct Trust {
     since: Option<Instant>,
     /// Ответ отправлен, ждём, пока брокер снимет вопрос.
     said: bool,
+    /// Права, которые действуют без вопроса, и маленькое окно о них.
+    held: Vec<Held>,
+    badge: Option<window::Id>,
 }
 
 impl Trust {
@@ -65,7 +71,7 @@ impl Trust {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Card(None) => {
-                *self = Trust { window: self.window.take(), ..Trust::default() };
+                *self = Trust { window: self.window.take(), held: std::mem::take(&mut self.held), badge: self.badge, ..Trust::default() };
                 if let Some(id) = self.window.take() {
                     return Task::done(Message::RemoveWindow(id));
                 }
@@ -83,8 +89,22 @@ impl Trust {
             // Отказать можно сразу, разрешить только после паузы.
             Message::Say(yes) if !self.said && (!yes || self.ready()) => {
                 if let Some(card) = &self.card {
-                    self.said = link::answer(card.id, yes);
+                    self.said = link::say(Tell::Answer(Answer { id: card.id, yes }));
                 }
+            }
+            // Отзыв только отнимает, поэтому паузы перед ним нет.
+            Message::Revoke(id) => {
+                link::say(Tell::Revoke { revoke: id });
+            }
+            Message::Held(held) if held != self.held => {
+                self.held = held;
+                let old = self.badge.take().map(|id| Task::done(Message::RemoveWindow(id)));
+                let new = (!self.held.is_empty()).then(|| {
+                    let id = window::Id::unique();
+                    self.badge = Some(id);
+                    Task::done(Message::NewLayerShell { settings: corner(self.held.len()), id })
+                });
+                return Task::batch(old.into_iter().chain(new));
             }
             _ => {}
         }
@@ -92,7 +112,10 @@ impl Trust {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let mut all = vec![Subscription::run(link::cards).map(Message::Card)];
+        let mut all = vec![Subscription::run(link::shown).map(|s| match s {
+            Show::Card(card) => Message::Card(card),
+            Show::Held { held } => Message::Held(held),
+        })];
         if self.card.is_some() {
             all.push(event::listen_with(key));
             if !self.said && !self.ready() {
@@ -102,7 +125,21 @@ impl Trust {
         Subscription::batch(all)
     }
 
-    fn view(&self, _: window::Id) -> Element<'_, Message> {
+    /// Знак о действующих правах: строка и кнопка на каждое.
+    fn marks(&self) -> Element<'_, Message> {
+        let rows = self.held.iter().map(|h| {
+            let what = text(h.what.as_str()).size(13).font(REGULAR).color(TEXT).width(Length::Fill);
+            let dot = container("").width(10).height(10).style(|_| boxed(ACCENT, Color::TRANSPARENT, 0.0, 5.0));
+            row![dot, what, press("Отозвать", false, Some(Message::Revoke(h.id)))].spacing(10).align_y(iced::Alignment::Center).into()
+        });
+        let all = scrollable(iced::widget::Column::with_children(rows).spacing(8));
+        container(all).padding(10).width(Length::Fill).height(Length::Fill).style(|_| boxed(SURFACE, ACCENT, 1.0, 0.0)).into()
+    }
+
+    fn view(&self, id: window::Id) -> Element<'_, Message> {
+        if Some(id) == self.badge {
+            return self.marks();
+        }
         let Some(card) = &self.card else { return container("").into() };
         let line = |s: String, color| text(s).size(14).font(REGULAR).color(color);
         let mut c = column![
@@ -146,6 +183,19 @@ fn surface() -> NewLayerShellSettings {
         output_option: OutputOption::Active,
         events_transparent: false,
         namespace: Some("agos-trust".into()),
+    }
+}
+
+/// Угол снизу справа: не берёт клавиатуру и не мешает окнам, но виден поверх них.
+fn corner(rows: usize) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((460, 20 + 56 * rows.min(5) as u32)),
+        anchor: Anchor::Bottom | Anchor::Right,
+        exclusive_zone: None,
+        margin: Some((0, 16, 16, 0)),
+        keyboard_interactivity: KeyboardInteractivity::None,
+        namespace: Some("agos-trust-held".into()),
+        ..surface()
     }
 }
 
@@ -249,5 +299,42 @@ mod tests {
         assert!(press(Named::Enter, Modifiers::empty(), false).is_none());
         assert!(press(Named::Space, Modifiers::empty(), false).is_none());
         assert!(matches!(press(Named::Escape, Modifiers::empty(), false), Some(Message::Say(false))));
+    }
+
+    #[test]
+    fn standing_rights_have_their_own_small_window_and_one_touch_revokes() {
+        let mut t = Trust::default();
+        let held = vec![Held { id: 0, what: "Системные шаги без вопросов".into() }];
+        let _ = t.update(Message::Held(held.clone()));
+        let badge = t.badge.expect("знак на экране");
+        assert!(t.window.is_none(), "вопроса нет");
+        // Тот же список окно не пересоздаёт.
+        let _ = t.update(Message::Held(held));
+        assert_eq!(t.badge, Some(badge));
+        // Вопрос и ответ на него знак не убирают.
+        let _ = t.update(Message::Card(Some(card(1))));
+        let _ = t.update(Message::Card(None));
+        assert_eq!(t.badge, Some(badge));
+        let _ = t.update(Message::Held(vec![]));
+        assert!(t.badge.is_none() && t.held.is_empty());
+    }
+
+    #[test]
+    fn locked_screen_is_seen_by_the_locker_process() {
+        let proc = std::env::temp_dir().join(format!("agos-trust-proc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&proc);
+        let run = |pid: &str, comm: &str| {
+            std::fs::create_dir_all(proc.join(pid)).unwrap();
+            std::fs::write(proc.join(pid).join("comm"), format!("{comm}\n")).unwrap();
+        };
+        run("1", "init");
+        run("20", "Hyprland");
+        assert!(!lock::locked(&proc));
+        run("300", "hyprlock");
+        assert!(lock::locked(&proc));
+        // Блокировка AgOS (ADR 0051): пока экран закрыт, живёт сам сценарий, и hyprlock может перезапускаться.
+        std::fs::remove_dir_all(proc.join("300")).unwrap();
+        run("301", "agos-lock");
+        assert!(lock::locked(&proc));
     }
 }

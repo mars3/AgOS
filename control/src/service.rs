@@ -37,7 +37,7 @@ fn is_zero(n: &u64) -> bool {
 
 /// Всё, о чём может просить внешний агент. Его слова пришли из интернета, поэтому новые
 /// инструменты сами ему не достаются, даже те, что своему ИИ разрешены без вопроса.
-const OUTSIDE: &[&str] = &["audio.volume", "display.brightness", "notes.create", "journal.undo", "system.info", "network.status", "cli.run", "mcp.call", "program.install", "program.remove"];
+const OUTSIDE: &[&str] = &["audio.volume", "display.brightness", "notes.create", "journal.undo", "system.info", "network.status", "cli.run", "mcp.call", "program.install", "program.remove", "system.repair", "system.doctor.check", "system.doctor.sound", "system.doctor.services"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,6 +67,30 @@ pub struct Card {
 pub struct Answer {
     pub id: u64,
     pub yes: bool,
+}
+
+/// Всё, что экран доверия говорит службе прав: ответ, отзыв права или блокировку экрана.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Say {
+    Answer(Answer),
+    Revoke { revoke: u64 },
+    Lock { locked: bool },
+}
+
+/// Право, которое действует сейчас без нового вопроса (ADR 0049).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    pub id: u64,
+    pub what: String,
+}
+
+/// Строка службы экрану доверия: изменившийся вопрос или список действующих прав.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Show {
+    Held { held: Vec<Held> },
+    Card(Option<Card>),
 }
 
 /// Журнал в другом процессе.
@@ -206,6 +230,9 @@ impl Service {
         if ask.tool == "cli.told" {
             return self.told(ask);
         }
+        if ask.tool == "task.done" {
+            return self.finished(ask);
+        }
         let Ok(one) = self.one.try_lock() else { return Reply::Denied("Предыдущая просьба ещё не закончена".into()) };
         let mut request = Request { case: None, tool: ask.tool.clone(), object: ask.object.clone(), object_to: None, reason: ask.reason.clone() };
         // Чего ИИ нельзя никогда, до инструмента не доходит. Остальное готовит инструмент.
@@ -301,14 +328,18 @@ impl Service {
         });
         self.changed.notify_all();
         let no = loop {
+            // Вопрос снят блокировкой или отзывом права: отвечать уже не на что.
+            if !inner.broker.questions().any(|x| x.id == q.id) {
+                break Ok(None);
+            }
             if let Some(a) = inner.answer {
                 break Err(a.yes);
             }
             if gone() {
-                break Ok("Просьбу отозвали");
+                break Ok(Some("Просьбу отозвали"));
             }
             if Instant::now() > until {
-                break Ok("Человек не ответил");
+                break Ok(Some("Человек не ответил"));
             }
             inner = self.changed.wait_timeout(inner, Duration::from_millis(200)).unwrap_or_else(|e| e.into_inner()).0;
         };
@@ -317,7 +348,8 @@ impl Service {
         self.changed.notify_all();
         match no {
             Err(yes) => inner.broker.resolve(q.id, yes, Input::Touch, clock::now()),
-            Ok(why) => inner.broker.withdraw(q.id, why).map(|()| Decision::Denied { reason: why.into() }),
+            Ok(Some(why)) => inner.broker.withdraw(q.id, why).map(|()| Decision::Denied { reason: why.into() }),
+            Ok(None) => Ok(Decision::Denied { reason: "Вопрос снят: экран заблокировали или право отозвали. Спросите ещё раз".into() }),
         }
     }
 
@@ -394,6 +426,41 @@ impl Service {
         }
     }
 
+    /// Свой ИИ закончил просьбу человека: её «одно да» больше не действует.
+    fn finished(&self, ask: &Ask) -> Reply {
+        if !ask.by.is_empty() {
+            return Reply::Denied("Это ИИ нельзя".into());
+        }
+        self.lock().broker.finish(ask.task);
+        self.changed.notify_all();
+        Reply::Done { said: String::new(), undoable: false }
+    }
+
+    /// Что экран доверия сказал о праве или блокировке, и ответы на вопрос.
+    fn heard(&self, say: Say) {
+        let mut inner = self.lock();
+        let done = match say {
+            Say::Answer(a) => {
+                if inner.answer.is_none() && inner.card.as_ref().is_some_and(|c| c.id == a.id) {
+                    inner.answer = Some(a);
+                }
+                Ok(())
+            }
+            Say::Revoke { revoke } => inner.broker.release(revoke),
+            Say::Lock { locked } => {
+                if locked {
+                    inner.card = None;
+                    inner.answer = None;
+                }
+                inner.broker.set_locked(locked)
+            }
+        };
+        self.changed.notify_all();
+        if let Err(e) = done {
+            eprintln!("agos-broker: {}", why(e));
+        }
+    }
+
     fn history(&self) -> Reply {
         let entries = match self.lock().broker.journal.ask(&journal::Ask::Tail(40)) {
             Ok(journal::Reply::Entries(e)) => e,
@@ -444,25 +511,27 @@ impl Service {
             let (reader, inbox) = (me.clone(), s.try_clone()?);
             std::thread::spawn(move || {
                 let mut r = BufReader::new(inbox);
-                while let Ok(a) = wire::receive::<Answer>(&mut r) {
-                    let mut inner = reader.lock();
-                    if inner.answer.is_none() && inner.card.as_ref().is_some_and(|c| c.id == a.id) {
-                        inner.answer = Some(a);
-                        reader.changed.notify_all();
-                    }
+                while let Ok(say) = wire::receive::<Say>(&mut r) {
+                    reader.heard(say);
                 }
             });
+            let held = |inner: &Inner| inner.broker.held(clock::now()).into_iter().map(|(id, what)| Held { id, what }).collect::<Vec<_>>();
             let mut shown: Option<Option<Card>> = None;
+            let mut listed: Vec<Held> = vec![];
             while !peer::gone(&s) {
                 let mut inner = me.lock();
-                if shown.as_ref() == Some(&inner.card) {
+                if shown.as_ref() == Some(&inner.card) && listed == held(&inner) {
                     inner = me.changed.wait_timeout(inner, Duration::from_secs(1)).unwrap_or_else(|e| e.into_inner()).0;
                 }
-                let card = inner.card.clone();
+                let (card, now) = (inner.card.clone(), held(&inner));
                 drop(inner);
                 if shown.as_ref() != Some(&card) {
                     wire::send(&s, &card)?;
                     shown = Some(card);
+                }
+                if listed != now {
+                    wire::send(&s, &Show::Held { held: now.clone() })?;
+                    listed = now;
                 }
             }
             Ok(())

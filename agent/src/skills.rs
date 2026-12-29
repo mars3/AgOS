@@ -9,6 +9,7 @@ use agos_control::apps::App;
 use agos_control::service::{Ask, Reply};
 use agos_control::{keys, wire};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -16,6 +17,22 @@ use std::time::Duration;
 
 /// Как часто проверяем, что человек ещё ждёт ответа.
 const TICK: Duration = Duration::from_millis(300);
+
+thread_local! {
+    /// Просьба, по которой в этом потоке человека спрашивали: только там он мог сказать «одно да».
+    static ASKED: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Просьба человека кончилась: если спрашивали, служба прав забирает «одно да» (ADR 0038).
+pub fn finished(broker: &Path) {
+    let Some(task) = ASKED.take() else { return };
+    let Ok(s) = UnixStream::connect(broker) else { return };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
+    if wire::send(&s, &Ask { tool: "task.done".into(), task, ..Ask::default() }).is_ok() {
+        let _: io::Result<Reply> = wire::receive(&mut BufReader::new(&s));
+    }
+}
 
 /// Какие функции показать модели на этот вопрос.
 ///
@@ -155,6 +172,18 @@ fn work() -> Vec<Value> {
         f("pc_specs", "Узнать характеристики этого компьютера: модель, процессор, видеокарта, память, диски, экран", json!({})),
         f("search_memory", "Найти, о чём человек говорил с тобой раньше", json!({"words": text("Главные слова")})),
         f("remember", "Запомнить о человеке то, что он просит", json!({"fact": text("Одна короткая фраза")})),
+    ]
+}
+
+/// Доктор для программ через MCP (ADR 0048). Модели эти функции не показывают: её просьбы
+/// разбирает `faults::doctor` по словам человека.
+pub fn doctor() -> Vec<Value> {
+    let what = json!({"what": {"type": "string", "enum": ["wifi", "browser"], "description": "wifi: запустить модуль Wi‑Fi и сеть заново. browser: закрыть браузер и открывать без видеокарты"}});
+    vec![
+        function("check_system", "Проверить всю систему: сеть, звук, видеокарту, сжатую память, место для моделей, журнал, копии системы, службы. Только читает", json!({})),
+        function("fix_sound", "Включить выключенный звук. Человек сначала разрешит", json!({})),
+        function("fix_services", "Запустить остановленные службы AgOS. Человек сначала разрешит", json!({})),
+        function("repair", "Починить Wi‑Fi или браузер. Человек сначала разрешит", what),
     ]
 }
 
@@ -303,6 +332,10 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "add_site" => ("site.add", arg("address")?, arg("title").unwrap_or_default(), true),
         "remove_site" => ("site.remove", arg("name")?, String::new(), true),
         "pc_specs" => ("system.specs", String::new(), String::new(), true),
+        "check_system" => ("system.doctor.check", String::new(), String::new(), true),
+        "fix_sound" => ("system.doctor.sound", String::new(), String::new(), false),
+        "fix_services" => ("system.doctor.services", String::new(), String::new(), false),
+        "repair" => ("system.repair", arg("what")?, String::new(), false),
         "read_journal" => ("journal.read", String::new(), String::new(), true),
         _ => return None,
     };
@@ -383,6 +416,7 @@ pub fn request(broker: &Path, request: &Ask, read: bool, human: &mut UnixStream)
     loop {
         return Ok(match wire::receive(&mut lines) {
             Ok(Reply::Waiting { what, details }) => {
+                ASKED.set(Some(request.task));
                 let about = if details.is_empty() { what } else { details };
                 writeln!(human, "{about}. Жду вашего ответа")?;
                 continue;

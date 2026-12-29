@@ -92,3 +92,20 @@ fn closed_program_withdraws_its_question() {
     drop((s, r));
     assert_eq!(asked.recv_timeout(Duration::from_secs(5)).unwrap(), "отозвано");
 }
+
+/// Доктор доступен программам как инструменты MCP (ADR 0048).
+#[test]
+fn doctor_is_offered_to_programs() {
+    let (mut s, mut r, asked) = bench("doctor", OK);
+    writeln!(s, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap();
+    let list = hear(&mut r);
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let reads = |name: &str| tools.iter().find(|t| t["name"] == name).map(|t| t["annotations"]["readOnlyHint"].as_bool().unwrap());
+    assert_eq!((reads("check_system"), reads("fix_sound"), reads("fix_services"), reads("repair")), (Some(true), Some(false), Some(false), Some(false)));
+    for (id, name, args, tool, object) in [(2, "check_system", json!({}), "system.doctor.check", ""), (3, "repair", json!({"what": "wifi"}), "system.repair", "wifi")] {
+        writeln!(s, "{}", json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": args}})).unwrap();
+        hear(&mut r);
+        let ask = asked.recv().unwrap();
+        assert_eq!((ask["tool"].as_str(), ask["object"].as_str().unwrap_or("")), (Some(tool), object), "{name}");
+    }
+}

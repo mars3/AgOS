@@ -3,7 +3,7 @@
 use agos_control::command::Shell;
 use agos_control::journal::{self, Record, Store};
 use agos_control::root::{self, Root};
-use agos_control::service::{Answer, Ask, Card, Reply, Service};
+use agos_control::service::{Answer, Ask, Card, Held, Reply, Say, Service, Show};
 use agos_control::tools::{self, Tools};
 use agos_control::{peer, wire};
 use std::cell::RefCell;
@@ -62,13 +62,27 @@ struct Human {
 impl Human {
     fn card(&mut self) -> Card {
         loop {
-            if let Some(c) = wire::receive::<Option<Card>>(&mut self.r).unwrap() {
+            if let Show::Card(Some(c)) = wire::receive(&mut self.r).unwrap() {
                 return c;
             }
         }
     }
     fn say(&self, id: u64, yes: bool) {
-        wire::send(&self.s, &Answer { id, yes }).unwrap();
+        wire::send(&self.s, &Say::Answer(Answer { id, yes })).unwrap();
+    }
+    /// Следующее изменение списка действующих прав.
+    fn held(&mut self) -> Vec<Held> {
+        loop {
+            if let Show::Held { held } = wire::receive(&mut self.r).unwrap() {
+                return held;
+            }
+        }
+    }
+    fn revoke(&self, revoke: u64) {
+        wire::send(&self.s, &Say::Revoke { revoke }).unwrap();
+    }
+    fn lock(&self, locked: bool) {
+        wire::send(&self.s, &Say::Lock { locked }).unwrap();
     }
 }
 
@@ -419,4 +433,95 @@ fn long_work_does_not_hold_the_rest() {
     drop(s);
     thread::sleep(Duration::from_secs(4));
     assert!(b.dir.join("home/ИИ/начало").exists() && !b.dir.join("home/ИИ/конец").exists());
+}
+
+/// Доктор через настоящие службы: проверка без вопроса и для программы через MCP, починка после «да» (ADR 0048).
+#[test]
+fn doctor_checks_at_once_and_mends_after_yes() {
+    let b = bench("doctor", 5000);
+    let system = b.dir.join("system");
+    let put = |path: &str, text: &str| {
+        let p = system.join(path);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, text).unwrap();
+        fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    };
+    put("proc/asound/cards", " 0 [PCH]: HDA-Intel\n");
+    put("usr/bin/amixer", "#!/bin/sh\nd=${0%/*}; case \"$*\" in *sset*) : > $d/on ;; esac; [ -e $d/on ] && echo 'Playback 40 [50%] [on]' || echo 'Playback 0 [0%] [off]'\n");
+    let l = UnixListener::bind(b.dir.join("root.sock")).unwrap();
+    let hands = Root { home: b.dir.join("home"), system: system.clone(), ..Root::default() };
+    thread::spawn(move || root::serve(hands, &l, peer::me().uid));
+    let mut h = b.human();
+    let Reply::Done { said, undoable: false } = b.agent(outside("system.doctor.check", "", "")).join().unwrap() else { panic!() };
+    assert!(said.contains("✗ Звук: выключен"), "{said}");
+    let no = b.agent(outside("system.doctor.sound", "", ""));
+    let card = h.card();
+    assert_eq!((card.what.as_str(), card.by.as_str()), ("Включить звук", "DeepSeek"));
+    assert!(card.details.contains("50 %"), "{}", card.details);
+    h.say(card.id, false);
+    assert!(matches!(no.join().unwrap(), Reply::Denied(_)));
+    assert!(!system.join("usr/bin/on").exists(), "после отказа ничего не меняется");
+    let yes = b.agent(ask("system.doctor.sound", "", ""));
+    let card = h.card();
+    h.say(card.id, true);
+    assert!(matches!(yes.join().unwrap(), Reply::Done { said, .. } if said == "Звук включён"));
+    // Чинить нечего: человека не спрашивают.
+    assert!(matches!(b.agent(ask("system.doctor.sound", "", "")).join().unwrap(), Reply::Denied(why) if why.contains("нечего")));
+    assert!(matches!(b.agent(ask("system.doctor.services", "", "")).join().unwrap(), Reply::Denied(why) if why.contains("работают")));
+    assert!(b.journal().contains("system.doctor.sound"));
+}
+
+/// Пункт 11 разбора Omarchy через настоящие сокеты: вопрос, заданный до блокировки, не нажимается.
+#[test]
+fn lock_withdraws_the_question_and_old_yes_does_nothing() {
+    let b = bench("lock", 5000);
+    let mut h = b.human();
+    let work = b.agent(outside("display.brightness", "10", ""));
+    let old = h.card().id;
+    h.lock(true);
+    assert_eq!(work.join().unwrap(), Reply::Denied("Вопрос снят: экран заблокировали или право отозвали. Спросите ещё раз".into()));
+    assert_eq!(wire::receive::<Show>(&mut h.r).unwrap(), Show::Card(None));
+    // Пока экран заблокирован, новые вопросы не задаются.
+    assert_eq!(b.agent(outside("display.brightness", "10", "")).join().unwrap(), Reply::Denied("Экран заблокирован. Спросите после разблокировки".into()));
+    h.lock(false);
+    h.say(old, true);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(b.light(), "70");
+    let work = b.agent(outside("display.brightness", "10", ""));
+    let fresh = h.card().id;
+    assert_ne!(fresh, old);
+    h.say(fresh, true);
+    assert!(matches!(work.join().unwrap(), Reply::Done { .. }));
+}
+
+/// Пункт 12: «одно да» видно на экране доверия, отзывается касанием и кончается вместе с просьбой.
+#[test]
+fn standing_right_is_shown_revoked_by_touch_and_ends_with_the_task() {
+    let b = bench("held", 5000);
+    fs::create_dir_all(b.dir.join("home/ИИ")).unwrap();
+    let l = UnixListener::bind(b.dir.join("root.sock")).unwrap();
+    let hands = Root { home: b.dir.join("home"), program: "/bin/echo".into(), ..Root::default() };
+    thread::spawn(move || root::serve(hands, &l, peer::me().uid));
+    let of = |task: u64, tool: &str, text: &str| Ask { task, ..ask(tool, "", text) };
+    let mut h = b.human();
+    let first = b.agent(of(1, "system.run", "echo раз"));
+    let id = h.card().id;
+    h.say(id, true);
+    let held = h.held();
+    assert_eq!(held.iter().map(|g| (g.id, g.what.as_str())).collect::<Vec<_>>(), [(0, "Системные шаги без вопросов, пока идёт эта просьба")]);
+    assert!(matches!(first.join().unwrap(), Reply::Done { .. }));
+    h.revoke(0);
+    assert!(h.held().is_empty());
+    // После отзыва тот же шаг той же просьбы снова спрашивает.
+    let again = b.agent(of(1, "system.run", "echo два"));
+    let id = h.card().id;
+    h.say(id, true);
+    assert_eq!(h.held().len(), 1);
+    assert!(matches!(again.join().unwrap(), Reply::Done { .. }));
+    // Чужой номер задачи ничего не снимает, свой снимает.
+    b.agent(of(2, "task.done", "")).join().unwrap();
+    b.agent(of(1, "task.done", "")).join().unwrap();
+    assert!(h.held().is_empty());
+    // Внешнему агенту это не дано.
+    assert!(matches!(b.agent(Ask { task: 1, ..outside("task.done", "", "") }).join().unwrap(), Reply::Denied(_)));
 }

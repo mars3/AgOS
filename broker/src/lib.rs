@@ -208,6 +208,8 @@ pub struct Broker<J: Journal> {
     stopped: bool,
     /// Просьба, на системные дела которой человек уже сказал «да», и до какого времени это действует.
     agreed: Option<(u64, u64)>,
+    /// Экран заблокирован: вопросов не задаём, отвечать на них некому.
+    locked: bool,
     last_id: u64,
 }
 
@@ -217,6 +219,7 @@ const PRESSES: &[&str] = &["window.follow", "window.press", "desk.press"];
 
 /// Дольше одно «да» не живёт, даже если дело не кончилось.
 const TASK: u64 = 3600;
+const LOCKED: &str = "Экран заблокирован. Спросите после разблокировки";
 const NO_CASE: &str = "Для этого нужно дело";
 const CLOSED: &str = "Дело закрыто";
 
@@ -286,6 +289,7 @@ impl<J: Journal> Broker<J> {
             scene: String::new(),
             stopped: false,
             agreed: None,
+            locked: false,
             last_id: 0,
         }
     }
@@ -302,6 +306,7 @@ impl<J: Journal> Broker<J> {
         match self.check(actor, &request, &facts, now) {
             Check::Deny { level, why } => self.deny(actor, &request, level, why),
             Check::Allow { level, grants } => self.allow(actor, &request, &facts, level, &grants, None),
+            Check::Ask { level, .. } if self.locked => self.deny(actor, &request, level, LOCKED.into()),
             Check::Ask { level, why, grants } => {
                 let what = registry::find(&request.tool).map_or(String::new(), |t| t.what.into());
                 // Правила самого ИИ меняются только рукой: чужой голос их не перепишет.
@@ -319,6 +324,8 @@ impl<J: Journal> Broker<J> {
             Err("Модуль не может расширить свои права")
         } else if self.stopped {
             Err("ИИ остановлен")
+        } else if self.locked {
+            Err(LOCKED)
         } else if !self.open.contains(&right.case) {
             Err(CLOSED)
         } else if !clean(&request.reason, 200) {
@@ -422,6 +429,50 @@ impl<J: Journal> Broker<J> {
         let g = self.grants.remove(i);
         self.pending.retain(|_, p| !p.grants.contains(&id));
         self.log_revoked(&g)
+    }
+
+    /// Блокировка экрана (ADR 0049): ждущие вопросы снимаются, «одно да» кончается,
+    /// новые вопросы до разблокировки не задаются. Действует сразу, даже без журнала.
+    pub fn set_locked(&mut self, on: bool) -> Res<()> {
+        self.locked = on;
+        if !on {
+            return Ok(());
+        }
+        self.agreed = None;
+        let mut logged = Ok(());
+        for Pending { q, .. } in std::mem::take(&mut self.pending).into_values() {
+            let l = self.log(actor_name(q.actor), &q.request, q.level, Verdict::Denied, None, None, "Экран заблокирован");
+            logged = logged.and(l.map(|_| ()));
+        }
+        logged
+    }
+
+    /// Всё, что сейчас действует без нового вопроса: номер для отзыва и слова для человека.
+    /// Номер 0 у «одного да» на просьбу, остальные номера это права дел.
+    pub fn held(&self, now: u64) -> Vec<(u64, String)> {
+        let one = self.agreed.filter(|(_, until)| now < *until).map(|_| (0, "Системные шаги без вопросов, пока идёт эта просьба".to_string()));
+        let grants = self.grants.iter().filter(|g| g.right.expires.is_none_or(|t| now < t)).map(|g| {
+            let (Scope::Object(o) | Scope::Folder(o)) = &g.right.scope;
+            let what: Vec<&str> = g.right.tools.iter().filter_map(|t| registry::find(t)).map(|t| t.what).collect();
+            (g.id, format!("Дело «{}»: {} в {o}", g.right.case, what.join(", ").to_lowercase()))
+        });
+        one.into_iter().chain(grants).collect()
+    }
+
+    /// Человек забирает то, что показал `held`.
+    pub fn release(&mut self, id: u64) -> Res<()> {
+        if id != 0 {
+            return self.revoke(id);
+        }
+        self.agreed.take().ok_or(Error::Refused("Такого права нет"))?;
+        self.note("permissions.revoke", "", 1, "«Да» на системные шаги отозвано").map(|_| ())
+    }
+
+    /// Просьба человека выполнена до конца: её «одно да» больше не нужно (ADR 0038).
+    pub fn finish(&mut self, task: u64) {
+        if self.agreed.is_some_and(|(t, _)| t == task) {
+            self.agreed = None;
+        }
     }
 
     /// Открывает новое дело или закрытое снова. Прежние права не возвращаются.

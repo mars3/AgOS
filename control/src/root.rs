@@ -6,6 +6,7 @@
 
 use crate::command::{self, Shell, hidden, limit};
 use crate::disk::Disk;
+use crate::doctor::Doctor;
 use crate::peer::{self, User};
 use crate::tools::{Ask, Job, Reply};
 use crate::trouble::Logs;
@@ -22,7 +23,7 @@ type Res<T> = std::result::Result<T, String>;
 
 /// Всё, что умеет эта служба. Остальные просьбы брокер относит в `agos-tools`.
 pub fn ours(tool: &str) -> bool {
-    tool.starts_with("disk.") || tool.starts_with("shell.") || tool.starts_with("program.") || tool.starts_with("site.") || ["system.run", "log.read", "system.repair", "system.focus"].contains(&tool)
+    tool.starts_with("disk.") || tool.starts_with("shell.") || tool.starts_with("program.") || tool.starts_with("site.") || tool.starts_with("system.doctor.") || ["system.run", "log.read", "system.repair", "system.focus"].contains(&tool)
 }
 
 /// Сколько ждать дела. Скачать большую программу на медленной сети это минуты.
@@ -31,6 +32,8 @@ pub fn patience(tool: &str) -> Duration {
         "program.install" | "program.remove" => 3600,
         "system.run" | "shell.change" => 600,
         "system.repair" => 180,
+        "system.doctor.services" => 150,
+        "system.doctor.check" => 40,
         "shell.run" => 120,
         _ => 30,
     })
@@ -47,13 +50,15 @@ pub struct Root {
     pub focus: PathBuf,
     /// Сайты как приложения (`agos-site`), запускается от человека.
     pub site: PathBuf,
+    /// Где доктор ищет систему: `/`, в тестах временная папка.
+    pub system: PathBuf,
     /// Кто такой человек. `None`: служба уже работает от него, так в тестах и в `--as-human`.
     pub human: Option<User>,
 }
 
 impl Default for Root {
     fn default() -> Root {
-        Root { home: "/home/agos".into(), bwrap: "/usr/bin/bwrap".into(), program: "/usr/sbin/agos-program".into(), fix: "/usr/sbin/agos-fix".into(), focus: "/usr/libexec/agos-focus".into(), site: "/usr/bin/agos-site".into(), human: None }
+        Root { home: "/home/agos".into(), bwrap: "/usr/bin/bwrap".into(), program: "/usr/sbin/agos-program".into(), fix: "/usr/sbin/agos-fix".into(), focus: "/usr/libexec/agos-focus".into(), site: "/usr/bin/agos-site".into(), system: "/".into(), human: None }
     }
 }
 
@@ -70,6 +75,10 @@ fn packages(said: &str) -> Res<Vec<&str>> {
 impl Root {
     pub fn logs(&self) -> Logs {
         Logs { home: self.home.clone(), human: self.human.map(|u| u.uid), ..Logs::default() }
+    }
+
+    fn doctor(&self) -> Doctor {
+        Doctor::at(&self.system, self.logs())
     }
 
     fn disk(&self) -> Disk {
@@ -117,6 +126,21 @@ impl Root {
                     return Err("Непонятно, включить или выключить тишину".into());
                 }
                 ready(job.object.clone(), front.into(), "")
+            }
+            "system.doctor.check" => ready(String::new(), String::new(), ""),
+            "system.doctor.sound" => {
+                if self.doctor().silent().is_empty() {
+                    return Err("Звук не выключен, чинить нечего".into());
+                }
+                ready(String::new(), String::new(), "Снять выключение в микшере, поставить 50 % там, где громкость на нуле, и запомнить это")
+            }
+            "system.doctor.services" => {
+                let names = self.doctor().stopped();
+                if names.is_empty() {
+                    return Err("Все службы AgOS, которые можно запустить, работают".into());
+                }
+                let details = format!("Запустить: {}", names.join(", "));
+                ready(names.join(" "), String::new(), &details)
             }
             "program.find" => {
                 let words = job.object.trim();
@@ -184,6 +208,9 @@ impl Root {
                 self.site_command(&["remove", &job.object])?;
                 done("Приложение удалено".into())
             }
+            "system.doctor.check" => done(self.doctor().check()),
+            "system.doctor.sound" => done(self.doctor().unmute()?),
+            "system.doctor.services" => done(self.doctor().start(&job.object)?),
             "program.find" => {
                 let mut c = Command::new(&self.program);
                 c.arg("find").args(job.object.split_whitespace());

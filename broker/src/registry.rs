@@ -131,6 +131,10 @@ pub const TOOLS: &[Tool] = &[
     // Разбор сбоев (ADR 0042): записи системы читает код, наружу они не уходят. Чинить только с разрешения.
     t("log.read", "Прочитать записи о сбоях", 0, Nothing),
     whole(t("system.repair", "Починить Wi‑Fi или браузер", 2, Nothing)),
+    // Доктор (ADR 0048): смотрит без вопроса, чинит только после «да».
+    t("system.doctor.check", "Проверить всю систему", 0, Nothing),
+    t("system.doctor.sound", "Включить звук", 1, Nothing),
+    whole(t("system.doctor.services", "Запустить остановленные службы", 2, Nothing)),
     t("program.find", "Найти программу для установки", 0, Nothing),
     whole(t("program.install", "Установить программу", 3, Nothing)),
     whole(t("program.remove", "Удалить программу", 3, Nothing)),
