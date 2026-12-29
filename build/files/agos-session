@@ -12,7 +12,9 @@ group=$(getent group agos-desk | cut -d: -f3)
 # После падения композитора прежний agos-screen ещё жив и пришёл бы в новый экран второй полосой.
 # В этой группе только экран: программам человека agos-run её не даёт.
 n=0
-while old=$(grep -l "^Gid:[[:space:]]*${group}[[:space:]]" /proc/[0-9]*/status 2>/dev/null) && [ $n -lt 20 ]; do
+# Код grep не годится в условие: пока он читает /proc, чей-то процесс кончается, и код выходит 2
+# даже с найденными. Тогда не закрывался никто.
+while old=$(grep -l "^Gid:[[:space:]]*${group}[[:space:]]" /proc/[0-9]*/status 2>/dev/null); [ -n "$old" ] && [ $n -lt 20 ]; do
 	for one in $old; do one=${one#/proc/}; kill -9 "${one%/status}" 2>/dev/null; done
 	n=$((n + 1))
 	sleep 0.1
