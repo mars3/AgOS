@@ -87,6 +87,14 @@ PanelWindow {
             Layout.fillHeight: true
             implicitWidth: 48
             look: "tab"
+            selected: Core.setup.open === true
+            onAct: Core.send("setup", "toggle")
+            Icon { anchors.centerIn: parent; name: "settings" }
+        }
+        Press {
+            Layout.fillHeight: true
+            implicitWidth: 48
+            look: "tab"
             onAct: Core.send("bar", "talk")
             Icon { anchors.centerIn: parent; name: "mic"; color: Style.accent }
         }

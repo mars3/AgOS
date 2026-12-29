@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Настройки
+Comment=Экран, язык, звук, время
+Exec=/usr/bin/agos-shell settings
+StartupWMClass=agos-settings
+X-AgOS-Icon=settings
+X-AgOS-Order=90
+Keywords=параметры;настройка;экран;клавиатура;раскладка;часовой пояс;

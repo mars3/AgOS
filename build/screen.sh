@@ -11,10 +11,13 @@ BUILT=${BUILT:-$TOOL/shell/target/release}
 install -D -m 0755 "$BUILT/agos-shell" "$ROOTFS/usr/bin/agos-shell"
 install -D -m 0644 -t "$ROOTFS/usr/share/agos/shell" shell/qml/*.qml
 install -D -m 0755 build/files/agos-session "$ROOTFS/usr/sbin/agos-session"
-install -D -m 0755 -t "$ROOTFS/usr/libexec" build/files/agos-desktop build/files/agos-screen build/files/agos-lock "$BUILT/agos-run"
+install -D -m 0755 -t "$ROOTFS/usr/libexec" build/files/agos-desktop build/files/agos-screen build/files/agos-lock build/files/agos-set-zone "$BUILT/agos-run"
 install -D -m 0644 -t "$ROOTFS/etc/agos/hypr" build/files/hypr/*
 install -D -m 0644 -t "$ROOTFS/etc/agos/labwc" build/files/labwc/*
 install -D -m 0644 -t "$ROOTFS/etc/pam.d" build/files/pam/agos-lock
+# Плитка «Настройки»: открыть их можно и просьбой к ИИ.
+install -D -m 0644 -t "$ROOTFS/usr/share/applications" build/files/agos-settings.desktop
+[ -f "$ROOTFS/usr/share/zoneinfo/Asia/Almaty" ] || { echo "agos: нет часовых поясов" >&2; exit 1; }
 # Общий стиль: его читают экран, браузер и файловый менеджер.
 install -D -m 0644 -t "$ROOTFS/usr/share/agos/style" style/agos.css
 install -D -m 0644 -t "$ROOTFS/usr/share/agos/style/icons" style/icons/*.svg
