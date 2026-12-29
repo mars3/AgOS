@@ -338,8 +338,20 @@ def main():
     print(sh("ps -o pid,user,group,rss,args | grep -E 'Hyprland|quickshell|agos-|foot'")[1])
     print(sh(f"tail -n 30 {RUN}/desktop.log")[1])
 
-    # Запасной режим без видеокарты.
+    # Слабая машина: agos-hwprobe пишет effects=less (ADR 0045).
     sh("pkill -x foot; pkill -x Hyprland")
+    started.wait(20)
+    with open("/run/agos/tier", "w") as f:
+        f.write("effects=less\n")
+    started = session()
+    wait("на слабой машине движение окон выключено",
+         lambda: sh("pidof Hyprland && pidof quickshell")[0] == 0 and "int: 0" in ctl("getoption animations:enabled"), 30)
+    errors = ctl("configerrors").strip()
+    check("настройки слабой машины без ошибок", errors in ("", "no errors"), errors)
+    os.remove("/run/agos/tier")
+
+    # Запасной режим без видеокарты.
+    sh("pkill -x Hyprland")
     started.wait(20)
     open(f"{RUN}/no-gpu", "w").close()
     # Снимать экран разрешаем только здесь.

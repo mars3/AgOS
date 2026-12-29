@@ -26,7 +26,14 @@ if [ -e "$soft" ]; then
 	export WLR_RENDERER=pixman QT_QUICK_BACKEND=software
 	labwc -C /etc/agos/labwc -S /usr/libexec/agos-screen > "$log" 2>&1
 else
-	Hyprland -c /etc/agos/hypr/hyprland.conf > "$log" 2>&1
+	conf=/etc/agos/hypr/hyprland.conf
+	# Слабый компьютер или виртуальная машина: без движения окон (ADR 0045, пишет agos-hwprobe).
+	# Размытие и тени в настройках выключены и так.
+	if grep -qsx effects=less /run/agos/tier; then
+		printf 'source = %s\nanimations {\n    enabled = false\n}\n' "$conf" > "$XDG_RUNTIME_DIR/less.conf"
+		conf=$XDG_RUNTIME_DIR/less.conf
+	fi
+	Hyprland -c "$conf" > "$log" 2>&1
 fi
 code=$?
 [ $(($(cut -d. -f1 /proc/uptime) - began)) -ge 15 ] && exit 0
