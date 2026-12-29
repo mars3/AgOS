@@ -8,7 +8,7 @@
 use crate::llm::{self, Call, Refused};
 use crate::rules::Skill;
 use crate::skills::{self, End};
-use crate::{peer, wire};
+use crate::{commands, peer, wire};
 use agos_cloud::store::Tool;
 use agos_cloud::wire::Agent;
 use agos_control::service::{self, Reply};
@@ -109,19 +109,7 @@ run_command это sh в Alpine Linux: система только для чте
 
 /// Список короче, чем у своего ИИ. Последнее слово за службой прав, там он записан ещё раз.
 pub fn functions() -> Vec<Value> {
-    let f = |name: &str, about: &str, args: Value| {
-        let required: Vec<_> = args.as_object().into_iter().flat_map(|a| a.keys().cloned()).collect();
-        json!({"type": "function", "function": {"name": name, "description": about, "parameters": {"type": "object", "properties": args, "required": required}}})
-    };
-    let percent = || json!({"percent": {"type": "string", "description": "От 0 до 100, например 60. Сдвиг со знаком: +20 или -20"}});
-    vec![
-        f("set_volume", "Изменить громкость звука", percent()),
-        f("set_brightness", "Изменить яркость экрана", percent()),
-        f("create_note", "Создать заметку", json!({"text": {"type": "string", "description": "Полный текст заметки"}})),
-        f("undo_last_action", "Отменить последнее действие ИИ", json!({})),
-        f("system_info", "Показать человеку память, место на диске и заряд батареи", json!({})),
-        f("network_status", "Показать человеку состояние сети", json!({})),
-    ]
+    commands::COMMANDS.iter().map(commands::Command::function).collect()
 }
 
 /// Чего своему ИИ не дают: команда в закрытой папке и подключённые серверы MCP.

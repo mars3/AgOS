@@ -6,7 +6,7 @@
 
 use crate::llm::Call;
 use crate::skills::{self, End};
-use crate::{outside, peer};
+use crate::{commands, peer};
 use agos_control::command::{hidden, program};
 use agos_control::service::{Ask, Reply};
 use agos_control::wire;
@@ -35,8 +35,11 @@ fn name(client: &Value) -> String {
 }
 
 fn tools() -> Vec<Value> {
-    let reads = |f: &Value| matches!(f["name"].as_str(), Some("system_info" | "network_status"));
-    outside::functions().iter().map(|t| &t["function"]).map(|f| json!({"name": f["name"], "description": f["description"], "inputSchema": f["parameters"], "annotations": {"readOnlyHint": reads(f), "openWorldHint": false}})).collect()
+    commands::COMMANDS.iter().map(|c| {
+        let (f, level) = (c.function(), c.registered().level);
+        let f = &f["function"];
+        json!({"name": f["name"], "description": f["description"], "inputSchema": f["parameters"], "annotations": {"readOnlyHint": level == 0, "openWorldHint": false}, "_meta": {"io.agos/level": level}})
+    }).collect()
 }
 
 /// Одно действие. `None`: такого инструмента нет.

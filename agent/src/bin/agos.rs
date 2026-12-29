@@ -2,7 +2,7 @@
 //!
 //! Действия идут той же дорогой, что у программ через MCP: своих прав у команды нет.
 
-use agos_agent::rules;
+use agos_agent::{commands, rules};
 use agos_agent::outside::{Ask, FAILED, LOCAL, LOCAL_END};
 use agos_agent::wire::{State, call};
 use agos_agent::{MCP_SOCKET, OUTSIDE_SOCKET};
@@ -15,32 +15,19 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-const HELP: &str = "\
-agos громкость 40        громкость; +10 и -10 сдвигают
-agos яркость 60          яркость экрана
-agos заметка ТЕКСТ       создать заметку
-agos отмени              отменить последнее действие ИИ
-agos система             память, диск, батарея
-agos сеть                подключение к сети
+const REST: &str = "\
 agos агенты              подключённые внешние ИИ
 agos спроси [-a ИМЯ] ВОПРОС   без имени отвечает главный агент
 agos mcp                 сервер MCP через stdin и stdout, для программ с поддержкой MCP
+";
 
-Те же команды по-английски: volume, brightness, note, undo, info, network, agents, ask.
+const AFTER: &str = "\
 Изменения по этим командам AgOS сначала показывает на экране и ждёт вашего «да».
 Подключённый агент мелкое делает сам, если вы не запретили это в «Агентах».";
 
-/// Слово команды, имя инструмента и его аргумент.
-fn tool(word: &str) -> Option<(&'static str, Option<&'static str>)> {
-    Some(match word {
-        "громкость" | "volume" => ("set_volume", Some("percent")),
-        "яркость" | "brightness" => ("set_brightness", Some("percent")),
-        "заметка" | "note" => ("create_note", Some("text")),
-        "отмени" | "undo" => ("undo_last_action", None),
-        "система" | "info" => ("system_info", None),
-        "сеть" | "network" => ("network_status", None),
-        _ => return None,
-    })
+fn usage() -> String {
+    let english: Vec<&str> = commands::COMMANDS.iter().map(|c| c.words[1]).chain(["agents", "ask"]).collect();
+    format!("{}{REST}\nТе же команды по-английски: {}.\n{AFTER}", commands::help(), english.join(", "))
 }
 
 fn act(name: &str, args: Value) -> io::Result<(bool, String)> {
@@ -112,7 +99,7 @@ fn bridge() -> io::Result<()> {
 }
 
 fn run(words: &[String]) -> io::Result<(bool, String)> {
-    let Some((word, rest)) = words.split_first() else { return Ok((true, HELP.into())) };
+    let Some((word, rest)) = words.split_first() else { return Ok((true, usage())) };
     match word.as_str() {
         "mcp" => bridge().map(|()| (true, String::new())),
         "агенты" | "agents" => Ok((true, match agents()? {
@@ -120,11 +107,11 @@ fn run(words: &[String]) -> io::Result<(bool, String)> {
             all => all.iter().map(|a| format!("{}  {}", a.name, a.model)).collect::<Vec<_>>().join("\n"),
         })),
         "спроси" | "ask" => ask(rest),
-        "help" | "-h" | "--help" | "помощь" => Ok((true, HELP.into())),
-        word => match tool(word) {
+        "help" | "-h" | "--help" | "помощь" => Ok((true, usage())),
+        word => match commands::by_word(word).map(|c| (c.name, c.arg.as_ref())) {
             Some((name, None)) if rest.is_empty() => act(name, json!({})),
-            Some((name, Some(arg))) if !rest.is_empty() => act(name, json!({arg: rest.join(" ")})),
-            _ => Ok((false, HELP.into())),
+            Some((name, Some(arg))) if !rest.is_empty() => act(name, json!({arg.name: rest.join(" ")})),
+            _ => Ok((false, usage())),
         },
     }
 }
