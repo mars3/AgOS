@@ -12,6 +12,7 @@ wpa_supplicant
 wireless-regdb
 seatd
 hyprland
+hyprland-plugins-hyprbars
 labwc
 linux-pam
 grim

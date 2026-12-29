@@ -588,7 +588,7 @@ mod tests {
     use std::sync::mpsc::channel;
 
     fn window(app: &str, active: bool) -> windows::Window {
-        windows::Window { id: wayland_client::backend::ObjectId::null(), app: app.into(), title: String::new(), active, full: false }
+        windows::Window { id: wayland_client::backend::ObjectId::null(), app: app.into(), title: String::new(), active, full: false, max: false }
     }
 
     #[test]

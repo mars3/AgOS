@@ -86,6 +86,17 @@ def click(x, y):
     time.sleep(0.6)
 
 
+def drag(x, y, dx, dy):
+    """Нажать в точке, протащить и отпустить."""
+    ctl(f"dispatch movecursor {x} {y}")
+    mouse.send((EV_REL, 0, 1))
+    mouse.send((EV_KEY, 272, 1))
+    for _ in range(20):
+        mouse.send((EV_REL, 0, dx // 20), (EV_REL, 1, dy // 20))
+    mouse.send((EV_KEY, 272, 0))
+    time.sleep(0.8)
+
+
 def sh(command, seconds=20):
     try:
         done = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=seconds)
@@ -117,6 +128,67 @@ def state():
     space = json.loads(ctl("-j activeworkspace") or "{}")
     front = json.loads(ctl("-j activewindow") or "{}")
     return clients, space, front
+
+
+def window():
+    """Единственное окно."""
+    return (state()[0] or [{"at": [0, 0], "size": [0, 0], "workspace": {"id": 0, "name": ""}, "fullscreen": 0, "floating": False, "monitor": 0}])[0]
+
+
+# Кнопки заголовка hyprbars: отступ от правого края окна до середины кнопки.
+BUTTONS = {"close": 35, "max": 65, "hide": 95, "menu": 125}
+
+
+def button(name):
+    w = window()
+    click(w["at"][0] + w["size"][0] - BUTTONS[name], w["at"][1] - 17)
+
+
+def windows():
+    """Окна как на обычном компьютере: заголовок с кнопками, мышь, столы и мониторы."""
+    check("дополнение с заголовками загрузилось", "hyprbars" in ctl("plugin list").lower(), ctl("plugin list") + ctl("configerrors"))
+    w = window()
+    check("окно открылось свободным, не во весь стол", w["floating"] and 800 < w["size"][0] < 1600, w)
+    button("max")
+    wait("кнопка □ разворачивает окно", lambda: window()["fullscreen"] == 1, 5)
+    time.sleep(1)
+    shot("21-window-max")
+    button("max")
+    wait("вторая □ возвращает размер", lambda: window()["fullscreen"] == 0, 5)
+    time.sleep(1)
+    at = window()["at"]
+    drag(at[0] + 200, at[1] - 17, -160, 80)
+    wait("окно переезжает за заголовок", lambda: window()["at"][0] < at[0] - 60 and window()["at"][1] > at[1] + 30, 5)
+    time.sleep(0.5)
+    shot("22-window-moved")
+    before = window()
+    drag(before["at"][0] + before["size"][0] + 3, before["at"][1] + before["size"][1] // 2, -200, 0)
+    wait("окно сужается за край", lambda: window()["size"][0] < before["size"][0] - 80, 5)
+    button("hide")
+    wait("кнопка − сворачивает окно", lambda: window()["workspace"]["name"] == "special:min", 5)
+    time.sleep(1)
+    shot("23-window-hidden")
+    program(f"agos-shell raise {window()['class']}")
+    wait("вкладка на полосе возвращает свёрнутое", lambda: window()["workspace"]["name"] != "special:min" and state()[2].get("class") == window()["class"], 5)
+    button("menu")
+    time.sleep(1.5)
+    shot("24-window-menu")
+    program("agos-shell window menu")
+    home = window()["workspace"]["id"]
+    program("agos-shell window 3")
+    wait("окно переехало на стол 3", lambda: window()["workspace"]["id"] == 3, 5)
+    program(f"agos-shell window {home}")
+    wait("и вернулось", lambda: window()["workspace"]["id"] == home, 5)
+    # Второй монитор: Hyprland сам создаёт ещё один, без железа.
+    first = window()["monitor"]
+    print(ctl("output create headless AGOS-2"))
+    time.sleep(3)
+    program("agos-shell window screen")
+    wait("окно переехало на второй монитор", lambda: window()["monitor"] != first, 5)
+    program("agos-shell window screen")
+    wait("и обратно на первый", lambda: window()["monitor"] == first, 5)
+    print(ctl("output remove AGOS-2"))
+    time.sleep(2)
 
 
 def check(what, good, more=""):
@@ -270,6 +342,7 @@ def main():
     press("alt+tab")
     press("alt+f4")
     wait("Alt+F4 закрыл одно окно", lambda: len(state()[0]) == 1)
+    windows()
 
     # Правый Ctrl.
     before = asked()

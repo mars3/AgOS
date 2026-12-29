@@ -2,13 +2,13 @@
 <labwc_config>
   <core><decoration>server</decoration></core>
   <theme>
-    <titlebar><layout>:close</layout></titlebar>
+    <titlebar><layout>:iconify,max,close</layout></titlebar>
     <cornerRadius>14</cornerRadius>
     <font><name>Exo 2</name><size>11</size></font>
   </theme>
-  <!-- Приложения во весь экран под полосой и без рамок, диалоги с заголовком. -->
+  <!-- Приложения открываются развёрнутыми под полосой, с заголовком: свернуть, развернуть, закрыть, перетащить. -->
   <windowRules>
-    <windowRule type="normal" serverDecoration="no"><action name="Maximize"/></windowRule>
+    <windowRule type="normal"><action name="Maximize"/></windowRule>
   </windowRules>
   <!-- Меню и сочетания labwc выключены, оставлены только эти. Свой сокет labwc держит в закрытом
        каталоге (ADR 0039), поэтому обычный каталог сеанса назван прямо. -->
@@ -23,13 +23,31 @@
     <keybind key="W-S-C-a"><action name="Execute" command="env XDG_RUNTIME_DIR=/run/user/1000 agos-shell main"/></keybind>
     <keybind key="A-Tab"><action name="NextWindow"/></keybind>
     <keybind key="A-S-Tab"><action name="PreviousWindow"/></keybind>
+    <keybind key="W-S-Left"><action name="MoveToOutput" direction="left"/></keybind>
+    <keybind key="W-S-Right"><action name="MoveToOutput" direction="right"/></keybind>
     <keybind key="A-F4"><action name="Execute" command="env XDG_RUNTIME_DIR=/run/user/1000 agos-shell close"/></keybind>
   </keyboard>
   <windowSwitcher outlines="no">
     <osd style="classic"/>
     <fields><field content="title" width="100%"/></fields>
   </windowSwitcher>
-  <mouse><context name="Root"><mousebind button="Right" action="Press"><action name="None"/></mousebind></context></mouse>
+  <!-- Только то, что нужно окну: тянуть за заголовок и края, кнопки заголовка. Меню labwc не открываются. -->
+  <mouse>
+    <context name="Frame"><mousebind button="A-Left" action="Drag"><action name="Move"/></mousebind></context>
+    <context name="Client"><mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind></context>
+    <context name="Title">
+      <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+      <mousebind button="Left" action="Drag"><action name="Move"/></mousebind>
+      <mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize"/></mousebind>
+    </context>
+    <context name="Left Right Top Bottom TLCorner TRCorner BLCorner BRCorner">
+      <mousebind button="Left" action="Drag"><action name="Resize"/></mousebind>
+    </context>
+    <context name="Iconify"><mousebind button="Left" action="Click"><action name="Iconify"/></mousebind></context>
+    <context name="Maximize"><mousebind button="Left" action="Click"><action name="ToggleMaximize"/></mousebind></context>
+    <context name="Close"><mousebind button="Left" action="Click"><action name="Close"/></mousebind></context>
+    <context name="Root"><mousebind button="Right" action="Press"><action name="None"/></mousebind></context>
+  </mouse>
   <!-- Работает, только когда Hyprland не пошёл с видеокартой. Полоса, вопрос о правах и список окон. Нажимать клавиши за человека, снимать экран
        и подсматривать буфер обмена программам нельзя. -->
   <privilegedInterfaces>
