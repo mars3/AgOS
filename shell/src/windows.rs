@@ -135,6 +135,11 @@ pub fn home() -> bool {
     desk.connection.flush().is_ok()
 }
 
+/// Hyprland отказывает, если переключаться некуда: пустой стол уже открыт. Для «домой» это успех.
+fn done(answer: &str) -> bool {
+    matches!(answer.trim(), "ok" | "Previous workspace doesn't exist")
+}
+
 /// Просьба к Hyprland. `None`: композитор другой.
 fn hyprland(ask: &str) -> Option<bool> {
     let place = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr").join(std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?);
@@ -144,7 +149,7 @@ fn hyprland(ask: &str) -> Option<bool> {
         s.write_all(ask.as_bytes())?;
         s.read_to_string(&mut answer)
     });
-    Some(asked.is_ok() && answer.trim() == "ok")
+    Some(asked.is_ok() && done(&answer))
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Watch {

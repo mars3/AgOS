@@ -221,6 +221,11 @@ def main():
     time.sleep(2)
     shot("1-home")
 
+    # Второй раз пустой стол уже открыт: Hyprland отвечает отказом, а для человека это «домой» (ADR 0039).
+    for turn in ("первый", "второй"):
+        code, out = program("agos-shell home")
+        check(f"agos-shell home, {turn} раз", code == 0, out)
+
     # Границы программ.
     code, out = program("wayland-info")
     seen = [line.split("'")[1] for line in out.splitlines() if line.startswith("interface:")]
