@@ -1,0 +1,26 @@
+#!/bin/sh
+# Композитор с единственным окном. Не пошло с видеокартой: рисуем процессором.
+export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos LIBSEAT_BACKEND=seatd
+export XKB_DEFAULT_LAYOUT=us,ru XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle
+cd "$HOME" || exit 1
+log=$XDG_RUNTIME_DIR/desktop.log
+soft=$XDG_RUNTIME_DIR/no-gpu
+
+n=0
+while [ ! -S /run/seatd.sock ] && [ $n -lt 20 ]; do n=$((n + 1)); sleep 0.5; done
+
+[ -e "$soft" ] && export WLR_RENDERER=pixman
+began=$(cut -d. -f1 /proc/uptime)
+labwc -C /etc/agos/labwc -S /usr/bin/agos-shell > "$log" 2>&1
+code=$?
+[ $(($(cut -d. -f1 /proc/uptime) - began)) -ge 15 ] && exit 0
+if [ ! -e "$soft" ]; then
+	touch "$soft"
+	exit 0
+fi
+clear
+echo "AgOS работает, но экран не запустился (код $code)."
+echo "Сфотографируйте этот текст. Выключить: Ctrl+Alt+F2, войти как root без пароля, poweroff."
+echo
+tail -n 25 "$log"
+sleep 30

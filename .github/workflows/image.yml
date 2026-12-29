@@ -1,0 +1,69 @@
+name: Образ
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: make m0-check
+      - run: sudo make build-check
+      - run: make shell-check
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Блокировка отстала от build/world: показать новую и остановиться.
+      - run: |
+          if ! make lock-check; then
+            sudo make lock
+            cat packages.lock
+            exit 1
+          fi
+      - run: tests/speech.sh
+      - run: sudo make m1-check
+      - run: sudo make usb-check
+      - if: always()
+        run: |
+          sudo cat build/out/serial.log || true
+          pip install -q pillow
+          for name in listening screen; do
+            sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
+          done
+      - run: |
+          sudo chown -R "$USER" build/out
+          mv build/out/agos.img .
+          sha256sum agos.img | tee agos.sha256
+      # Rufus открывает такой zip сам, распаковывать не нужно.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agos-image-0.2
+          path: agos.img
+          retention-days: 14
+          compression-level: 6
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agos-image-0.2-info
+          path: |
+            agos.sha256
+            listening.png
+            screen.png
+          retention-days: 14

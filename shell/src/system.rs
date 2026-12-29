@@ -1,0 +1,305 @@
+//! Что система знает о себе. Только чтение /proc и /sys.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+fn read(path: impl AsRef<Path>) -> String {
+    fs::read_to_string(path).unwrap_or_default().trim().to_string()
+}
+
+/// Счётчики процессора: всего и из них простой.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ticks {
+    total: u64,
+    idle: u64,
+}
+
+impl Ticks {
+    fn parse(stat: &str) -> Ticks {
+        let n: Vec<u64> = stat.lines().next().unwrap_or("").split_whitespace().skip(1).take(8).filter_map(|x| x.parse().ok()).collect();
+        Ticks { total: n.iter().sum(), idle: n.iter().skip(3).take(2).sum() }
+    }
+
+    pub fn load_since(self, before: Ticks) -> f32 {
+        let total = self.total.saturating_sub(before.total);
+        let idle = self.idle.saturating_sub(before.idle).min(total);
+        if total == 0 { 0.0 } else { (total - idle) as f32 / total as f32 }
+    }
+}
+
+/// Занято и всего, в байтах.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Usage {
+    pub used: u64,
+    pub total: u64,
+}
+
+impl Usage {
+    pub fn share(self) -> f32 {
+        if self.total == 0 { 0.0 } else { self.used as f32 / self.total as f32 }
+    }
+}
+
+fn memory(meminfo: &str) -> Usage {
+    let kib = |key: &str| {
+        meminfo.lines().find_map(|l| l.strip_prefix(key)?.trim().split(' ').next()?.parse::<u64>().ok()).unwrap_or(0) * 1024
+    };
+    let total = kib("MemTotal:");
+    Usage { used: total.saturating_sub(kib("MemAvailable:")), total }
+}
+
+fn root_disk(df: &str) -> Usage {
+    let f: Vec<u64> = df.lines().nth(1).unwrap_or("").split_whitespace().skip(1).take(2).filter_map(|x| x.parse().ok()).collect();
+    match f[..] {
+        [total, used] => Usage { used: used * 1024, total: total * 1024 },
+        _ => Usage::default(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Disk {
+    pub name: String,
+    pub bytes: u64,
+    pub read_only: bool,
+}
+
+/// Диски компьютера, кроме того, с которого работает AgOS.
+fn other_disks(sys: &Path, root_dev: &str) -> Vec<Disk> {
+    let mut disks = Vec::new();
+    for e in fs::read_dir(sys.join("block")).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if ["loop", "ram", "zram", "dm-", "sr", "fd"].iter().any(|p| name.starts_with(p)) {
+            continue;
+        }
+        let bytes = read(e.path().join("size")).parse::<u64>().unwrap_or(0) * 512;
+        let own = fs::read_dir(e.path()).into_iter().flatten().flatten().any(|p| read(p.path().join("dev")) == root_dev);
+        if own || bytes == 0 {
+            continue;
+        }
+        let model = read(e.path().join("device/model"));
+        let read_only = read(e.path().join("ro")) == "1";
+        disks.push(Disk { name: if model.is_empty() { name } else { model }, bytes, read_only });
+    }
+    disks.sort_by(|a, b| a.name.cmp(&b.name));
+    disks
+}
+
+fn root_dev(mountinfo: &str) -> String {
+    mountinfo.lines().map(|l| l.split(' ').collect::<Vec<_>>()).find(|f| f.get(4) == Some(&"/")).map(|f| f[2].to_string()).unwrap_or_default()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
+}
+
+fn battery(sys: &Path) -> Option<Battery> {
+    fs::read_dir(sys.join("class/power_supply")).ok()?.flatten().find_map(|e| {
+        let p = e.path();
+        // Мыши и наушники тоже показывают заряд, у них scope = Device.
+        if read(p.join("type")) != "Battery" || read(p.join("scope")) == "Device" {
+            return None;
+        }
+        Some(Battery { percent: read(p.join("capacity")).parse().ok()?, charging: matches!(read(p.join("status")).as_str(), "Charging" | "Full" | "Not charging") })
+    })
+}
+
+/// Не меняется, пока компьютер включён.
+#[derive(Clone, Debug, Default)]
+pub struct Machine {
+    pub model: String,
+    pub cpu: String,
+    pub graphics: String,
+    pub wifi: String,
+    pub sound: String,
+    pub kernel: String,
+    pub version: String,
+}
+
+/// Производитель и драйвер устройств PCI одного класса.
+fn pci(sys: &Path, class: &str) -> String {
+    let mut found = Vec::new();
+    for e in fs::read_dir(sys.join("bus/pci/devices")).into_iter().flatten().flatten() {
+        if !read(e.path().join("class")).starts_with(class) {
+            continue;
+        }
+        let vendor = match read(e.path().join("vendor")).as_str() {
+            "0x8086" => "Intel".to_string(),
+            "0x1002" | "0x1022" => "AMD".into(),
+            "0x10de" => "NVIDIA".into(),
+            "0x14c3" => "MediaTek".into(),
+            "0x10ec" => "Realtek".into(),
+            "0x168c" | "0x17cb" => "Qualcomm".into(),
+            "0x14e4" => "Broadcom".into(),
+            "0x1af4" | "0x1b36" | "0x1234" => "Виртуальная машина".into(),
+            other => format!("Устройство {}", other.trim_start_matches("0x")),
+        };
+        let driver = fs::read_link(e.path().join("driver")).ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
+        let line = match driver {
+            Some(d) => format!("{vendor}, работает ({d})"),
+            None => format!("{vendor}, нет драйвера"),
+        };
+        if !found.contains(&line) {
+            found.push(line);
+        }
+    }
+    found.join("; ")
+}
+
+impl Machine {
+    pub fn load() -> Machine {
+        let sys = Path::new("/sys");
+        let or = |s: String, no: &str| if s.is_empty() { no.to_string() } else { s };
+        let dmi = |f: &str| read(sys.join("class/dmi/id").join(f));
+        let vendor = dmi("sys_vendor");
+        let product = dmi("product_name");
+        let cpu = read("/proc/cpuinfo").lines().find_map(|l| Some(l.strip_prefix("model name")?.split_once(':')?.1.trim().to_string())).unwrap_or_default();
+        Machine {
+            model: or(if product.starts_with(&vendor) { product } else { format!("{vendor} {product}").trim().to_string() }, "Не определена"),
+            cpu: or(cpu, "Не определён"),
+            graphics: or(pci(sys, "0x03"), "Не найдена"),
+            wifi: or(pci(sys, "0x0280"), "Не найден (USB-адаптеры здесь не видны)"),
+            sound: or(pci(sys, "0x0403"), "Не найден"),
+            kernel: read("/proc/sys/kernel/osrelease"),
+            version: read("/etc/agos-release").lines().find_map(|l| Some(l.strip_prefix("VERSION=")?.to_string())).unwrap_or_else(|| "вне образа".into()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct State {
+    pub ticks: Ticks,
+    pub memory: Usage,
+    pub disk: Usage,
+    pub uptime_min: u64,
+    pub battery: Option<Battery>,
+    pub others: Vec<Disk>,
+    /// (часы, минуты, день недели с понедельника, число, месяц с января)
+    pub clock: Option<Clock>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clock {
+    pub hour: u8,
+    pub minute: u8,
+    pub weekday: u8,
+    pub day: u8,
+    pub month: u8,
+}
+
+const DAYS: [&str; 7] = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"];
+const MONTHS: [&str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+
+impl Clock {
+    fn parse(date: &str) -> Option<Clock> {
+        let n: Vec<u8> = date.split_whitespace().map_while(|x| x.parse().ok()).collect();
+        let [hour, minute, weekday, day, month] = n[..] else { return None };
+        ((1..=7).contains(&weekday) && (1..=12).contains(&month)).then_some(Clock { hour, minute, weekday, day, month })
+    }
+
+    pub fn time(self) -> String {
+        format!("{:02}:{:02}", self.hour, self.minute)
+    }
+
+    pub fn date(self) -> String {
+        format!("{}, {} {}", DAYS[self.weekday as usize - 1], self.day, MONTHS[self.month as usize - 1])
+    }
+}
+
+fn output(cmd: &str, args: &[&str]) -> String {
+    Command::new(cmd).args(args).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
+
+impl State {
+    pub fn load() -> State {
+        let sys = Path::new("/sys");
+        State {
+            ticks: Ticks::parse(&read("/proc/stat")),
+            memory: memory(&read("/proc/meminfo")),
+            disk: root_disk(&output("df", &["-kP", "/"])),
+            uptime_min: read("/proc/uptime").split('.').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) / 60,
+            battery: battery(sys),
+            others: other_disks(sys, &root_dev(&read("/proc/self/mountinfo"))),
+            clock: Clock::parse(&output("date", &["+%H %M %u %d %m"])),
+        }
+    }
+}
+
+/// «7,6 ГБ», «512 ГБ», «1,8 ТБ». Как в Windows, 1 ГБ = 1024³.
+pub fn bytes(n: u64) -> String {
+    let gb = n as f64 / (1u64 << 30) as f64;
+    let (v, unit) = if gb >= 1000.0 { (gb / 1024.0, "ТБ") } else { (gb, "ГБ") };
+    let s = if v < 100.0 { format!("{v:.1}").trim_end_matches(".0").replace('.', ",") } else { format!("{v:.0}") };
+    format!("{s} {unit}")
+}
+
+pub fn uptime(min: u64) -> String {
+    match (min / 60, min % 60) {
+        (0, 0) => "меньше минуты".into(),
+        (0, m) => format!("{m} мин"),
+        (h, m) => format!("{h} ч {m} мин"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_counts_iowait_as_idle() {
+        let a = Ticks::parse("cpu  10 0 10 70 10 0 0 0 0 0\ncpu0 1");
+        let b = Ticks::parse("cpu  40 0 30 110 20 0 0 0 0 0");
+        assert_eq!(b.load_since(a), 0.5);
+        assert_eq!(a.load_since(a), 0.0);
+        assert_eq!(a.load_since(b), 0.0);
+    }
+
+    #[test]
+    fn memory_and_disk() {
+        let m = memory("MemTotal:       8000000 kB\nMemFree: 1 kB\nMemAvailable:   6000000 kB\n");
+        assert_eq!(m.share(), 0.25);
+        let d = root_disk("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda2 1000 250 750 25% /\n");
+        assert_eq!(d, Usage { used: 250 * 1024, total: 1000 * 1024 });
+        assert_eq!(root_disk("").share(), 0.0);
+    }
+
+    #[test]
+    fn clock_in_russian() {
+        let c = Clock::parse("09 05 5 01 01\n").unwrap();
+        assert_eq!((c.time().as_str(), c.date().as_str()), ("09:05", "Пятница, 1 января"));
+        assert_eq!(Clock::parse("09 05"), None);
+        assert_eq!(Clock::parse("09 05 0 01 13"), None);
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(bytes(8 << 30), "8 ГБ");
+        assert_eq!(bytes((7.6 * (1u64 << 30) as f64) as u64), "7,6 ГБ");
+        assert_eq!(bytes(2_000_398_934_016), "1,8 ТБ");
+        assert_eq!(uptime(0), "меньше минуты");
+        assert_eq!(uptime(125), "2 ч 5 мин");
+    }
+
+    #[test]
+    fn own_disk_is_not_listed() {
+        let dir = std::env::temp_dir().join(format!("agos-shell-{}", std::process::id()));
+        let put = |p: &str, s: &str| {
+            let p = dir.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, s).unwrap();
+        };
+        put("block/sda/size", "8388608");
+        put("block/sda/sda2/dev", "8:2\n");
+        put("block/nvme0n1/size", "1000215216");
+        put("block/nvme0n1/ro", "1");
+        put("block/nvme0n1/device/model", "Samsung SSD 980  \n");
+        put("block/sdb/size", "0");
+        put("block/loop0/size", "10");
+        let dev = root_dev("22 1 0:5 / /proc rw - proc proc rw\n1 1 8:2 / / rw - ext4 /dev/sda2 rw");
+        let got = other_disks(&dir, &dev);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [Disk { name: "Samsung SSD 980".into(), bytes: 512110190592, read_only: true }]);
+    }
+}

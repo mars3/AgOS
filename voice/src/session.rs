@@ -1,0 +1,143 @@
+//! Разговор оболочки с `agos-voice`. Строки UTF-8 через сокет в каталоге сеанса.
+//!
+//! Оболочка пишет: `start [ru|en|auto]`, когда клавишу нажали; `stop`, когда отпустили; `cancel`.
+//! В ответ приходит `listening`, затем одно из: `text …`, `empty`, `cancelled`, `error …`.
+//! Коды ошибок: `busy`, `no-mic`, `no-model`, `no-service`, `failed`, `protocol`.
+//!
+//! Обрыв соединения — это отмена: упавшая оболочка не оставит микрофон открытым.
+
+use crate::mic::Mic;
+use crate::speech::has_sound;
+use crate::wire::{self, Lang, Reply};
+use crate::{MAX_SECONDS, peer};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub mic: Vec<String>,
+    pub stt: PathBuf,
+}
+
+enum End {
+    Stop,
+    Cancel,
+    Gone,
+}
+
+pub fn serve(listener: UnixListener, config: Config) -> io::Result<()> {
+    let me = peer::me().uid;
+    // Микрофон один, поэтому и запись одна.
+    let busy: &'static Mutex<()> = Box::leak(Box::new(Mutex::new(())));
+    for stream in listener.incoming() {
+        let stream = stream?;
+        if peer::uid_of(&stream).ok() != Some(me) {
+            continue;
+        }
+        let config = config.clone();
+        std::thread::spawn(move || {
+            let _ = talk(stream, &config, busy);
+        });
+    }
+    Ok(())
+}
+
+fn talk(stream: UnixStream, config: &Config, busy: &Mutex<()>) -> io::Result<()> {
+    let mut out = stream.try_clone()?;
+    let mut lines = BufReader::new(stream);
+    loop {
+        out.set_read_timeout(None)?;
+        let mut line = String::new();
+        if lines.read_line(&mut line)? == 0 {
+            return Ok(());
+        }
+        let mut words = line.split_whitespace();
+        let lang = match (words.next(), words.next()) {
+            (Some("start"), None) => Lang::default(),
+            (Some("start"), Some(l)) => match Lang::parse(l) {
+                Some(l) => l,
+                None => {
+                    writeln!(out, "error protocol")?;
+                    continue;
+                }
+            },
+            // Опоздавшие `stop` и `cancel` после конца записи безобидны.
+            (Some("stop" | "cancel"), None) => continue,
+            _ => {
+                writeln!(out, "error protocol")?;
+                continue;
+            }
+        };
+        let Ok(_guard) = busy.try_lock() else {
+            writeln!(out, "error busy")?;
+            continue;
+        };
+        let Ok(mic) = Mic::open(&config.mic) else {
+            writeln!(out, "error no-mic")?;
+            continue;
+        };
+        // Если оболочки уже нет, `?` закроет микрофон вместе с `mic`.
+        writeln!(out, "listening")?;
+        match wait_end(&mut lines, &out)? {
+            End::Gone => return Ok(()),
+            End::Cancel => {
+                drop(mic);
+                writeln!(out, "cancelled")?;
+            }
+            End::Stop => {
+                let pcm = mic.finish();
+                writeln!(out, "{}", recognise(&config.stt, lang, &pcm))?;
+            }
+        }
+    }
+}
+
+/// Ждёт, пока отпустят клавишу, но не дольше предела записи.
+fn wait_end(lines: &mut BufReader<UnixStream>, stream: &UnixStream) -> io::Result<End> {
+    let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS as u64);
+    let mut line = String::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(End::Stop);
+        }
+        stream.set_read_timeout(Some(left))?;
+        match lines.read_line(&mut line) {
+            Ok(0) => return Ok(End::Gone),
+            Ok(_) => match line.trim() {
+                "stop" => return Ok(End::Stop),
+                "cancel" => return Ok(End::Cancel),
+                _ => line.clear(),
+            },
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn recognise(stt: &Path, lang: Lang, pcm: &[i16]) -> String {
+    if pcm.is_empty() {
+        return "error no-mic".into();
+    }
+    if !has_sound(pcm) {
+        return "empty".into();
+    }
+    let ask = || -> io::Result<Reply> {
+        let mut s = UnixStream::connect(stt)?;
+        s.set_read_timeout(Some(Duration::from_secs(90)))?;
+        s.set_write_timeout(Some(Duration::from_secs(10)))?;
+        wire::send_request(&mut s, lang, pcm)?;
+        wire::read_reply(&mut s)
+    };
+    match ask() {
+        // Перевод строки разделяет сообщения, внутри текста его быть не должно.
+        Ok(Reply::Text(t)) => format!("text {}", t.split_whitespace().collect::<Vec<_>>().join(" ")),
+        Ok(Reply::Empty) => "empty".into(),
+        Ok(Reply::NoModel) => "error no-model".into(),
+        Ok(Reply::Failed) => "error failed".into(),
+        Err(_) => "error no-service".into(),
+    }
+}

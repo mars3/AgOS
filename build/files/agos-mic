@@ -1,0 +1,32 @@
+#!/bin/sh
+# Пишет звук с микрофона в stdout, пока процесс не закроют.
+# Карта 0 в ALSA не обязана уметь записывать, поэтому ищем сами:
+# сначала USB, затем цифровой микрофон ноутбука, затем первый попавшийся.
+pcm=${AGOS_PCM:-/proc/asound}
+best=
+rank=0
+while IFS= read -r line; do
+	case "$line" in *': capture '*) ;; *) continue ;; esac
+	id=${line%%:*}
+	card=${id%-*}; card=${card#0}
+	dev=${id#*-}; dev=${dev#0}
+	new=1
+	case "$line" in *DMIC*) new=2 ;; esac
+	[ -e "$pcm/card$card/usbid" ] && new=3
+	[ "$new" -gt "$rank" ] && rank=$new best=$card,$dev
+done < "$pcm/pcm"
+[ -n "$best" ] || exit 1
+[ -z "$AGOS_PCM" ] || { echo "$best"; exit 0; }
+
+# После включения вход часто выключен в микшере. Настраиваем карту один раз.
+card=${best%,*}
+ready=$XDG_RUNTIME_DIR/mic-$card
+if [ ! -e "$ready" ]; then
+	: > "$ready"
+	{
+		alsactl init "$card"
+		amixer -q -c "$card" sset Capture 80% cap
+		amixer -q -c "$card" sset 'Internal Mic Boost' 1
+	} > /dev/null 2>&1
+fi
+exec arecord -q -D "plughw:$best" -t raw -f S16_LE -r 16000 -c 1

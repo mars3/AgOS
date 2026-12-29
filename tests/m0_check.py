@@ -75,7 +75,7 @@ def main() -> None:
     for path in ROOT.rglob("*"):
         if not path.is_file():
             continue
-        if ".build" in path.parts or (path.parts and "out" in path.parts):
+        if ".build" in path.parts or ".packages" in path.parts or (path.parts and "out" in path.parts):
             continue
         if path.name in SKIP_NAMES:
             continue
