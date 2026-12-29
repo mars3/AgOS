@@ -117,7 +117,7 @@ impl Local {
 
     fn model<'a>(&self, now: &'a View, m: &'a Model) -> Element<'a, Message> {
         let (on, in_memory) = (now.choice == m.id, now.memory.contains(&m.id));
-        let words = column![text(&m.name).size(BODY).font(ui::MEDIUM).color(TEXT), small(format!("{}. Файл {}{}", m.about, gb(m.size_bytes), if in_memory { ", только в памяти до выключения" } else { "" }))].spacing(2);
+        let words = column![text(&m.name).size(BODY).font(ui::MEDIUM).color(TEXT), small(format!("{}. Файл {}{}", m.about, gb(m.size_bytes), if in_memory { ", только в памяти до выключения" } else { "" })), small(room(now, m))].spacing(2);
         let id = || m.id.clone();
         let loading = now.loading.as_ref().filter(|l| l.id == m.id);
         let (ready, fits) = (now.ready.contains(&m.id), now.computer.fits(m));
@@ -152,6 +152,15 @@ impl Local {
             card = card.push(bar).push(small(words));
         }
         framed(card.into(), on)
+    }
+}
+
+/// Сколько памяти займёт модель: по замеру на этом компьютере, а пока его нет, примерно.
+fn room(now: &View, m: &Model) -> String {
+    let ram = |mb: u64| gb(mb << 20);
+    match now.measured.iter().find(|x| x.id == m.id && x.memory_mb > 0) {
+        Some(x) => format!("Замерено здесь: {} памяти, {:.0} токенов в секунду{}", ram(x.memory_mb), x.speed, if x.speed < local::SLOW { ". Слишком медленно для разговора" } else { "" }),
+        None => format!("Займёт примерно {} из {} памяти компьютера", ram(local::guess_mb(m)), ram(now.computer.ram_mb)),
     }
 }
 

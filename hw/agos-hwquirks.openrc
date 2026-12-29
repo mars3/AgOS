@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# Исправления под конкретный компьютер (ADR 0046): до того, как udev загрузит драйверы.
+
+name="Исправления железа"
+
+depend() {
+	before udev udev-trigger
+}
+
+start() {
+	ebegin "Смотрю, нужны ли исправления железу"
+	/usr/libexec/agos-hwquirks
+	eend $?
+}

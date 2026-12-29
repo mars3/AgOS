@@ -11,7 +11,7 @@ use crate::settings::{Settings, Store};
 use crate::skills::End;
 use crate::wire::{self, Request, State};
 use crate::faults::{self, Want};
-use crate::{instant, llm, local, model, peer, skills};
+use crate::{calc, instant, llm, local, model, peer, skills};
 use agos_control::apps::{self, App};
 use agos_control::service::Ask;
 use agos_control::specs::{self, Specs};
@@ -122,6 +122,12 @@ impl Agent {
                 self.fault(&mut s, &question, want, &about, settings)?;
                 return s.write_all(&[0]);
             }
+        }
+        // Пример считает код: сразу, без модели и без ошибок в счёте (ADR 0046).
+        if let Some(text) = calc::answer(&question).filter(|_| !find) {
+            let messages = vec![json!({"role": "user", "content": question}), json!({"role": "assistant", "content": text})];
+            self.memory.done(Turn { id: self.memory.next(), messages, ..Turn::default() }, settings.memory);
+            return write!(s, "{}\n{text}\0", State::Ready.word());
         }
         // Быстрой команде модель не нужна: она работает и пока та грузится, и пока занята.
         let apps = apps::load();

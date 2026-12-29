@@ -231,9 +231,10 @@ impl Service {
         };
         // Что именно нажмут, видно только инструменту. Поднять уровень он может, снизить нет.
         if plan.job.tool != request.tool {
-            let level = |tool: &str| registry::find(tool).filter(|t| t.need != registry::Need::Human).map(|t| t.level);
-            match (level(&request.tool), level(&plan.job.tool)) {
-                (Some(asked), Some(real)) if real > asked => request.tool = plan.job.tool.clone(),
+            let tool = |name: &str| registry::find(name).filter(|t| t.need != registry::Need::Human);
+            match (tool(&request.tool), tool(&plan.job.tool)) {
+                // Тот же уровень, но без «одного да на дело», это тоже строже.
+                (Some(asked), Some(real)) if real.level > asked.level || real.level == asked.level && asked.whole && !real.whole => request.tool = plan.job.tool.clone(),
                 _ => return Reply::Denied("Инструмент ответил не о том".into()),
             }
         }

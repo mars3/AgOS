@@ -2,15 +2,16 @@
 //! Следит за выбором человека. Если выбранная модель не пошла, запускает встроенную (ADR 0032).
 //! Есть подходящая видеокарта: слои модели уходят на неё, сколько войдёт. Не вышло: считает процессор (ADR 0036).
 
-use agos_agent::local::{self, Computer, Running};
+use agos_agent::local::{self, Computer, Measured, Running};
 use agos_agent::tier::{Hw, Tier};
 use agos_agent::gpu::{self, Gpu, Tries};
 use agos_agent::{LLM_DIR, LLM_SOCKET, MODELS, aside, llm, model, peer};
-use std::os::unix::fs::{PermissionsExt, chown};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, chown};
 use std::os::unix::process::CommandExt;
+use serde::Serialize;
 use std::fs::File;
 use std::os::unix::process::ExitStatusExt;
-use std::io::{Seek, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,6 +63,7 @@ fn run() -> io::Result<()> {
 
     let mut tries = Tries::open(Path::new(MODELS).with_file_name("gpu"))?;
     let groups = gpu::groups();
+    let mut marks = Marks::open(Path::new(local::MEASURED))?;
 
     // Не хватит памяти: ядро закроет модель, а не экран.
     fs::write("/proc/self/oom_score_adj", "900")?;
@@ -166,11 +168,37 @@ fn run() -> io::Result<()> {
                     now.speed = llm::speed(Path::new(LLM_SOCKET)).unwrap_or(0.0);
                     tell(&mut note, &now);
                 }
+                if now.speed > 0.0 {
+                    // Сколько заняла: память самого движка и то, что пропало на карте.
+                    let id = if chosen.is_some() { choice.clone() } else { String::new() };
+                    let on_card = card.as_ref().zip(gpu::find()).map_or(0, |(was, is)| was.free_mb.saturating_sub(is.free_mb));
+                    let status = fs::read_to_string(format!("/proc/{}/status", server.id())).unwrap_or_default();
+                    marks.record(Measured { id, memory_mb: local::resident_mb(&status) + on_card, context: Computer::look().context(), speed: now.speed, gpu: now.gpu.clone() });
+                }
                 if card.is_some() && now.speed > 0.0 {
                     tries.forget();
                 }
             }
         }
+    }
+}
+
+/// Файл замеров. Открывается, пока есть права: каталог принадлежит root.
+struct Marks(File);
+
+impl Marks {
+    fn open(path: &Path) -> io::Result<Marks> {
+        fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o644).open(path).map(Marks)
+    }
+
+    /// Новый замер заменяет прежний замер той же модели.
+    fn record(&mut self, one: Measured) {
+        let mut text = String::new();
+        let _ = self.0.rewind().and_then(|()| (&self.0).take(1 << 16).read_to_string(&mut text));
+        let mut all: Vec<Measured> = serde_json::from_str(&text).unwrap_or_default();
+        all.retain(|m| m.id != one.id);
+        all.push(one);
+        tell(&mut self.0, &all);
     }
 }
 
@@ -191,7 +219,7 @@ fn evicted(how: ExitStatus) -> bool {
     how.success() || matches!(how.signal(), Some(libc::SIGTERM | libc::SIGKILL))
 }
 
-fn tell(note: &mut File, what: &Running) {
+fn tell(note: &mut File, what: &impl Serialize) {
     let text = serde_json::to_vec(what).unwrap_or_default();
     if let Err(e) = note.set_len(0).and_then(|()| note.rewind()).and_then(|()| note.write_all(&text)) {
         eprintln!("agos-llm: {e}");

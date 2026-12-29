@@ -16,6 +16,10 @@ pub const MEMORY: &str = "/run/agos-models";
 pub const RUNNING: &str = "/run/agos/llm.json";
 /// Выбор «без модели»: свой ИИ выключен, памяти не занимает.
 pub const NONE: &str = "none";
+/// Замеры на этом компьютере по моделям. Пишет `agos-llm` (ADR 0053).
+pub const MEASURED: &str = "/var/agos/models/measured.json";
+/// Медленнее этого разговаривать мучительно: такую модель AgOS сама не советует.
+pub const SLOW: f32 = 3.0;
 /// Модель из образа.
 pub const BUILT_IN: &str = "Qwen3.5 2B";
 
@@ -60,6 +64,31 @@ pub fn ready(m: &Model) -> bool {
     weights(m).is_some()
 }
 
+/// Что модель заняла и как быстро отвечала здесь на самом деле.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Measured {
+    /// Пусто: встроенная.
+    pub id: String,
+    /// Оперативная память и память видеокарты вместе.
+    pub memory_mb: u64,
+    /// При каком окне замерено.
+    pub context: u32,
+    /// Токенов в секунду.
+    pub speed: f32,
+    /// Пусто: считал процессор.
+    pub gpu: String,
+}
+
+pub fn measured() -> Vec<Measured> {
+    fs::read_to_string(MEASURED).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Сколько памяти модель займёт примерно, пока её здесь не замеряли: файл, окно разговора и сам движок.
+pub fn guess_mb(m: &Model) -> u64 {
+    (m.size_bytes >> 20) * 23 / 20 + 500
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Computer {
     pub ram_mb: u64,
@@ -93,13 +122,20 @@ impl Computer {
     }
 
     /// Самая сильная модель, которой хватит и памяти, и ядер. Нет такой: хватит встроенной.
-    pub fn best<'a>(&self, all: &'a [Model]) -> Option<&'a Model> {
-        all.iter().rev().find(|m| self.fits(m) && self.cores >= m.min_cores)
+    pub fn best<'a>(&self, all: &'a [Model], measured: &[Measured]) -> Option<&'a Model> {
+        let slow = |m: &Model| measured.iter().any(|x| x.id == m.id && x.speed > 0.0 && x.speed < SLOW);
+        all.iter().rev().find(|m| self.fits(m) && self.cores >= m.min_cores && !slow(m))
     }
 }
 
 fn ram_mb(meminfo: &str) -> u64 {
     let kib = meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:")?.trim().split(' ').next()?.parse::<u64>().ok());
+    kib.unwrap_or(0) / 1024
+}
+
+/// Память процесса из `/proc/ЧИСЛО/status`.
+pub fn resident_mb(status: &str) -> u64 {
+    let kib = status.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().split(' ').next()?.parse::<u64>().ok());
     kib.unwrap_or(0) / 1024
 }
 
@@ -150,6 +186,7 @@ pub struct Loading {
 pub struct View {
     pub computer: Computer,
     pub models: Vec<Model>,
+    pub measured: Vec<Measured>,
     /// Уже скачаны и проверены.
     pub ready: Vec<String>,
     /// Для них на диске нет места, но хватит памяти: до выключения.
@@ -186,12 +223,23 @@ mod tests {
     #[test]
     fn best_for_the_computer() {
         let all = [model("4b", 7000, 2), model("9b", 14000, 6), model("35b", 30000, 6)];
-        let best = |ram_mb, cores| Computer { ram_mb, cores, ..Computer::default() }.best(&all).map(|m| m.id.clone());
+        let best = |ram_mb, cores| Computer { ram_mb, cores, ..Computer::default() }.best(&all, &[]).map(|m| m.id.clone());
         assert_eq!(best(4000, 8), None);
         assert_eq!(best(7800, 4).as_deref(), Some("4b"));
         assert_eq!(best(15800, 4).as_deref(), Some("4b"), "на четырёх ядрах 9B слишком медленная");
         assert_eq!(best(15800, 8).as_deref(), Some("9b"));
         assert_eq!(best(31800, 8).as_deref(), Some("35b"));
+    }
+
+    #[test]
+    fn measured_speed_and_memory() {
+        let all = [model("4b", 7000, 2), model("9b", 14000, 6)];
+        let here = Computer { ram_mb: 23900, cores: 8, ..Computer::default() };
+        let nine = |speed| [Measured { id: "9b".into(), speed, ..Measured::default() }];
+        assert_eq!(here.best(&all, &nine(12.0)).map(|m| m.id.as_str()), Some("9b"));
+        assert_eq!(here.best(&all, &nine(1.5)).map(|m| m.id.as_str()), Some("4b"), "слишком медленную не советуем");
+        assert_eq!(here.best(&all, &nine(0.0)).map(|m| m.id.as_str()), Some("9b"), "ещё не замерена");
+        assert_eq!(guess_mb(&Model { size_bytes: 5_966_095_584, ..model("9b", 14000, 6) }), 7042);
     }
 
     #[test]

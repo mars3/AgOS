@@ -16,6 +16,18 @@ apk list -I 2>/dev/null | grep -E '^(llama|libggml|earlyoom|openrc)'
 mkdir -p /run/openrc /run/agos
 touch /run/openrc/softlevel
 
+echo "--- udev видит исправления из /run/modprobe.d"
+apk add --no-cache -q kmod
+mkdir -p /run/modprobe.d
+echo 'dmi:* snd-hda-intel model=agos-check' > /tmp/table
+sh /repo/hw/agos-hwquirks /tmp/table
+# Та же libkmod, которой модули загружает udev.
+modprobe -c | grep 'options snd_hda_intel model=agos-check'
+rm /run/modprobe.d/agos-quirks.conf
+
+echo "--- режим фокуса под busybox, с настоящей заморозкой"
+sh /repo/tests/focus_check.sh
+
 echo "--- модель уходит из памяти в простое"
 llama-server --model /tiny.gguf --host /run/llm.sock --parallel 1 --ctx-size 4096 --cache-ram 0 --ctx-checkpoints 4 \
 	--load-mode none --reasoning off --offline --no-ui --no-slots --device none --sleep-idle-seconds 5 > /tmp/llm.log 2>&1 &

@@ -12,6 +12,7 @@
 //! служба `agos-search`, просьба к ней идёт той же дорогой (ADR 0025).
 
 pub mod aside;
+pub mod calc;
 pub mod faults;
 pub mod instant;
 pub mod gpu;

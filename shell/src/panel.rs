@@ -70,6 +70,8 @@ impl Panel {
         bot["bars"] = limits.iter().flat_map(|l| l.windows()).map(|(name, w)| json!({ "name": name, "used": w.percent(now), "left": w.left(now) })).collect();
         if limits.is_none() {
             bot["hint"] = "Пределы появятся после входа и первого ответа".into();
+        } else if let Some(old) = limits.and_then(|l| l.old(now)) {
+            bot["hint"] = old.into();
         }
         bot
     }

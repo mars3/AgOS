@@ -27,10 +27,10 @@
     "id": "qwen3.6-35b-q3",
     "name": "Qwen3.6 35B, сжатая",
     "about": "Почти такая же умная и быстрая, но меньше. Для 24 ГБ памяти",
-    "source": "",
+    "source": "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c/Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf",
     "file": "Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf",
-    "size_bytes": 0,
-    "sha256": "",
+    "size_bytes": 16845511648,
+    "sha256": "a832b9689925f1bd335bbe985cdfb06c36bf2cf268f4f8f6eceafa3ceb515617",
     "license": "Apache-2.0",
     "min_ram_mb": 22000,
     "min_cores": 4

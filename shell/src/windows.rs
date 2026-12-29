@@ -63,6 +63,13 @@ pub fn front() -> Option<Window> {
     list().into_iter().find(|w| w.active)
 }
 
+/// Кто перед человеком, для режима фокуса (ADR 0046): программа, к которой перешли, оживает.
+fn front_changed(windows: &[Window]) {
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else { return };
+    let app = windows.iter().find(|w| w.active).map_or("", |w| &w.app);
+    let _ = std::fs::write(std::path::Path::new(&dir).join("agos-front"), app);
+}
+
 /// Новый список после каждой перемены. Композитор не умеет: список не придёт никогда.
 pub fn watch(tell: impl Fn(Vec<Window>) + Send + 'static) {
     std::thread::spawn(move || {
@@ -182,7 +189,9 @@ impl Dispatch<Handle, ()> for Watch {
             }
             handle::Event::Closed => {
                 desk.entries.remove(at).handle.destroy();
-                (watch.tell)(visible(&desk));
+                let now = visible(&desk);
+                front_changed(&now);
+                (watch.tell)(now);
             }
             handle::Event::Done => {
                 // Пока человек печатает на домашнем экране, Hyprland оставляет клавиатуру там, и пароль
@@ -195,7 +204,9 @@ impl Dispatch<Handle, ()> for Watch {
                         let _ = desk.connection.flush();
                     }
                 }
-                (watch.tell)(visible(&desk));
+                let now = visible(&desk);
+                front_changed(&now);
+                (watch.tell)(now);
             }
             _ => {}
         }

@@ -31,6 +31,8 @@ key-check:
 
 memory-check:
 	tests/hwprobe_check.sh
+	tests/hwquirks_check.sh
+	tests/focus_check.sh
 	tests/memory_alpine.sh
 
 # Диктовка под Alpine вместе с настоящей моделью. Нужен Docker.

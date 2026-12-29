@@ -290,6 +290,8 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "find_program" => ("program.find", arg("name")?, String::new(), true),
         "install_program" => ("program.install", arg("name")?, String::new(), true),
         "remove_program" => ("program.remove", arg("name")?, String::new(), true),
+        // Модели этой функции не показывают: её называет только быстрая команда.
+        "focus" => ("system.focus", arg("state")?, arg("front").unwrap_or_default(), false),
         "pc_specs" => ("system.specs", String::new(), String::new(), true),
         "read_journal" => ("journal.read", String::new(), String::new(), true),
         _ => return None,
@@ -355,6 +357,11 @@ pub fn ask(broker: &Path, call: &Call, question: &str, task: u64, human: &mut Un
 
 /// Готовая просьба, без модели: брокер решает, человек видит, чего ждут.
 pub fn request(broker: &Path, request: &Ask, read: bool, human: &mut UnixStream) -> io::Result<End> {
+    // Замороженная программа не откроется: перед тем как открывать, тишина кончается.
+    if ["app.open", "browser.open", "window.switch"].contains(&request.tool.as_str()) && Path::new("/run/agos/focus").exists() {
+        let off = Ask { tool: "system.focus".into(), object: "off".into(), reason: request.reason.clone(), task: request.task, ..Ask::default() };
+        self::request(broker, &off, false, human)?;
+    }
     let talk = UnixStream::connect(broker).and_then(|s| {
         s.set_read_timeout(Some(TICK))?;
         s.set_write_timeout(Some(Duration::from_secs(5)))?;

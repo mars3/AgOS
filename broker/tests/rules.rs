@@ -241,7 +241,7 @@ fn module_cannot_change_rights() {
 
 #[test]
 fn registry_decides_the_level() {
-    assert_eq!(TOOLS.len(), 77);
+    assert_eq!(TOOLS.len(), 80);
     for t in TOOLS {
         assert_eq!(TOOLS.iter().filter(|x| x.name == t.name).count(), 1, "{}", t.name);
     }
@@ -452,7 +452,7 @@ fn settings_are_undone_in_order() {
 #[test]
 fn own_agent_does_small_things_alone() {
     let own = || Facts { own: true, text: "x".into(), ..Default::default() };
-    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "window.edit", "app.close", "browser.open", "journal.undo", "disk.write", "disk.append", "disk.rename", "shell.run"];
+    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "window.edit", "app.close", "system.focus", "browser.open", "journal.undo", "disk.write", "disk.append", "disk.rename", "shell.run"];
     assert_eq!(TOOLS.iter().filter(|t| t.small).map(|t| t.name).collect::<Vec<_>>(), small);
     assert!(TOOLS.iter().all(|t| !t.small || t.level == 1 && t.need == Need::Nothing));
     let mut b = broker();
@@ -479,6 +479,24 @@ fn trusted_agent_gets_small_things_and_commands() {
     }
     q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, ..trusted() }, NOW).unwrap());
     q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, own: true, ..trusted() }, NOW).unwrap());
+}
+
+/// ADR 0052: правила и навыки агентов меняются только с отдельным «да» рукой.
+#[test]
+fn rules_are_asked_every_time() {
+    let mut b = broker();
+    let own = || Facts { own: true, task: 7, text: "x".into(), ..Default::default() };
+    let mut send = |b: &mut B, tool: &str| b.submit(Actor::Agent, bare(tool, "x"), own(), NOW).unwrap();
+    let a = q(send(&mut b, "system.run"));
+    allowed(yes(&mut b, a.id));
+    for t in ["disk.write_rules", "disk.trash_rules"] {
+        let a = q(send(&mut b, t));
+        assert_eq!((a.level, a.touch_only), (2, true), "{t}");
+        assert_eq!(b.resolve(a.id, true, Input::Voice, NOW), Err(Error::NeedsTouch));
+        allowed(yes(&mut b, a.id));
+        // Это «да» было на один раз.
+        q(send(&mut b, t));
+    }
 }
 
 /// Решение Марса, ADR 0038: одно «да» на дело, следующее дело спрашивает заново.
