@@ -104,10 +104,21 @@ const STUDY: &str = "\
 agos учёба список                      пары, на которых модель будет учиться
 agos учёба добавь \"просьба\" \"ответ\"  дописать свою пару
 agos учёба убери НОМЕР                 убрать пару из списка
+agos учёба прими НОМЕР|все             принять пару, которую предложил подключённый ИИ
 agos учёба собери                      сложить примеры и программу обучения в папку «Обучение»
+agos учёба обучи                       обучить здесь, на этом компьютере
 agos учёба принеси [ФАЙЛ]              проверить обученный слой и включить, если стало лучше
 agos учёба включи, выключи, назад      приложить слой, убрать, вернуть предыдущий
 agos учёба сотри                       стереть всё выученное";
+
+/// Обучение идёт прямо в этом терминале, поэтому вывод не перехватываем.
+fn train() -> (bool, String) {
+    match std::process::Command::new("/usr/libexec/agos-train").status() {
+        Ok(s) if s.success() => (true, String::new()),
+        Ok(_) => (false, "Обучение не закончено".into()),
+        Err(e) => (false, format!("Не запустилось: {e}")),
+    }
+}
 
 /// Обучение локальной модели (ADR 0043). Начинает его только человек.
 fn study(words: &[String]) -> (bool, String) {
@@ -126,13 +137,24 @@ fn study(words: &[String]) -> (bool, String) {
         }),
         ["список"] => learn::call(&Study::State, &[]).map_or_else(|_| (false, learn::SILENT.into()), |v| {
             let line = |p: &learn::Pair| format!("{}{}\n  просьба: {}\n  ответ:   {}", p.id, if p.check { "  только для проверки" } else { "" }, p.ask, p.answer.replace('\n', "\n           "));
-            (true, if v.pairs.is_empty() { "Верных пар пока нет. Скажите ИИ «верно» после хорошего ответа или добавьте пару сами".into() } else { v.pairs.iter().map(line).collect::<Vec<_>>().join("\n") })
+            let mut all = if v.pairs.is_empty() { "Верных пар пока нет. Скажите ИИ «верно» после хорошего ответа или добавьте пару сами".into() } else { v.pairs.iter().map(line).collect::<Vec<_>>().join("\n") };
+            if !v.offered.is_empty() {
+                let waiting = |p: &learn::Pair| format!("{}  предложил {}\n  просьба: {}\n  ответ:   {}", p.id, p.by, p.ask, p.answer.replace('\n', "\n           "));
+                all += &format!("\n\nЖдут вашего решения (agos учёба прими НОМЕР):\n{}", v.offered.iter().map(waiting).collect::<Vec<_>>().join("\n"));
+            }
+            (true, all)
         }),
         ["добавь", ask_, answer] => ask(Study::Add { ask: ask_.into(), answer: answer.into() }, "Пара добавлена"),
         ["убери", id] => match id.parse() {
             Ok(id) => ask(Study::Skip(id), "Пара убрана"),
             Err(_) => (false, "Нужен номер из списка".into()),
         },
+        ["прими", "все"] => ask(Study::Accept(0), "Приняты все предложенные пары"),
+        ["прими", id] => match id.parse() {
+            Ok(id) => ask(Study::Accept(id), "Пара принята"),
+            Err(_) => (false, "Нужен номер из списка".into()),
+        },
+        ["обучи"] => train(),
         ["собери"] => learn::pack(&learn::folder()).map_or_else(|e| (false, e), |v| tell(v, learn::PACKED)),
         ["принеси"] => learn::bring(&learn::folder().join("layer.gguf")).map_or_else(|e| (false, e), |v| tell(v, "Слой проверяется. Это несколько минут, итог покажет agos учёба")),
         ["принеси", file] => learn::bring(Path::new(file)).map_or_else(|e| (false, e), |v| tell(v, "Слой проверяется. Это несколько минут, итог покажет agos учёба")),

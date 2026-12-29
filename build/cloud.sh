@@ -38,7 +38,8 @@ install -D -m 0644 -t "$ROOTFS/usr/share/licenses/magpie" "$READY/LICENSE.txt" "
 install -m 0755 "$TOOL/cloud/target/release/agos-cloud" "$ROOTFS/usr/libexec/agos-cloud"
 install -m 0755 cloud/openrc/agos-cloud "$ROOTFS/etc/init.d/agos-cloud"
 install -m 0755 "$TOOL/shell/target/release/agos-agents" "$ROOTFS/usr/bin/agos-agents"
-install -D -m 0644 -t "$ROOTFS/usr/share/applications" cloud/desktop/agos-agents.desktop cloud/desktop/agos-code.desktop
+install -D -m 0644 -t "$ROOTFS/usr/share/applications" cloud/desktop/agos-agents.desktop cloud/desktop/agos-code.desktop cloud/desktop/agos-school.desktop
+install -m 0755 "$TOOL/shell/target/release/agos-school" "$ROOTFS/usr/bin/agos-school"
 # Claude Code и Codex в образ не входят (ADR 0031): их ставит человек, а это только окно и песочница.
 install -m 0755 "$TOOL/shell/target/release/agos-code" "$ROOTFS/usr/bin/agos-code"
 install -D -m 0755 cloud/code/xdg-open "$ROOTFS/usr/libexec/agos/code/xdg-open"
