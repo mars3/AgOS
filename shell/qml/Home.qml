@@ -1,4 +1,4 @@
-// Домашний экран: виден там, где нет окон.
+// Домашний экран: виден там, где нет окон. Что в нём лежит и где, берётся из вида (Core.look, ADR 0065).
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
@@ -8,6 +8,7 @@ PanelWindow {
     id: window
     required property var modelData
     readonly property var home: Core.home
+    readonly property var look: Core.look
     // Второй монитор показывает только фон: строка ввода и часы нужны одни.
     readonly property bool main: modelData === Quickshell.screens[0]
     readonly property bool shown: Core.bar.home !== false
@@ -25,10 +26,10 @@ PanelWindow {
     onCalledChanged: if (called) calling.restart()
     Timer { id: calling; interval: 300 }
 
-    Image { anchors.fill: parent; source: Quickshell.env("AGOS_BACKDROP") ? "file://" + Quickshell.env("AGOS_BACKDROP") : ""; fillMode: Image.Stretch }
+    Image { anchors.fill: parent; source: window.look.backdrop ? "file://" + window.look.backdrop : ""; fillMode: Image.PreserveAspectCrop; asynchronous: false; cache: false }
 
     Loader {
-        anchors { fill: parent; topMargin: Style.touch }
+        anchors { fill: parent; topMargin: window.look.bar === "bottom" ? 0 : Style.touch; bottomMargin: window.look.bar === "bottom" ? Style.touch : 0 }
         active: window.main
         opacity: window.shown ? 1 : 0
         visible: opacity > 0
@@ -42,6 +43,7 @@ PanelWindow {
         Item {
             id: body
             readonly property bool wide: width >= 1080
+            readonly property var columns: window.look.columns || [["clock", "apps", "disks", "rings", "computer"], ["network", "power"]]
 
             Scroll {
                 id: scroll
@@ -60,47 +62,21 @@ PanelWindow {
                     columnSpacing: Style.gap
                     rowSpacing: Style.gap
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 3
-                        Layout.alignment: Qt.AlignTop
-                        spacing: Style.gap
-                        Clock { }
-                        Tiles { }
-                        Card {
-                            readonly property var disks: window.home.protection || ({})
-                            spacing: 6
-                            Words { text: parent.parent.disks.head || ""; color: Style.tone(parent.parent.disks.tone); font.weight: Font.DemiBold }
-                            Small { Layout.fillWidth: true; visible: !!text; text: parent.parent.disks.note || "" }
-                        }
-                        RowLayout {
+                    Repeater {
+                        model: 2
+                        ColumnLayout {
+                            id: column
+                            required property int index
+                            visible: (body.columns[index] || []).length > 0
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: index === 0 ? 3 : 2
+                            Layout.alignment: Qt.AlignTop
                             spacing: Style.gap
-                            uniformCellSizes: true
                             Repeater {
-                                model: ScriptModel { values: Core.ids(window.home.rings) }
-                                Ring { required property string modelData; ring: Core.find(window.home.rings, modelData) }
+                                model: ScriptModel { values: body.columns[column.index] || [] }
+                                Block { required property string modelData; name: modelData }
                             }
                         }
-                        Card {
-                            Words { text: "Компьютер"; font.weight: Font.DemiBold }
-                            Repeater {
-                                model: window.home.facts || []
-                                RowLayout {
-                                    required property var modelData
-                                    spacing: 12
-                                    Small { Layout.preferredWidth: 110; Layout.alignment: Qt.AlignTop; text: modelData[0] }
-                                    Words { Layout.fillWidth: true; text: modelData[1] }
-                                }
-                            }
-                        }
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 2
-                        Layout.alignment: Qt.AlignTop
-                        spacing: Style.gap
-                        Network { }
-                        Power { }
                     }
                 }
             }

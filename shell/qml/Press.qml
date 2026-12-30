@@ -27,9 +27,9 @@ Rectangle {
         switch (look) {
         case "accent": return hover ? Style.accentHover : Style.accent;
         case "danger": return hover ? Qt.lighter(Style.danger, 1.06) : Style.danger;
-        case "row": return Style.white(selected ? 0.12 : hover ? 0.08 : 0);
-        case "tab": return Style.white(selected ? 0.13 : hover ? 0.08 : 0);
-        default: return Style.white(mouse.pressed ? 0.2 : hover ? 0.15 : 0.08);
+        case "row": return Style.veil(selected ? 0.12 : hover ? 0.08 : 0);
+        case "tab": return Style.veil(selected ? 0.13 : hover ? 0.08 : 0);
+        default: return Style.veil(mouse.pressed ? 0.2 : hover ? 0.15 : 0.08);
         }
     }
     Behavior on color { ColorAnimation { duration: Style.motion } }

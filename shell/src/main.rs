@@ -13,6 +13,7 @@ mod guard;
 mod hands;
 mod home;
 mod link;
+mod looks;
 mod net;
 mod panel;
 mod pilot;
@@ -46,7 +47,7 @@ fn main() {
             eprintln!("agos-shell config: такой настройки или значения нет. Список: agos-shell config");
             false
         }
-        Some("config" | "settings" | "lock" | "talk" | "home" | "close" | "next" | "agents" | "main" | "raise" | "open" | "new") => control::tell(&words.join(" ")),
+        Some("config" | "settings" | "look" | "lock" | "talk" | "home" | "close" | "next" | "agents" | "main" | "raise" | "open" | "new") => control::tell(&words.join(" ")),
         Some(name) => {
             eprintln!("agos-shell: не знаю «{name}»");
             std::process::exit(2);
@@ -99,6 +100,9 @@ fn screen() {
             "config" => arg.split_once(' ').is_some_and(|(key, value)| setup::valid(key, value) && to_setup.send(setup::Message::Set(key.into(), value.into())).is_ok()),
             "agents" => to_panel.send(panel::Message::Toggle).is_ok(),
             "main" => to_bar.send(bar::Message::AskMain).is_ok(),
+            // `look back` или `look {заплатка}`: вид экрана из окна настроек и терминала (ADR 0065).
+            "look" if arg == "back" => looks::back().is_ok(),
+            "look" => looks::restyle(arg).map_err(|e| eprintln!("agos-shell look: {e}")).is_ok(),
             "open" => desk::launch(arg, None).is_ok(),
             "new" => desk::another(arg),
             _ => false,
@@ -130,22 +134,19 @@ fn screen() {
         eprintln!("{}: {e}", socket.display());
         std::process::exit(1);
     }
-    let picture = private.join("backdrop.ppm");
-    if let Err(e) = backdrop::write(&picture) {
-        eprintln!("{}: {e}", picture.display());
-    }
-    draw(&socket, &picture);
+    looks::publish();
+    draw(&socket);
 }
 
 /// Держит Quickshell. Упал: через секунду появится снова и получит весь вид заново.
 /// Падает раз за разом: экрана нет, пусть решает `agos-desktop`.
-fn draw(socket: &Path, picture: &Path) {
+fn draw(socket: &Path) {
     let qml = std::env::var_os("AGOS_QML").map_or_else(|| QML.into(), PathBuf::from);
     let mut falls = 0;
     while falls < 5 {
         let began = Instant::now();
         let mut quickshell = Command::new("quickshell");
-        quickshell.arg("-p").arg(&qml).env("AGOS_UI", socket).env("AGOS_BACKDROP", picture);
+        quickshell.arg("-p").arg(&qml).env("AGOS_UI", socket);
         // Без agos-shell рисовать нечего, а новый agos-shell запустит свой Quickshell: полос стало бы две.
         // SAFETY: между fork и exec только один системный вызов.
         unsafe {

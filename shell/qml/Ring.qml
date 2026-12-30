@@ -19,6 +19,9 @@ Card {
             anchors.fill: parent
             property real share: card.share
             onShareChanged: requestPaint()
+            // Холст сам не заметит, что сменились цвета.
+            property var colors: [Style.accent, Style.text]
+            onColorsChanged: requestPaint()
             onPaint: {
                 const ctx = getContext("2d");
                 const arc = (part, color) => {
@@ -30,7 +33,7 @@ Card {
                 ctx.reset();
                 ctx.lineWidth = 5;
                 ctx.lineCap = "round";
-                arc(1, Style.white(0.12));
+                arc(1, Style.veil(0.12));
                 if (share > 0.004)
                     arc(share, share > 0.9 ? Style.danger : Style.accent);
             }

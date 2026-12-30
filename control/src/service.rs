@@ -37,7 +37,7 @@ fn is_zero(n: &u64) -> bool {
 
 /// Всё, о чём может просить внешний агент. Его слова пришли из интернета, поэтому новые
 /// инструменты сами ему не достаются, даже те, что своему ИИ разрешены без вопроса.
-const OUTSIDE: &[&str] = &["audio.volume", "display.brightness", "notes.create", "journal.undo", "system.info", "network.status", "cli.run", "mcp.call", "program.install", "program.remove", "system.repair", "system.doctor.check", "system.doctor.sound", "system.doctor.services"];
+const OUTSIDE: &[&str] = &["audio.volume", "display.brightness", "ui.read", "ui.look", "notes.create", "journal.undo", "system.info", "network.status", "cli.run", "mcp.call", "program.install", "program.remove", "system.repair", "system.doctor.check", "system.doctor.sound", "system.doctor.services"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

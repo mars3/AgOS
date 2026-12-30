@@ -25,23 +25,27 @@ pub struct Ring {
     pub card: String,
 }
 
+/// Просьбы, которые исполняет только экран человека, а не стол агента. `None`: слово не его.
+pub type Screen = fn(&[&str]) -> Option<Result<String, String>>;
+
 /// Держит связь, пока живёт процесс. `ring` возвращает `false`, если звонить некому.
-pub fn serve(ring: impl Fn(Ring) -> bool + Send + 'static) {
+pub fn serve(screen: Screen, ring: impl Fn(Ring) -> bool + Send + 'static) {
     std::thread::spawn(move || {
         let path = std::env::var("AGOS_DESK_SOCKET").unwrap_or_else(|_| SOCKET.into());
         loop {
             if let Ok(s) = UnixStream::connect(&path) {
-                let _ = answer(&s, &ring);
+                let _ = answer(&s, screen, &ring);
             }
             std::thread::sleep(Duration::from_secs(1));
         }
     });
 }
 
-fn answer(mut s: &UnixStream, ring: &impl Fn(Ring) -> bool) -> std::io::Result<()> {
+fn answer(mut s: &UnixStream, screen: Screen, ring: &impl Fn(Ring) -> bool) -> std::io::Result<()> {
     for line in BufReader::new(s).lines() {
         let line = line?;
-        let (word, text) = match act(&line.split('\t').collect::<Vec<_>>(), ring) {
+        let parts: Vec<_> = line.split('\t').collect();
+        let (word, text) = match screen(&parts).unwrap_or_else(|| act(&parts, ring)) {
             Ok(t) => ("ok", t),
             Err(t) => ("no", t),
         };

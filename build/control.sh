@@ -20,7 +20,9 @@ for part in broker control trust search; do
 done
 install -D -m 0644 THIRD_PARTY_NOTICES "$ROOTFS/usr/share/licenses/agos/THIRD_PARTY_NOTICES"
 install -D -m 0644 voice/src/peer.rs "$TOOL/voice/src/peer.rs"
-install -D -m 0644 shell/src/apps.rs "$TOOL/shell/src/apps.rs"
+for part in apps.rs look.rs interface.md; do
+	install -D -m 0644 "shell/src/$part" "$TOOL/shell/src/$part"
+done
 mkdir -p "$TOOL/shell/fonts"
 cp shell/fonts/*.ttf "$TOOL/shell/fonts/"
 for part in control trust search; do

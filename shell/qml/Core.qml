@@ -13,6 +13,7 @@ Singleton {
     property var assist: ({})
     property var first: ({})
     property var setup: ({})
+    property var look: ({})
 
     signal happened(string part, var what)
 
