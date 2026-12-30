@@ -339,6 +339,32 @@ def main():
     shot("14-x11")
     sh("pkill -x xeyes; pkill -x galculator")
 
+    # Настройки (ADR 0064): панель, выбор из программы человека, возврат неподтверждённого вида экрана.
+    press("super")
+    press("super+i")
+    time.sleep(1.5)
+    shot("21-settings")
+    code, out = program("agos-shell config layouts us,kz")
+    check("раскладки меняются командой", code == 0, out)
+    wait("композитор получил раскладки", lambda: "us,kz" in ctl("getoption input:kb_layout"), 5)
+    code, out = program("agos-shell config zone Asia/Almaty")
+    wait("часовой пояс записан через doas", lambda: sh("cat /etc/timezone")[1].strip() == "Asia/Almaty", 20)
+    wait("часы перечитаны в новом поясе", lambda: "hwclock -s -l" in sh("cat /tmp/clock")[1], 10)
+    code, out = program("agos-shell config zone ../../etc/shadow")
+    check("чужой путь вместо пояса не принят", code != 0, out)
+    scale = lambda: json.loads(ctl("-j monitors") or "[{}]")[0].get("scale")
+    program("agos-shell config scale 1.5")
+    wait("масштаб поменялся", lambda: scale() == 1.5, 8)
+    time.sleep(1)
+    shot("22-scale-asks")
+    wait("без «Оставить» масштаб вернулся", lambda: scale() == 1.0, 25)
+    saved = sh("cat /home/agos/.config/agos/system.conf")[1]
+    check("в файле только подтверждённое", "layouts=us,kz" in saved and "scale" not in saved, saved)
+    program("agos-shell config layouts us,ru")
+    # Смена масштаба открыла панель сама: Super+I её закрывает.
+    press("super+i")
+    time.sleep(0.5)
+
     # Предложение починить Wi-Fi пишет agos-root (ADR 0042), здесь вместо него сам файл.
     before = asked()
     with open("/run/agos/trouble.json", "w") as f:

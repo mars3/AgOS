@@ -18,6 +18,7 @@ mod net;
 mod panel;
 mod pilot;
 mod say;
+mod setup;
 mod sound;
 mod system;
 mod task;
@@ -38,7 +39,15 @@ fn main() {
     let ok = match words.first().map(String::as_str) {
         None => return screen(),
         Some("say") => say::aloud(&words[1..].join(" ")),
-        Some("look" | "lock" | "talk" | "home" | "close" | "next" | "agents" | "main" | "raise" | "open" | "new") => control::tell(&words.join(" ")),
+        Some("config") if words.len() == 1 => {
+            println!("{}", setup::listing());
+            true
+        }
+        Some("config") if words.len() != 3 || !setup::valid(&words[1], &words[2]) => {
+            eprintln!("agos-shell config: такой настройки или значения нет. Список: agos-shell config");
+            false
+        }
+        Some("config" | "settings" | "look" | "lock" | "talk" | "home" | "close" | "next" | "agents" | "main" | "raise" | "open" | "new") => control::tell(&words.join(" ")),
         Some(name) => {
             eprintln!("agos-shell: не знаю «{name}»");
             std::process::exit(2);
@@ -70,6 +79,8 @@ fn screen() {
             let _ = to_strip.send(assist::Message::Windows);
         }
     });
+    let setup = task::post();
+    let to_setup = setup.0.clone();
     control::serve({
         let (to_strip, to_panel, to_bar, to_home) = (to_strip.clone(), to_panel.clone(), bar.0.clone(), home.0.clone());
         move |word, arg| match word {
@@ -84,6 +95,9 @@ fn screen() {
                 desk::lock();
                 true
             }
+            // Клавиша открывает и закрывает, просьба и плитка только открывают.
+            "settings" => to_setup.send(if arg == "toggle" { setup::Message::Toggle } else { setup::Message::Open }).is_ok(),
+            "config" => arg.split_once(' ').is_some_and(|(key, value)| setup::valid(key, value) && to_setup.send(setup::Message::Set(key.into(), value.into())).is_ok()),
             "agents" => to_panel.send(panel::Message::Toggle).is_ok(),
             "main" => to_bar.send(bar::Message::AskMain).is_ok(),
             // `look back` или `look {заплатка}`: вид экрана из окна настроек и терминала (ADR 0065).
@@ -103,6 +117,9 @@ fn screen() {
     doors.insert(home::Home::NAME, task::run(part, start, home));
     let (part, start) = bar::Bar::new(to_strip, to_panel);
     doors.insert(bar::Bar::NAME, task::run(part, start, bar));
+
+    let (part, start) = setup::Setup::new();
+    doors.insert(setup::Setup::NAME, task::run(part, start, setup));
 
     let (part, start) = first::First::new();
     doors.insert(first::First::NAME, task::run(part, start, task::post()));

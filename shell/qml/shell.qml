@@ -12,6 +12,7 @@ ShellRoot {
         Bar { }
     }
     Agents { }
+    Setup { }
     Strip { }
     Alarm { }
     Fault { }

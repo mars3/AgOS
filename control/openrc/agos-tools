@@ -21,7 +21,8 @@ start_pre() {
 	checkpath -d -m 2775 -o agos-tools:agos /home/agos/Агенты
 	# Яркость ядро даёт менять только root. Отдаём службе одну эту настройку.
 	for light in /sys/class/backlight/*/brightness; do
-		[ -e "$light" ] && chown agos-tools "$light"
+		# Группе экрана то же: яркость меняет и человек в настройках (ADR 0064).
+		[ -e "$light" ] && chown agos-tools "$light" && chgrp agos-desk "$light" && chmod g+w "$light"
 	done
 	return 0
 }

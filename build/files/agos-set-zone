@@ -1,0 +1,19 @@
+#!/bin/sh
+# Часовой пояс (ADR 0064). Экран запускает это через doas, поэтому имя проверяется здесь.
+#   agos-set-zone Asia/Almaty
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+zone=${1:-}
+case $zone in
+'' | /* | *..* | *[!A-Za-z0-9_+/-]*) exit 2 ;;
+esac
+file=/usr/share/zoneinfo/$zone
+[ -f "$file" ] || exit 2
+cp "$file" /etc/localtime.new
+mv /etc/localtime.new /etc/localtime
+echo "$zone" > /etc/timezone
+# В часах ПК местное время Windows: читаем его заново уже в этом поясе. Есть интернет — берём точное.
+hwclock -s -l 2> /dev/null || true
+timeout 8 ntpd -n -q -p pool.ntp.org > /dev/null 2>&1 || true
+# Служба будильников читает пояс только при запуске.
+rc-service -q -C agos-tools restart > /dev/null 2>&1 || true
