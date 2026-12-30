@@ -12,7 +12,7 @@ Rectangle {
 
     implicitHeight: 50
     radius: Style.radiusField
-    color: Qt.rgba(0, 0, 0, 0.28)
+    color: Style.fade(Style.bg, 0.6)
     border.color: input.activeFocus ? Style.accent : Style.glassLine
     Behavior on border.color { ColorAnimation { duration: Style.motion } }
 

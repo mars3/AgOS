@@ -34,6 +34,10 @@ pub mod peer;
 #[allow(dead_code)]
 pub mod apps;
 
+/// Вид экрана (ADR 0065): проверка одна и у службы инструментов, и у экрана.
+#[path = "../../shell/src/look.rs"]
+pub mod look;
+
 pub const JOURNAL_SOCKET: &str = "/run/agos/journal.sock";
 pub const BROKER_SOCKET: &str = "/run/agos/broker.sock";
 pub const TRUST_SOCKET: &str = "/run/agos/trust.sock";

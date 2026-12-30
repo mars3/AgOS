@@ -17,6 +17,6 @@ Flickable {
         width: 6
         height: Math.max(24, flick.visibleArea.heightRatio * flick.height)
         radius: 3
-        color: Style.white(0.22)
+        color: Style.veil(0.22)
     }
 }

@@ -36,7 +36,7 @@ RowLayout {
                         Layout.fillWidth: true
                         implicitHeight: 6
                         radius: 3
-                        color: Style.white(0.12)
+                        color: Style.veil(0.12)
                         Rectangle { width: parent.width * Math.min(100, limit.modelData.used) / 100; height: 6; radius: 3; color: limit.modelData.used >= 90 ? Style.danger : Style.accent }
                     }
                 }

@@ -16,7 +16,9 @@ docker run --rm -i --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add SYS_PTRACE 
 apk add --no-cache -q curl cargo llama-server libggml-cpu python3 bubblewrap
 apk list -I 2>/dev/null | grep -E '^(llama|libggml)'
 cp -r /repo/agent /repo/voice /repo/broker /repo/control /repo/search /repo/cloud /tmp/
-install -D -m 0644 /repo/shell/src/apps.rs /tmp/shell/src/apps.rs
+for part in apps.rs look.rs interface.md; do
+	install -D -m 0644 "/repo/shell/src/$part" "/tmp/shell/src/$part"
+done
 (cd /tmp/control && cargo build --release --locked)
 (cd /tmp/search && cargo build --release --locked)
 cd /tmp/agent
