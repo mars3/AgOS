@@ -78,7 +78,29 @@ jobs:
         with:
           path: .packages/magpie-${{ steps.cloud.outputs.id }}
           key: magpie-${{ steps.cloud.outputs.id }}
-      - run: sudo make m2-check
+      - id: qs
+        run: echo "id=$(apps/quickshell/fetch.sh --id)-$(awk '$1 == "qt6-qtdeclarative" { print $2 }' packages.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: quickshell
+        with:
+          path: .packages/quickshell-${{ steps.qs.outputs.id }}
+          key: quickshell-${{ steps.qs.outputs.id }}
+      # Образ выкладывается сразу после сборки: его можно пробовать, даже если проверки ниже упадут.
+      # Пока прогон не зелёный, образ не проверен.
+      - run: sudo make image && (cd build/out && sha256sum agos.img | tee ../../agos.sha256)
+      # Rufus открывает такой zip сам, распаковывать не нужно.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agos-image-0.8
+          path: build/out/agos.img
+          retention-days: 90
+          compression-level: 6
+      - run: sudo make -o image m2-check
+      - if: steps.quickshell.outputs.cache-hit != 'true' && !cancelled()
+        uses: actions/cache/save@v5
+        with:
+          path: .packages/quickshell-${{ steps.qs.outputs.id }}
+          key: quickshell-${{ steps.qs.outputs.id }}
       - if: steps.office.outputs.cache-hit != 'true' && !cancelled()
         uses: actions/cache/save@v5
         with:
@@ -96,25 +118,14 @@ jobs:
         run: |
           sudo cat build/out/console.log || true
           pip install -q pillow
-          for name in password listening screen answer files opened agents code panel browser search player office safe trust trust-volume voice scrolled alarm press; do
+          for name in password listening screen answer files opened agents code panel browser search player office safe trust trust-volume voice scrolled alarm press terminal programs galculator; do
             sudo cp .build/alpine/work/$name.ppm . && python3 -c "from PIL import Image; Image.open('$name.ppm').save('$name.png')" && echo "снимок $name:" && base64 -w 0 $name.png && echo || true
           done
       - run: rustup target add x86_64-unknown-linux-musl && make speed-tool
       - run: sudo make speed-check
-      - run: |
-          sudo chown -R "$USER" build/out
-          mv build/out/agos.img .
-          sha256sum agos.img | tee agos.sha256
-      # Rufus открывает такой zip сам, распаковывать не нужно.
       - uses: actions/upload-artifact@v7
         with:
-          name: agos-image-0.7
-          path: agos.img
-          retention-days: 90
-          compression-level: 6
-      - uses: actions/upload-artifact@v7
-        with:
-          name: agos-image-0.7-info
+          name: agos-image-0.8-info
           path: |
             agos.sha256
             password.png

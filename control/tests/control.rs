@@ -2,7 +2,8 @@
 
 use agos_control::command::Shell;
 use agos_control::journal::{self, Record, Store};
-use agos_control::service::{Answer, Ask, Card, Reply, Service};
+use agos_control::root::{self, Root};
+use agos_control::service::{Answer, Ask, Card, Held, Reply, Say, Service, Show};
 use agos_control::tools::{self, Tools};
 use agos_control::{peer, wire};
 use std::cell::RefCell;
@@ -36,8 +37,10 @@ fn bench(name: &str, patience: u64) -> Bench {
     let (d, tools) = (listen("desk.sock"), Arc::new(tools));
     let screen = tools.clone();
     thread::spawn(move || screen.desk.serve(&d, me));
+    let (p, own) = (listen("pilot.sock"), tools.clone());
+    thread::spawn(move || own.pilot.serve(&p, me));
     thread::spawn(move || tools::serve(&t, &tools, me));
-    let service = Service::new(dir.join("journal.sock"), dir.join("tools.sock"), Duration::from_millis(patience));
+    let service = Service::new(dir.join("journal.sock"), dir.join("tools.sock"), dir.join("root.sock"), Duration::from_millis(patience));
     let (s1, s2) = (service.clone(), service.clone());
     thread::spawn(move || s1.serve_agent(&a, me));
     thread::spawn(move || s2.serve_trust(&h, me));
@@ -61,13 +64,27 @@ struct Human {
 impl Human {
     fn card(&mut self) -> Card {
         loop {
-            if let Some(c) = wire::receive::<Option<Card>>(&mut self.r).unwrap() {
+            if let Show::Card(Some(c)) = wire::receive(&mut self.r).unwrap() {
                 return c;
             }
         }
     }
     fn say(&self, id: u64, yes: bool) {
-        wire::send(&self.s, &Answer { id, yes }).unwrap();
+        wire::send(&self.s, &Say::Answer(Answer { id, yes })).unwrap();
+    }
+    /// Следующее изменение списка действующих прав.
+    fn held(&mut self) -> Vec<Held> {
+        loop {
+            if let Show::Held { held } = wire::receive(&mut self.r).unwrap() {
+                return held;
+            }
+        }
+    }
+    fn revoke(&self, revoke: u64) {
+        wire::send(&self.s, &Say::Revoke { revoke }).unwrap();
+    }
+    fn lock(&self, locked: bool) {
+        wire::send(&self.s, &Say::Lock { locked }).unwrap();
     }
 }
 
@@ -108,8 +125,12 @@ impl Bench {
 
 /// Экран человека: на странице ссылка «Новости», ссылка «Удалить письмо» и кнопка «Найти».
 fn desk(b: &Bench) -> Arc<std::sync::Mutex<Vec<String>>> {
+    screen(b, "desk.sock")
+}
+
+fn screen(b: &Bench, socket: &str) -> Arc<std::sync::Mutex<Vec<String>>> {
     let done = Arc::new(std::sync::Mutex::new(vec![]));
-    let (s, log) = (UnixStream::connect(b.dir.join("desk.sock")).unwrap(), done.clone());
+    let (s, log) = (UnixStream::connect(b.dir.join(socket)).unwrap(), done.clone());
     thread::spawn(move || {
         for line in std::io::BufRead::lines(BufReader::new(&s)) {
             let line = line.unwrap();
@@ -347,4 +368,186 @@ fn trusted_agent_does_small_things_alone() {
     assert!(matches!(b.agent(from("app.open", "x", "")).join().unwrap(), Reply::Denied(_)));
     // Без имени пометка ничего не даёт: своему ИИ команды по-прежнему не даны.
     assert!(matches!(b.agent(Ask { trusted: true, ..ask("cli.run", "", "ls") }).join().unwrap(), Reply::Denied(_)));
+}
+
+/// Своему ИИ доступно всё (ADR 0038): файлы и запертые команды сразу, система после одного «да» на просьбу.
+#[test]
+fn own_agent_reaches_everything_with_one_yes_for_a_task() {
+    let b = bench("root", 5000);
+    let home = b.dir.join("home");
+    fs::create_dir_all(home.join("ИИ")).unwrap();
+    let l = UnixListener::bind(b.dir.join("root.sock")).unwrap();
+    let hands = Root { home: home.clone(), program: "/bin/echo".into(), ..Root::default() };
+    thread::spawn(move || root::serve(hands, &l, peer::me().uid));
+    let of = |task: u64, tool: &str, object: &str, text: &str| Ask { task, ..ask(tool, object, text) };
+    let mut h = b.human();
+    let Reply::Done { said, undoable: true } = b.agent(of(1, "disk.write", "дела.txt", "секрет")).join().unwrap() else { panic!() };
+    assert_eq!(said, "Создан файл ~/ИИ/дела.txt");
+    assert!(matches!(b.agent(of(1, "disk.read", "дела.txt", "")).join().unwrap(), Reply::Done { said, .. } if said.contains("секрет")));
+    let first = b.agent(of(1, "system.run", "", "echo ядро"));
+    let card = h.card();
+    assert_eq!((card.text.as_str(), card.reversible), ("echo ядро", false));
+    assert!(card.details.contains("остальные системные шаги этой просьбы"));
+    // Пока человек думает и пока дело идёт, ничего лишнего не случилось.
+    h.say(card.id, true);
+    assert!(matches!(first.join().unwrap(), Reply::Done { said, .. } if said == "ядро\n"));
+    assert!(matches!(b.agent(of(1, "program.install", "mpv", "")).join().unwrap(), Reply::Done { said, .. } if said == "add mpv"));
+    assert!(matches!(b.agent(of(1, "disk.trash", "дела.txt", "")).join().unwrap(), Reply::Done { undoable: true, .. }));
+    assert!(!home.join("ИИ/дела.txt").exists());
+    // Отменить корзину: тот же путь, что у всех дел.
+    let undo = b.agent(of(1, "journal.undo", "", ""));
+    let card = h.card();
+    h.say(card.id, true);
+    assert!(matches!(undo.join().unwrap(), Reply::Done { .. }));
+    assert!(home.join("ИИ/дела.txt").exists());
+    // Следующая просьба спрашивает заново, и «нет» ничего не меняет.
+    let next = b.agent(of(2, "system.run", "", "touch x"));
+    let card = h.card();
+    h.say(card.id, false);
+    assert!(matches!(next.join().unwrap(), Reply::Denied(_)));
+    assert!(!home.join("ИИ/x").exists());
+    // Внешнему агенту руки не даны, кроме установки, и та с вопросом.
+    for tool in ["disk.read", "disk.write", "shell.run", "system.run"] {
+        assert!(matches!(b.agent(outside(tool, "дела.txt", "x")).join().unwrap(), Reply::Denied(_)), "{tool}");
+    }
+    let work = b.agent(outside("program.install", "mpv", ""));
+    let card = h.card();
+    assert_eq!((card.by.as_str(), card.details.as_str()), ("DeepSeek", "Установить: mpv"));
+    h.say(card.id, true);
+    assert!(matches!(work.join().unwrap(), Reply::Done { .. }));
+    // В журнале видно, какие программы запускались, но не слова и не команды.
+    let journal = b.journal();
+    assert!(journal.contains("\"object\":\"echo\"") && journal.contains("Разрешено вместе со всем делом"));
+    assert!(!journal.contains("секрет") && !journal.contains("ядро"), "{journal}");
+}
+
+/// Долгая команда не мешает остальному и останавливается, когда человек закрыл ответ.
+#[test]
+fn long_work_does_not_hold_the_rest() {
+    let b = bench("long", 5000);
+    let l = UnixListener::bind(b.dir.join("root.sock")).unwrap();
+    fs::create_dir_all(b.dir.join("home/ИИ")).unwrap();
+    let hands = Root { home: b.dir.join("home"), ..Root::default() };
+    thread::spawn(move || root::serve(hands, &l, peer::me().uid));
+    let mut h = b.human();
+    let s = UnixStream::connect(b.dir.join("broker.sock")).unwrap();
+    wire::send(&s, &ask("system.run", "", "touch начало; sleep 3; touch конец")).unwrap();
+    let card = h.card();
+    h.say(card.id, true);
+    thread::sleep(Duration::from_millis(500));
+    assert!(matches!(b.agent(ask("display.brightness", "30", "")).join().unwrap(), Reply::Done { .. }));
+    drop(s);
+    thread::sleep(Duration::from_secs(4));
+    assert!(b.dir.join("home/ИИ/начало").exists() && !b.dir.join("home/ИИ/конец").exists());
+}
+
+/// Доктор через настоящие службы: проверка без вопроса и для программы через MCP, починка после «да» (ADR 0061).
+#[test]
+fn doctor_checks_at_once_and_mends_after_yes() {
+    let b = bench("doctor", 5000);
+    let system = b.dir.join("system");
+    let put = |path: &str, text: &str| {
+        let p = system.join(path);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, text).unwrap();
+        fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    };
+    put("proc/asound/cards", " 0 [PCH]: HDA-Intel\n");
+    put("usr/bin/amixer", "#!/bin/sh\nd=${0%/*}; case \"$*\" in *sset*) : > $d/on ;; esac; [ -e $d/on ] && echo 'Playback 40 [50%] [on]' || echo 'Playback 0 [0%] [off]'\n");
+    let l = UnixListener::bind(b.dir.join("root.sock")).unwrap();
+    let hands = Root { home: b.dir.join("home"), system: system.clone(), ..Root::default() };
+    thread::spawn(move || root::serve(hands, &l, peer::me().uid));
+    let mut h = b.human();
+    let Reply::Done { said, undoable: false } = b.agent(outside("system.doctor.check", "", "")).join().unwrap() else { panic!() };
+    assert!(said.contains("✗ Звук: выключен"), "{said}");
+    let no = b.agent(outside("system.doctor.sound", "", ""));
+    let card = h.card();
+    assert_eq!((card.what.as_str(), card.by.as_str()), ("Включить звук", "DeepSeek"));
+    assert!(card.details.contains("50 %"), "{}", card.details);
+    h.say(card.id, false);
+    assert!(matches!(no.join().unwrap(), Reply::Denied(_)));
+    assert!(!system.join("usr/bin/on").exists(), "после отказа ничего не меняется");
+    let yes = b.agent(ask("system.doctor.sound", "", ""));
+    let card = h.card();
+    h.say(card.id, true);
+    assert!(matches!(yes.join().unwrap(), Reply::Done { said, .. } if said == "Звук включён"));
+    // Чинить нечего: человека не спрашивают.
+    assert!(matches!(b.agent(ask("system.doctor.sound", "", "")).join().unwrap(), Reply::Denied(why) if why.contains("нечего")));
+    assert!(matches!(b.agent(ask("system.doctor.services", "", "")).join().unwrap(), Reply::Denied(why) if why.contains("работают")));
+    assert!(b.journal().contains("system.doctor.sound"));
+}
+
+/// Пункт 11 разбора Omarchy через настоящие сокеты: вопрос, заданный до блокировки, не нажимается.
+#[test]
+fn lock_withdraws_the_question_and_old_yes_does_nothing() {
+    let b = bench("lock", 5000);
+    let mut h = b.human();
+    let work = b.agent(outside("display.brightness", "10", ""));
+    let old = h.card().id;
+    h.lock(true);
+    assert_eq!(work.join().unwrap(), Reply::Denied("Вопрос снят: экран заблокировали или право отозвали. Спросите ещё раз".into()));
+    assert_eq!(wire::receive::<Show>(&mut h.r).unwrap(), Show::Card(None));
+    // Пока экран заблокирован, новые вопросы не задаются.
+    assert_eq!(b.agent(outside("display.brightness", "10", "")).join().unwrap(), Reply::Denied("Экран заблокирован. Спросите после разблокировки".into()));
+    h.lock(false);
+    h.say(old, true);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(b.light(), "70");
+    let work = b.agent(outside("display.brightness", "10", ""));
+    let fresh = h.card().id;
+    assert_ne!(fresh, old);
+    h.say(fresh, true);
+    assert!(matches!(work.join().unwrap(), Reply::Done { .. }));
+}
+
+/// Пункт 12: «одно да» видно на экране доверия, отзывается касанием и кончается вместе с просьбой.
+#[test]
+fn standing_right_is_shown_revoked_by_touch_and_ends_with_the_task() {
+    let b = bench("held", 5000);
+    fs::create_dir_all(b.dir.join("home/ИИ")).unwrap();
+    let l = UnixListener::bind(b.dir.join("root.sock")).unwrap();
+    let hands = Root { home: b.dir.join("home"), program: "/bin/echo".into(), ..Root::default() };
+    thread::spawn(move || root::serve(hands, &l, peer::me().uid));
+    let of = |task: u64, tool: &str, text: &str| Ask { task, ..ask(tool, "", text) };
+    let mut h = b.human();
+    let first = b.agent(of(1, "system.run", "echo раз"));
+    let id = h.card().id;
+    h.say(id, true);
+    let held = h.held();
+    assert_eq!(held.iter().map(|g| (g.id, g.what.as_str())).collect::<Vec<_>>(), [(0, "Системные шаги без вопросов, пока идёт эта просьба")]);
+    assert!(matches!(first.join().unwrap(), Reply::Done { .. }));
+    h.revoke(0);
+    assert!(h.held().is_empty());
+    // После отзыва тот же шаг той же просьбы снова спрашивает.
+    let again = b.agent(of(1, "system.run", "echo два"));
+    let id = h.card().id;
+    h.say(id, true);
+    assert_eq!(h.held().len(), 1);
+    assert!(matches!(again.join().unwrap(), Reply::Done { .. }));
+    // Чужой номер задачи ничего не снимает, свой снимает.
+    b.agent(of(2, "task.done", "")).join().unwrap();
+    b.agent(of(1, "task.done", "")).join().unwrap();
+    assert!(h.held().is_empty());
+    // Внешнему агенту это не дано.
+    assert!(matches!(b.agent(Ask { task: 1, ..outside("task.done", "", "") }).join().unwrap(), Reply::Denied(_)));
+}
+
+#[test]
+fn the_agents_own_desktop_never_reaches_the_screen_of_the_person() {
+    let b = bench("pilot", 5000);
+    let (theirs, own) = (desk(&b), screen(&b, "pilot.sock"));
+    let mut h = b.human();
+    assert!(matches!(b.agent(ask("desk.open", "example.org/a?q=secret", "")).join().unwrap(), Reply::Done { .. }));
+    assert!(matches!(b.agent(ask("desk.follow", "новости", "")).join().unwrap(), Reply::Done { .. }));
+    assert!(matches!(b.agent(ask("desk.type", "Тема", "привет")).join().unwrap(), Reply::Done { .. }));
+    assert_eq!(own.lock().unwrap().split_off(0), ["open\tagos-browser\thttps://example.org/a?q=secret", "press\tagos-browser#2", "write\tagos-browser#3\tпривет"]);
+    // Важная кнопка ждёт «да» и на своём столе агента.
+    let pressing = b.agent(ask("desk.follow", "удалить письмо", ""));
+    let card = h.card();
+    assert!(card.details.contains("на столе агента"), "{}", card.details);
+    h.say(card.id, false);
+    assert!(matches!(pressing.join().unwrap(), Reply::Denied(_)));
+    assert!(own.lock().unwrap().is_empty() && theirs.lock().unwrap().is_empty());
+    // В журнал идёт имя сайта, а не адрес со словами.
+    assert!(!b.journal().contains("secret"));
 }

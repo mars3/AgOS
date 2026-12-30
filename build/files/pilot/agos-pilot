@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# Свой рабочий стол агента (ADR 0054). Стартует от root, прячет домашние папки людей и становится
+# пользователем agos-pilot сам. Композитор запускается только по просьбе.
+
+name="Стол агента"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-pilot
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need localmount
+	after agos-tools
+}
+
+start_pre() {
+	checkpath -d -m 0700 -o agos-pilot:agos-pilot /run/agos-pilot /var/agos/pilot
+	# Здесь человек видит состояние стола и останавливает его.
+	checkpath -d -m 0755 /run/agos
+	checkpath -d -m 2750 -o agos-pilot:agos /run/agos/pilot
+}

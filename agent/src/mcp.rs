@@ -6,10 +6,11 @@
 
 use crate::llm::Call;
 use crate::skills::{self, End};
-use crate::{outside, peer};
+use crate::{commands, peer};
 use agos_control::command::{hidden, program};
 use agos_control::service::{Ask, Reply};
 use agos_control::wire;
+use agos_broker::registry;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
@@ -34,9 +35,29 @@ fn name(client: &Value) -> String {
     format!("{} (MCP)", if plain.is_empty() { "программа" } else { plain })
 }
 
+/// Инструмент брокера за функцией: уровень риска берётся только из реестра.
+fn tool(name: &str) -> &str {
+    match name {
+        "install_program" => "program.install",
+        "remove_program" => "program.remove",
+        "check_system" => "system.doctor.check",
+        "fix_sound" => "system.doctor.sound",
+        "fix_services" => "system.doctor.services",
+        "repair" => "system.repair",
+        other => commands::by_name(other).map_or(other, |c| c.tool),
+    }
+}
+
 fn tools() -> Vec<Value> {
-    let reads = |f: &Value| matches!(f["name"].as_str(), Some("system_info" | "network_status"));
-    outside::functions().iter().map(|t| &t["function"]).map(|f| json!({"name": f["name"], "description": f["description"], "inputSchema": f["parameters"], "annotations": {"readOnlyHint": reads(f), "openWorldHint": false}})).collect()
+    // Окно «Программы» ставит и удаляет через этот же вход, доктор (ADR 0061) тоже.
+    // Подключённым агентам этих функций не дают: в COMMANDS их нет.
+    let programs = skills::named(&["install_program".into(), "remove_program".into()], &[]);
+    let commands = commands::COMMANDS.iter().map(commands::Command::function);
+    commands.chain(programs).chain(skills::doctor()).map(|t| {
+        let f = &t["function"];
+        let level = registry::known(tool(f["name"].as_str().unwrap_or(""))).level;
+        json!({"name": f["name"], "description": f["description"], "inputSchema": f["parameters"], "annotations": {"readOnlyHint": level == 0, "openWorldHint": false}, "_meta": {"io.agos/level": level}})
+    }).collect()
 }
 
 /// Одно действие. `None`: такого инструмента нет.

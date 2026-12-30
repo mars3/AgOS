@@ -1,0 +1,12 @@
+[package]
+name = "agos-update"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Проверка пакета обновления AgOS: подпись, версия, источник"
+
+[dependencies]
+sha2 = "0.10"
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Программы
+Comment=Найти, поставить, удалить
+Exec=/usr/bin/agos-programs
+StartupWMClass=agos-programs
+X-AgOS-Icon=package
+X-AgOS-Order=55
+Keywords=магазин;установка;установить программу;приложения;store;

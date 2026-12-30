@@ -6,7 +6,7 @@
 
 use crate::llm::Call;
 use agos_control::apps::{self, App};
-use agos_control::sites;
+use agos_control::{look, sites};
 use serde_json::{Value, json};
 
 fn call(name: &str, arguments: Value) -> Call {
@@ -85,6 +85,56 @@ fn phrase(s: &str) -> Option<Call> {
         "что можно нажать" | "какие есть кнопки" | "какие тут кнопки" | "покажи кнопки" | "что здесь можно нажать" | "what can i press" | "show buttons" => Some(call("list_buttons", json!({}))),
         _ => None,
     }
+}
+
+/// Вид экрана словами (ADR 0065): «сделай акцент синим», «тема океан», «верни обычный вид».
+fn appearance(s: &str) -> Option<Call> {
+    let none = || Some(call("reset_look", json!({})));
+    match s {
+        "верни обычный вид" | "обычный вид" | "верни обычный интерфейс" | "сбрось интерфейс" | "сбрось оформление" | "сбрось вид" | "reset the look" => return none(),
+        "крупный шрифт" | "сделай шрифт крупнее" => return Some(call("set_text_size", json!({"percent": "120"}))),
+        "мелкий шрифт" | "сделай шрифт мельче" => return Some(call("set_text_size", json!({"percent": "90"}))),
+        "обычный шрифт" => return Some(call("set_text_size", json!({"percent": "100"}))),
+        "панель вниз" | "полосу вниз" | "перенеси панель вниз" | "перенеси полосу вниз" => return Some(call("move_bar", json!({"to": "bottom"}))),
+        "панель наверх" | "панель вверх" | "полосу наверх" | "перенеси панель наверх" | "перенеси полосу наверх" => return Some(call("move_bar", json!({"to": "top"}))),
+        _ => {}
+    }
+    let theme = |name: &str| match name {
+        "светлая" | "светлую" | "light" => Some("paper"),
+        "темная" | "темную" | "обычная" | "обычную" | "dark" => Some("agos"),
+        "океан" => Some("ocean"),
+        "лес" => Some("forest"),
+        "графит" => Some("graphite"),
+        "закат" => Some("sunset"),
+        _ => None,
+    };
+    let rest = ["сделай", "поставь", "включи", "смени", "поменяй", "измени"].iter().find_map(|v| after(s, &[v])).unwrap_or(s);
+    let words: Vec<&str> = rest.split(' ').collect();
+    match words[..] {
+        ["тема" | "тему", name] | [name, "тема" | "тему" | "theme"] => return theme(name).map(|t| call("set_theme", json!({"theme": t}))),
+        _ => {}
+    }
+    let part = |word: &str| match word {
+        "фон" | "background" => Some("background"),
+        "акцент" | "accent" => Some("accent"),
+        _ => None,
+    };
+    // «фон синий», «синий фон», «акцент на зеленый», «цвет фона черный».
+    let words: Vec<&str> = words.into_iter().filter(|w| !["на", "цвет", "to"].contains(w)).collect();
+    let [a, b] = words[..] else { return None };
+    let of = |w: &str| part(w).or_else(|| (w == "фона").then_some("background")).or_else(|| (w == "акцента").then_some("accent"));
+    let (part, said) = of(a).map(|p| (p, b)).or_else(|| of(b).map(|p| (p, a)))?;
+    look::color(said).map(|_| call("set_color", json!({"part": part, "color": said})))
+}
+
+/// Режим фокуса (ADR 0057). Окно перед человеком не замораживается.
+fn focus(s: &str, front: &str) -> Option<Call> {
+    let state = match s {
+        "тишина" | "режим тишины" | "включи режим тишины" | "режим фокуса" | "включи режим фокуса" | "включи фокус" | "не отвлекайте меня" | "не отвлекай меня" | "focus mode" | "focus mode on" => "on",
+        "выключи режим тишины" | "выключи режим фокуса" | "выключи фокус" | "хватит тишины" | "конец тишины" | "верни программы" | "разморозь программы" | "focus mode off" => "off",
+        _ => return None,
+    };
+    Some(call("focus", json!({"state": state, "front": front})))
 }
 
 /// «Напечатай в поле Тема: привет». Текст берётся из сказанного без правок, с большими буквами.
@@ -317,7 +367,7 @@ fn after<'a>(s: &'a str, starts: &[&str]) -> Option<&'a str> {
 }
 
 fn one(s: &str, apps: &[App], front: &str) -> Option<Call> {
-    inside(s, front).or_else(|| search(s, front)).or_else(|| phrase(s)).or_else(|| moves(s)).or_else(|| alarm(s)).or_else(|| level(s)).or_else(|| press(s)).or_else(|| open(s, apps)).or_else(|| close(s, apps))
+    focus(s, front).or_else(|| inside(s, front)).or_else(|| search(s, front)).or_else(|| phrase(s)).or_else(|| appearance(s)).or_else(|| moves(s)).or_else(|| alarm(s)).or_else(|| level(s)).or_else(|| press(s)).or_else(|| open(s, apps)).or_else(|| close(s, apps))
 }
 
 fn moves(s: &str) -> Option<Call> {
@@ -578,6 +628,14 @@ mod tests {
     }
 
     #[test]
+    fn quiet_is_focus_mode() {
+        assert_eq!(said("Тишина"), "focus(|on)");
+        assert_eq!(inside_of("agos-browser", "включи режим фокуса"), "focus(agos-browser|on)");
+        assert_eq!(said("верни программы"), "focus(|off)");
+        assert_eq!(said("тишина в библиотеке"), "");
+    }
+
+    #[test]
     fn apps_sites_and_windows() {
         for (s, want) in [
             ("Открой браузер.", "open_app(Браузер)"),
@@ -655,6 +713,19 @@ mod tests {
             assert_eq!(inside_of(front, s), want, "{front}: {s}");
         }
         assert!(inside_of(BROWSER, "Поставь на паузу").starts_with("press(пауза k|"));
+    }
+
+    #[test]
+    fn the_look_of_the_screen() {
+        assert_eq!(said("Сделай акцент синим"), "set_color(синим|accent)");
+        assert_eq!(said("поставь зелёный фон"), "set_color(зеленый|background)");
+        assert_eq!(said("смени цвет фона на белый"), "set_color(белый|background)");
+        assert_eq!(said("включи тему океан"), "set_theme(ocean)");
+        assert_eq!(said("светлая тема"), "set_theme(paper)");
+        assert_eq!(said("верни обычный вид"), "reset_look()");
+        for vague in ["сделай фон как на прошлой неделе", "фон", "что такое тема", "акцент в слове"] {
+            assert!(!said(vague).starts_with("set_"), "{vague}: {}", said(vague));
+        }
     }
 
     #[test]

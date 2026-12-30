@@ -108,8 +108,10 @@ fn sms_always_asks_and_fires_once() {
     let mut b = broker();
     b.grant(right(&["phone.sms"], Scope::Object("+77010000000".into()))).unwrap();
     let a = q(sms(&mut b));
-    assert_eq!((a.level, a.why, a.touch_only), (2, Why::Change, false));
+    // Опасное голосом не подтверждается: постороннее «да» не должно ничего отправить (ADR 0055).
+    assert_eq!((a.level, a.why, a.touch_only), (2, Why::Change, true));
     assert_eq!(a.facts.text, "Плитку привезут в пятницу");
+    assert_eq!(b.resolve(a.id, true, Input::Voice, NOW), Err(Error::NeedsTouch));
     allowed(yes(&mut b, a.id));
     assert_eq!(b.resolve(a.id, true, Input::Touch, NOW), Err(Error::NoQuestion));
     let a = q(sms(&mut b));
@@ -241,7 +243,7 @@ fn module_cannot_change_rights() {
 
 #[test]
 fn registry_decides_the_level() {
-    assert_eq!(TOOLS.len(), 59);
+    assert_eq!(TOOLS.len(), 95);
     for t in TOOLS {
         assert_eq!(TOOLS.iter().filter(|x| x.name == t.name).count(), 1, "{}", t.name);
     }
@@ -452,7 +454,7 @@ fn settings_are_undone_in_order() {
 #[test]
 fn own_agent_does_small_things_alone() {
     let own = || Facts { own: true, text: "x".into(), ..Default::default() };
-    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "window.edit", "app.close", "browser.open", "journal.undo"];
+    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "window.edit", "app.close", "ui.look", "system.focus", "desk.open", "desk.press", "desk.close", "browser.open", "journal.undo", "disk.write", "disk.append", "disk.rename", "shell.run", "site.add"];
     assert_eq!(TOOLS.iter().filter(|t| t.small).map(|t| t.name).collect::<Vec<_>>(), small);
     assert!(TOOLS.iter().all(|t| !t.small || t.level == 1 && t.need == Need::Nothing));
     let mut b = broker();
@@ -481,6 +483,61 @@ fn trusted_agent_gets_small_things_and_commands() {
     q(b.submit(Actor::Agent, bare("cli.run", "x"), Facts { trusted: false, own: true, ..trusted() }, NOW).unwrap());
 }
 
+/// ADR 0052: правила и навыки агентов меняются только с отдельным «да» рукой.
+#[test]
+fn rules_are_asked_every_time() {
+    let mut b = broker();
+    let own = || Facts { own: true, task: 7, text: "x".into(), ..Default::default() };
+    let mut send = |b: &mut B, tool: &str| b.submit(Actor::Agent, bare(tool, "x"), own(), NOW).unwrap();
+    let a = q(send(&mut b, "system.run"));
+    allowed(yes(&mut b, a.id));
+    for t in ["disk.write_rules", "disk.trash_rules"] {
+        let a = q(send(&mut b, t));
+        assert_eq!((a.level, a.touch_only), (2, true), "{t}");
+        assert_eq!(b.resolve(a.id, true, Input::Voice, NOW), Err(Error::NeedsTouch));
+        allowed(yes(&mut b, a.id));
+        // Это «да» было на один раз.
+        q(send(&mut b, t));
+    }
+}
+
+/// Решение Марса, ADR 0038: одно «да» на дело, следующее дело спрашивает заново.
+#[test]
+fn one_yes_covers_the_whole_task_and_nothing_else() {
+    let whole = ["disk.write_hidden", "disk.trash", "shell.change", "system.run", "system.repair", "system.doctor.services", "program.install", "program.remove", "site.remove"];
+    assert_eq!(TOOLS.iter().filter(|t| t.whole).map(|t| t.name).collect::<Vec<_>>(), whole);
+    let mut b = broker();
+    let of = |task| Facts { own: true, task, text: "x".into(), ..Default::default() };
+    let mut send = |b: &mut B, tool: &str, f: Facts, now| b.submit(Actor::Agent, bare(tool, "x"), f, now).unwrap();
+    let a = q(send(&mut b, "system.run", of(7), NOW));
+    assert!(a.touch_only);
+    allowed(yes(&mut b, a.id));
+    for t in whole {
+        allowed(send(&mut b, t, of(7), NOW + 60));
+        // Другое дело, чужой агент, просьба без номера и просроченное «да» спрашивают.
+        q(send(&mut b, t, of(8), NOW));
+        q(send(&mut b, t, of(0), NOW));
+        q(send(&mut b, t, Facts { own: false, trusted: true, ..of(7) }, NOW));
+        q(send(&mut b, t, of(7), NOW + 4000));
+    }
+    // Оплата, отправка и обновление в это «да» не входят.
+    for t in ["window.press_serious", "system.reboot", "system.update.install", "network.connect"] {
+        q(send(&mut b, t, of(7), NOW));
+    }
+    // «Да» на громкость внешнему агенту или на обычное дело ничего не открывает.
+    let mut b = broker();
+    let a = q(send(&mut b, "network.connect", of(7), NOW));
+    allowed(yes(&mut b, a.id));
+    let a = q(send(&mut b, "system.run", of(7), NOW));
+    // «Нет» тоже ничего не открывает.
+    assert!(denied(b.resolve(a.id, false, Input::Touch, NOW).unwrap()));
+    let a = q(send(&mut b, "system.run", of(7), NOW));
+    allowed(yes(&mut b, a.id));
+    b.set_stopped(true).unwrap();
+    b.set_stopped(false).unwrap();
+    q(send(&mut b, "system.run", of(7), NOW));
+}
+
 #[test]
 fn undo_is_small_only_after_a_small_thing() {
     let mut b = broker();
@@ -504,4 +561,94 @@ fn stop_button_also_stops_small_things() {
 
 fn agent_with(b: &mut B, tool: &str) -> Decision {
     b.submit(Actor::Agent, bare(tool, "x"), Facts { text: "x".into(), ..Default::default() }, NOW).unwrap()
+}
+
+#[test]
+fn a_serious_label_raises_a_small_press() {
+    let mut b = broker();
+    let mine = |text: &str| Facts { own: true, text: text.into(), ..Default::default() };
+    let mut press = |tool: &str, text: &str| b.submit(Actor::Agent, bare(tool, "7"), mine(text), NOW).unwrap();
+    assert!(matches!(press("window.press", "Далее"), Decision::Allowed { .. }));
+    for label in ["Удалить навсегда", "Konto löschen", "Сатып алу"] {
+        assert_eq!(q(press("window.press", label)).level, 2, "{label}");
+    }
+    assert_eq!(q(press("window.follow", "Отправить")).level, 2);
+    // Выше поднятое не опускается, а в других инструментах слова ничего не значат.
+    assert_eq!(q(press("window.press_serious", "Далее")).level, 2);
+    assert!(matches!(press("window.type", "удалить"), Decision::Allowed { .. }));
+}
+
+/// Доктор смотрит без вопроса, а чинит только с «да» (ADR 0061).
+#[test]
+fn doctor_looks_freely_and_mends_after_yes() {
+    let mut b = broker();
+    assert!(matches!(b.submit(Actor::Agent, bare("system.doctor.check", ""), Facts::default(), 0), Ok(Decision::Allowed { .. })));
+    for (tool, level) in [("system.doctor.sound", 1), ("system.doctor.services", 2)] {
+        let own = Facts { own: true, ..Facts::default() };
+        let d = b.submit(Actor::Agent, bare(tool, ""), own, 0).unwrap();
+        assert_eq!(q(d).level, level, "{tool}");
+    }
+}
+
+/// Пункт 11 разбора Omarchy: блокировка отменяет запрос, и после разблокировки он не нажимается.
+#[test]
+fn lock_cancels_requests_and_refuses_new_ones_until_unlock() {
+    let mut b = broker();
+    let of = |task| Facts { own: true, task, text: "x".into(), ..Default::default() };
+    let old = q(b.submit(Actor::Agent, bare("system.run", "x"), of(7), NOW).unwrap());
+    b.set_locked(true).unwrap();
+    assert!(b.questions().next().is_none());
+    assert_eq!(b.journal.log.last().unwrap().note, "Экран заблокирован");
+    // Пока заблокирован, новый вопрос не появляется, и постоянное право тоже.
+    assert_eq!(b.submit(Actor::Agent, bare("system.run", "x"), of(8), NOW).unwrap(), Decision::Denied { reason: "Экран заблокирован. Спросите после разблокировки".into() });
+    assert!(denied(b.request_right(Actor::Agent, folder(&["files.read"]), "читать".into()).unwrap()));
+    b.set_locked(false).unwrap();
+    assert_eq!(b.resolve(old.id, true, Input::Touch, NOW), Err(Error::NoQuestion));
+    // Нужен свежий запрос.
+    q(b.submit(Actor::Agent, bare("system.run", "x"), of(7), NOW).unwrap());
+}
+
+#[test]
+fn lock_also_ends_the_one_yes() {
+    let mut b = broker();
+    let of = Facts { own: true, task: 7, text: "x".into(), ..Default::default() };
+    let a = q(b.submit(Actor::Agent, bare("system.run", "x"), of.clone(), NOW).unwrap());
+    allowed(yes(&mut b, a.id));
+    b.set_locked(true).unwrap();
+    b.set_locked(false).unwrap();
+    q(b.submit(Actor::Agent, bare("system.run", "x"), of, NOW).unwrap());
+}
+
+/// Пункт 12: всё, что действует без нового вопроса, видно и отзывается.
+#[test]
+fn every_standing_right_is_listed_and_can_be_taken_back() {
+    let mut b = broker();
+    assert!(b.held(NOW).is_empty());
+    b.grant(Right { expires: Some(NOW + 100), ..folder(&["files.read"]) }).unwrap();
+    let of = Facts { own: true, task: 7, text: "x".into(), ..Default::default() };
+    let a = q(b.submit(Actor::Agent, bare("system.run", "x"), of.clone(), NOW).unwrap());
+    allowed(yes(&mut b, a.id));
+    let all = b.held(NOW);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all[0], (0, "Системные шаги без вопросов, пока идёт эта просьба".to_string()));
+    assert!(all[1].1.contains(DIR) && all[1].1.contains(K), "{all:?}");
+    // Вышедший срок не показывается.
+    assert_eq!(b.held(NOW + 100).len(), 1);
+    b.release(all[1].0).unwrap();
+    b.release(0).unwrap();
+    assert!(b.held(NOW).is_empty());
+    q(b.submit(Actor::Agent, bare("system.run", "x"), of, NOW).unwrap());
+    assert!(b.release(0).is_err());
+}
+
+#[test]
+fn finished_task_takes_its_yes_along() {
+    let mut b = broker();
+    let of = Facts { own: true, task: 7, text: "x".into(), ..Default::default() };
+    let a = q(b.submit(Actor::Agent, bare("system.run", "x"), of, NOW).unwrap());
+    allowed(yes(&mut b, a.id));
+    b.finish(8);
+    assert_eq!(b.held(NOW).len(), 1);
+    b.finish(7);
+    assert!(b.held(NOW).is_empty());
 }

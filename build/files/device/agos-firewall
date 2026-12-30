@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+# Брандмауэр (ADR 0060). Поднимается раньше сети и остаётся в безопасном режиме.
+
+description="Брандмауэр: входящее закрыто"
+
+depend() {
+	need localmount
+	before net networkmanager
+}
+
+start() {
+	ebegin "Закрываю входящие соединения"
+	/usr/sbin/nft -f /etc/agos/firewall.nft
+	eend $? || return 1
+	# Свои устройства, если они добавлены. Без них правил не прибавится.
+	/usr/sbin/agos-device rules || ewarn "правила своих устройств не поставлены"
+}
+
+stop() {
+	/usr/sbin/nft delete table inet agos 2>/dev/null
+	return 0
+}

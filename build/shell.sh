@@ -15,7 +15,9 @@ cp -r shell/Cargo.toml shell/Cargo.lock shell/src shell/fonts "$TOOL/shell/"
 # Значки встраиваются в программу.
 cp -r style "$TOOL/style"
 # Протокол ИИ-службы у экрана и службы один.
-install -D -m 0644 -t "$TOOL/agent/src" agent/src/wire.rs agent/src/rules.rs agent/src/local.rs
+install -D -m 0644 -t "$TOOL/agent/src" agent/src/wire.rs agent/src/rules.rs agent/src/local.rs agent/src/learn.rs agent/src/tier.rs
+# Стол агента сверяет, кто пришёл, той же проверкой, что и службы.
+install -D -m 0644 voice/src/peer.rs "$TOOL/voice/src/peer.rs"
 install -D -m 0644 control/src/crash.rs "$TOOL/control/src/crash.rs"
 install -D -m 0644 -t "$TOOL/cloud/src" cloud/src/wire.rs cloud/src/vendors.rs
 tool_sh "cd /shell && CARGO_HOME=/shell/cargo cargo build --release --locked"

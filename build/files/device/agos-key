@@ -1,0 +1,16 @@
+#!/bin/sh
+# Ключ SSH этого устройства внутри TPM (ADR 0060). Первый вызов его создаёт,
+# каждый печатает открытую часть. Файл ключа бесполезен на другом компьютере,
+# поэтому пароля у него нет. Без TPM ключа не будет: ключ в файле без пароля
+# AgOS не делает.
+set -eu
+[ $# = 0 ] || { echo "Вызов: agos-key" >&2; exit 2; }
+[ "$(id -u)" != 0 ] || { echo "agos-key запускается от своего имени, без sudo" >&2; exit 2; }
+key=$HOME/.ssh/id_agos
+if [ ! -e "$key.tpm" ]; then
+	"$(dirname "$0")/../sbin/agos-platform" tpm-device > /dev/null || exit 3
+	mkdir -p "$HOME/.ssh"
+	chmod 700 "$HOME/.ssh"
+	ssh-tpm-keygen -f "$key" -N "" -C "agos@$(hostname)" >&2
+fi
+cat "$key.pub"

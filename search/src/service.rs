@@ -15,9 +15,10 @@ use std::time::{Duration, Instant};
 pub const MAX_QUERY: usize = 200;
 /// Служба прав ждёт инструмент 20 секунд.
 const TIME: Duration = Duration::from_secs(16);
-/// Столько страниц открываем. Модели уйдут три лучшие.
-const OPEN: usize = 5;
-const GIVE: usize = 3;
+/// Столько страниц открываем и отдаём. Модель прочтёт первые, остальные ждут повторного вопроса (ADR 0044).
+const OPEN: usize = 8;
+/// Когда открылось столько, отставших ждём ещё секунду.
+const ENOUGH: usize = 4;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,10 +92,14 @@ fn read(get: &Arc<Get>, hits: Vec<Hit>, stems: &[String], until: Instant) -> Vec
         });
     }
     let mut texts = vec![None; hits.len()];
+    let mut until = until;
     while waiting > 0 {
         let Ok((i, found)) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) else { break };
         texts[i] = found;
         waiting -= 1;
+        if texts.iter().flatten().count() == ENOUGH {
+            until = until.min(Instant::now() + Duration::from_secs(1));
+        }
     }
     let mut all: Vec<(bool, Source)> = hits
         .into_iter()
@@ -111,7 +116,7 @@ fn read(get: &Arc<Get>, hits: Vec<Hit>, stems: &[String], until: Instant) -> Vec
         .collect();
     // Прочитанные страницы вперёд, внутри порядок поиска.
     all.sort_by_key(|(read, _)| !read);
-    all.into_iter().take(GIVE).map(|(_, s)| s).collect()
+    all.into_iter().take(OPEN).map(|(_, s)| s).collect()
 }
 
 pub fn serve(listener: &UnixListener, get: &Arc<Get>, client: u32) {

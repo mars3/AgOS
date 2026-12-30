@@ -1,0 +1,52 @@
+name: Память
+
+# Образ не собирается.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - hw/**
+      - focus/**
+      - broker/**
+      - control/**
+      - agent/**
+      - voice/**
+      - tts/**
+      - tests/hwprobe_check.sh
+      - tests/hwquirks_check.sh
+      - tests/focus_check.sh
+      - tests/memory_alpine.sh
+      - .github/workflows/memory.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memory-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  idle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Команды своего ИИ идут через bwrap (ADR 0052): без него проверка agos-root не запускается.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap && sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make m0-check memory-check
+      - run: cargo test --locked --manifest-path agent/Cargo.toml
+      - run: cargo test --locked --manifest-path broker/Cargo.toml
+      - run: cargo test --locked --manifest-path control/Cargo.toml
+  speech:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: tests/voice_alpine.sh --model
+      - run: make tts-check

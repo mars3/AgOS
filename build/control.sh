@@ -18,15 +18,18 @@ for part in broker control trust search; do
 	rm -rf "${TOOL:?}/${part:?}/src"
 	cp -r "$part/Cargo.toml" "$part/Cargo.lock" "$part/src" "$TOOL/$part/"
 done
+install -D -m 0644 THIRD_PARTY_NOTICES "$ROOTFS/usr/share/licenses/agos/THIRD_PARTY_NOTICES"
 install -D -m 0644 voice/src/peer.rs "$TOOL/voice/src/peer.rs"
-install -D -m 0644 shell/src/apps.rs "$TOOL/shell/src/apps.rs"
+for part in apps.rs look.rs interface.md; do
+	install -D -m 0644 "shell/src/$part" "$TOOL/shell/src/$part"
+done
 mkdir -p "$TOOL/shell/fonts"
 cp shell/fonts/*.ttf "$TOOL/shell/fonts/"
 for part in control trust search; do
 	tool_sh "cd /$part && CARGO_HOME=/shell/cargo cargo build --release --locked"
 done
 
-for name in agos-journal agos-broker agos-tools agos-keys; do
+for name in agos-journal agos-broker agos-tools agos-keys agos-root; do
 	install -D -m 0755 "$TOOL/control/target/release/$name" "$ROOTFS/usr/libexec/$name"
 done
 # Сбои программ человека (ADR 0030). Снимок памяти ядро отдаёт программе, на диск он не попадает.
@@ -35,6 +38,10 @@ install -D -m 0644 build/files/agos-crash.conf "$ROOTFS/etc/sysctl.d/agos-crash.
 install -m 0755 "$TOOL/search/target/release/agos-search" "$ROOTFS/usr/libexec/agos-search"
 install -m 0755 "$TOOL/control/target/release/agos-log" "$ROOTFS/usr/bin/agos-log"
 install -m 0755 "$TOOL/trust/target/release/agos-trust" "$ROOTFS/usr/libexec/agos-trust"
+# Диски компьютера ИИ подключает по просьбе человека (ADR 0038), сами они остаются закрыты для записи.
+install -D -m 0755 build/files/agos-disks "$ROOTFS/usr/sbin/agos-disks"
+# Починка Wi‑Fi и браузера после «да» (ADR 0042).
+install -D -m 0755 build/files/agos-fix "$ROOTFS/usr/sbin/agos-fix"
 install -m 0755 control/openrc/agos-* search/openrc/agos-search "$ROOTFS/etc/init.d/"
 
 for name in agos-journal agos-broker agos-trust agos-keys agos-search; do

@@ -85,6 +85,12 @@ fn other_disks(sys: &Path, root_dev: &str) -> Vec<Disk> {
     disks
 }
 
+/// Раздел с копией системы. Корень AgOS это слой без своего диска, поэтому номер записывает `image/init`.
+fn system_dev() -> String {
+    let told = read("/run/agos-system");
+    if told.is_empty() { root_dev(&read("/proc/self/mountinfo")) } else { told }
+}
+
 fn root_dev(mountinfo: &str) -> String {
     mountinfo.lines().map(|l| l.split(' ').collect::<Vec<_>>()).find(|f| f.get(4) == Some(&"/")).map(|f| f[2].to_string()).unwrap_or_default()
 }
@@ -114,6 +120,8 @@ pub struct Machine {
     pub graphics: String,
     /// Кто рисует экран: видеокарта или процессор.
     pub painter: String,
+    /// Какой драйвер выбрала служба видеокарты и почему (ADR 0040). Пусто: выбирать было нечего.
+    pub driver: String,
     /// Откуда работает система: от этого зависит, как быстро открываются программы.
     pub system: String,
     pub wifi: String,
@@ -153,8 +161,8 @@ fn system_disk(sys: &Path, root_dev: &str) -> String {
 
 /// Чью видеокарту открыл композитор. Не открыл никакую: рисует процессор.
 fn painter(proc: &Path, sys: &Path) -> String {
-    let labwc = fs::read_dir(proc).into_iter().flatten().flatten().find(|e| read(e.path().join("comm")) == "labwc");
-    let files = labwc.and_then(|e| fs::read_dir(e.path().join("fd")).ok()).into_iter().flatten().flatten();
+    let composer = fs::read_dir(proc).into_iter().flatten().flatten().find(|e| ["Hyprland", "labwc"].contains(&read(e.path().join("comm")).as_str()));
+    let files = composer.and_then(|e| fs::read_dir(e.path().join("fd")).ok()).into_iter().flatten().flatten();
     let card = files.filter_map(|f| fs::read_link(f.path()).ok()).find_map(|p| Some(p.to_str()?.strip_prefix("/dev/dri/")?.to_string()).filter(|n| n.starts_with("renderD")));
     card.map_or("Процессор".into(), |c| format!("Видеокарта {}", vendor(&read(sys.join("class/drm").join(c).join("device/vendor")))))
 }
@@ -192,7 +200,8 @@ impl Machine {
             cpu: or(cpu, "Не определён"),
             graphics: or(pci(sys, "0x03"), "Не найдена"),
             painter: painter(Path::new("/proc"), sys),
-            system: or(system_disk(sys, &root_dev(&read("/proc/self/mountinfo"))), "Не определён"),
+            driver: std::fs::read_to_string("/run/agos/gpu").unwrap_or_default().trim().into(),
+            system: or(system_disk(sys, &system_dev()), "Не определён"),
             wifi: or(pci(sys, "0x0280"), "Не найден (USB-адаптеры здесь не видны)"),
             sound: or(pci(sys, "0x0403"), "Не найден"),
             kernel: read("/proc/sys/kernel/osrelease"),
@@ -256,7 +265,7 @@ impl State {
             disk: root_disk(&output("df", &["-kP", "/home"])),
             uptime_min: read("/proc/uptime").split('.').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) / 60,
             battery,
-            others: other_disks(sys, &root_dev(&read("/proc/self/mountinfo"))),
+            others: other_disks(sys, &system_dev()),
             clock,
         }
     }

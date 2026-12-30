@@ -28,7 +28,8 @@ def main() -> None:
     os.setuid(user.pw_uid)
     s.connect("/run/agos/trust.sock")
     for line in s.makefile(encoding="utf-8"):
-        if card := json.loads(line):
+        card = json.loads(line)
+        if card and "id" in card:
             print(json.dumps(card, ensure_ascii=False))
             s.sendall(json.dumps({"id": card["id"], "yes": mode == "yes"}).encode() + b"\n")
 

@@ -12,3 +12,8 @@ depend() {
 	need localmount
 	after agos-broker
 }
+
+start_pre() {
+	# Памяти не хватает: эту службу не закрывает ни ядро, ни earlyoom (ADR 0045).
+	echo -1000 > /proc/self/oom_score_adj
+}

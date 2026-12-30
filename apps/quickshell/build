@@ -1,0 +1,26 @@
+#!/bin/sh
+# Собирает Quickshell под Alpine: .agos/build <исходники> <куда>. Запускать внутри Alpine, см. build/quickshell.sh.
+# Оставлено то, чем пользуется экран AgOS: слои, сокеты, клавиши Hyprland. Ещё блокировка экрана: замок сеанса и проверка
+# своего пароля через PAM (ADR 0051). Снимки экрана, звук и уведомления выключены: этим занимаются службы AgOS,
+# и лишнего доступа у экрана быть не должно.
+set -eu
+apk add --no-cache -q build-base cmake samurai pkgconf jemalloc-dev libdrm-dev linux-pam-dev mesa-dev spirv-tools \
+	qt6-qtbase-dev qt6-qtbase-private-dev qt6-qtdeclarative-dev qt6-qtdeclarative-private-dev \
+	qt6-qtshadertools-dev qt6-qtsvg-dev qt6-qtwayland-dev vulkan-headers wayland-dev wayland-protocols
+cmake -S "$1/.agos/cli11" -B "$1/.agos/cli11/build" -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DCLI11_BUILD_TESTS=OFF \
+	-DCLI11_BUILD_EXAMPLES=OFF -DCLI11_BUILD_DOCS=OFF > /dev/null
+cmake --install "$1/.agos/cli11/build" > /dev/null
+off=
+for part in CRASH_HANDLER WAYLAND_TOPLEVEL_MANAGEMENT SCREENCOPY SCREENCOPY_ICC SCREENCOPY_WLR \
+	SCREENCOPY_HYPRLAND_TOPLEVEL X11 I3 I3_IPC SERVICE_STATUS_NOTIFIER SERVICE_PIPEWIRE SERVICE_MPRIS \
+	SERVICE_POLKIT SERVICE_GREETD SERVICE_UPOWER SERVICE_NOTIFICATIONS BLUETOOTH NETWORK \
+	HYPRLAND_IPC HYPRLAND_FOCUS_GRAB HYPRLAND_SURFACE_EXTENSIONS; do
+	off="$off -D$part=OFF"
+done
+# shellcheck disable=SC2086
+cmake -S "$1" -B "$1/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+	-DINSTALL_QML_PREFIX=lib/qt6/qml -DDISTRIBUTOR=AgOS $off
+cmake --build "$1/build"
+DESTDIR=$2 cmake --install "$1/build" --strip
+install -D -m 0644 -t "$2/usr/share/licenses/quickshell" "$1"/LICENSE*
+install -D -m 0644 "$1/.agos/cli11/LICENSE" "$2/usr/share/licenses/quickshell/CLI11-LICENSE"

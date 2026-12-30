@@ -26,16 +26,19 @@ echo "agos: ИИ-служба"
 tool_sh "apk add --no-cache cargo"
 mkdir -p "$TOOL/agent"
 rm -rf "$TOOL/agent/src"
-cp -r agent/Cargo.toml agent/Cargo.lock agent/src "$TOOL/agent/"
+cp -r agent/Cargo.toml agent/Cargo.lock agent/src agent/usual.json agent/exam.json agent/models.json "$TOOL/agent/"
 tool_sh "cd /agent && CARGO_HOME=/shell/cargo cargo build --release --locked"
-install -D -m 0755 -t "$ROOTFS/usr/libexec" "$TOOL/agent/target/release/"{agos-llm,agos-models,agos-agent,agos-yield,agos-warm}
+install -D -m 0755 -t "$ROOTFS/usr/libexec" "$TOOL/agent/target/release/"{agos-llm,agos-models,agos-learn,agos-agent,agos-yield,agos-warm}
 install -m 0755 "$TOOL/agent/target/release/agos-ask" "$TOOL/agent/target/release/agos" "$ROOTFS/usr/bin/"
 for skill in agent/skills/*/SKILL.md; do
 	install -D -m 0644 "$skill" "$ROOTFS/usr/share/agos/skills/$(basename "$(dirname "$skill")")/SKILL.md"
 done
 install -m 0755 agent/openrc/agos-llm "$ROOTFS/etc/init.d/agos-llm"
 install -m 0755 agent/openrc/agos-models "$ROOTFS/etc/init.d/agos-models"
+# Самообучение (ADR 0043). Без программы обучения служба только отвечает, что её ещё нет.
+install -m 0755 agent/openrc/agos-learn "$ROOTFS/etc/init.d/agos-learn"
 # Что ещё можно скачать (ADR 0032). Самих этих моделей в образе нет.
+install -D -m 0644 agent/learn.py "$ROOTFS/usr/share/agos/learn.py"
 install -D -m 0644 agent/models.json "$ROOTFS/usr/share/agos/llm-models.json"
 install -m 0755 agent/openrc/agos-agent "$ROOTFS/etc/init.d/agos-agent"
 install -m 0755 agent/openrc/agos-warm "$ROOTFS/etc/init.d/agos-warm"

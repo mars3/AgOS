@@ -8,6 +8,7 @@
 //! - серверы инструментов: `report`, и они же готовят `Facts`;
 //! - экран доверия, то есть человек: всё остальное.
 
+pub mod commitment;
 pub mod registry;
 
 use registry::{Need, Tool};
@@ -51,6 +52,8 @@ pub struct Facts {
     pub own: bool,
     /// Просит подключённый агент, и человек разрешил ему мелкое и команды насовсем (ADR 0030).
     pub trusted: bool,
+    /// Просьба человека, ради которой ИИ это делает. Номер ставит `agos-agent`, не модель (ADR 0038).
+    pub task: u64,
     /// Текст, который уйдёт. В журнал не пишется.
     pub text: String,
 }
@@ -104,7 +107,7 @@ pub struct Question {
     pub right: Option<Right>,
     pub level: u8,
     pub why: Why,
-    /// Голоса недостаточно: нужно касание на экране доверия.
+    /// Голоса недостаточно: нужна клавиша или касание на экране доверия. Так с уровня 2 (решение Марса, ADR 0055).
     pub touch_only: bool,
 }
 
@@ -203,9 +206,20 @@ pub struct Broker<J: Journal> {
     scenes: BTreeMap<String, BTreeSet<String>>,
     scene: String,
     stopped: bool,
+    /// Просьба, на системные дела которой человек уже сказал «да», и до какого времени это действует.
+    agreed: Option<(u64, u64)>,
+    /// Экран заблокирован: вопросов не задаём, отвечать на них некому.
+    locked: bool,
     last_id: u64,
 }
 
+/// Инструменты, которые нажимают на кнопку или ссылку: в `Facts::text` у них надпись.
+// Стол агента (ADR 0054) проверяется так же, как экран человека.
+const PRESSES: &[&str] = &["window.follow", "window.press", "desk.follow", "desk.press"];
+
+/// Дольше одно «да» не живёт, даже если дело не кончилось.
+const TASK: u64 = 3600;
+const LOCKED: &str = "Экран заблокирован. Спросите после разблокировки";
 const NO_CASE: &str = "Для этого нужно дело";
 const CLOSED: &str = "Дело закрыто";
 
@@ -274,6 +288,8 @@ impl<J: Journal> Broker<J> {
             scenes: BTreeMap::new(),
             scene: String::new(),
             stopped: false,
+            agreed: None,
+            locked: false,
             last_id: 0,
         }
     }
@@ -290,9 +306,12 @@ impl<J: Journal> Broker<J> {
         match self.check(actor, &request, &facts, now) {
             Check::Deny { level, why } => self.deny(actor, &request, level, why),
             Check::Allow { level, grants } => self.allow(actor, &request, &facts, level, &grants, None),
+            Check::Ask { level, .. } if self.locked => self.deny(actor, &request, level, LOCKED.into()),
             Check::Ask { level, why, grants } => {
                 let what = registry::find(&request.tool).map_or(String::new(), |t| t.what.into());
-                self.ask(Question { id: 0, actor, what, request, facts, right: None, level, why, touch_only: level >= 3 || why != Why::Change }, grants)
+                // Правила самого ИИ меняются только рукой: чужой голос их не перепишет.
+                let touch_only = level >= 2 || why != Why::Change || request.tool.ends_with("_rules");
+                self.ask(Question { id: 0, actor, what, request, facts, right: None, level, why, touch_only }, grants)
             }
         }
     }
@@ -305,6 +324,8 @@ impl<J: Journal> Broker<J> {
             Err("Модуль не может расширить свои права")
         } else if self.stopped {
             Err("ИИ остановлен")
+        } else if self.locked {
+            Err(LOCKED)
         } else if !self.open.contains(&right.case) {
             Err(CLOSED)
         } else if !clean(&request.reason, 200) {
@@ -364,6 +385,10 @@ impl<J: Journal> Broker<J> {
             let journal_id = self.put_grant(right, by)?;
             return Ok(Decision::Allowed { journal_id, inverse: None });
         }
+        // Одно «да» на дело: дальше до его конца о системном не спрашиваем (решение Марса, ADR 0038).
+        if q.facts.own && q.facts.task != 0 && registry::find(&q.request.tool).is_some_and(|t| t.whole) {
+            self.agreed = Some((q.facts.task, now + TASK));
+        }
         // Пока вопрос ждал, могли смениться сцена, право или остаток суммы.
         match self.check(q.actor, &q.request, &q.facts, now) {
             Check::Deny { level, why } => self.deny(q.actor, &q.request, level, why),
@@ -406,6 +431,50 @@ impl<J: Journal> Broker<J> {
         self.log_revoked(&g)
     }
 
+    /// Блокировка экрана (ADR 0062): ждущие вопросы снимаются, «одно да» кончается,
+    /// новые вопросы до разблокировки не задаются. Действует сразу, даже без журнала.
+    pub fn set_locked(&mut self, on: bool) -> Res<()> {
+        self.locked = on;
+        if !on {
+            return Ok(());
+        }
+        self.agreed = None;
+        let mut logged = Ok(());
+        for Pending { q, .. } in std::mem::take(&mut self.pending).into_values() {
+            let l = self.log(actor_name(q.actor), &q.request, q.level, Verdict::Denied, None, None, "Экран заблокирован");
+            logged = logged.and(l.map(|_| ()));
+        }
+        logged
+    }
+
+    /// Всё, что сейчас действует без нового вопроса: номер для отзыва и слова для человека.
+    /// Номер 0 у «одного да» на просьбу, остальные номера это права дел.
+    pub fn held(&self, now: u64) -> Vec<(u64, String)> {
+        let one = self.agreed.filter(|(_, until)| now < *until).map(|_| (0, "Системные шаги без вопросов, пока идёт эта просьба".to_string()));
+        let grants = self.grants.iter().filter(|g| g.right.expires.is_none_or(|t| now < t)).map(|g| {
+            let (Scope::Object(o) | Scope::Folder(o)) = &g.right.scope;
+            let what: Vec<&str> = g.right.tools.iter().filter_map(|t| registry::find(t)).map(|t| t.what).collect();
+            (g.id, format!("Дело «{}»: {} в {o}", g.right.case, what.join(", ").to_lowercase()))
+        });
+        one.into_iter().chain(grants).collect()
+    }
+
+    /// Человек забирает то, что показал `held`.
+    pub fn release(&mut self, id: u64) -> Res<()> {
+        if id != 0 {
+            return self.revoke(id);
+        }
+        self.agreed.take().ok_or(Error::Refused("Такого права нет"))?;
+        self.note("permissions.revoke", "", 1, "«Да» на системные шаги отозвано").map(|_| ())
+    }
+
+    /// Просьба человека выполнена до конца: её «одно да» больше не нужно (ADR 0038).
+    pub fn finish(&mut self, task: u64) {
+        if self.agreed.is_some_and(|(t, _)| t == task) {
+            self.agreed = None;
+        }
+    }
+
     /// Открывает новое дело или закрытое снова. Прежние права не возвращаются.
     pub fn open_case(&mut self, case: &str) -> Res<()> {
         if case.is_empty() || case.contains('/') || !clean(case, 200) {
@@ -440,6 +509,7 @@ impl<J: Journal> Broker<J> {
             return Ok(());
         }
         self.stopped = true;
+        self.agreed = None;
         self.pending.clear();
         self.note("agent.stop", "", 1, "ИИ остановлен").map(|_| ())
     }
@@ -517,7 +587,8 @@ impl<J: Journal> Broker<J> {
         let small = level == 1 && self.small(tool, r);
         // Команда агента заперта в папке «Агенты», без сети и файлов человека.
         let alone = f.trusted && tool.name == "cli.run" && level == tool.level;
-        let free = level == 0 || actor == Actor::Agent && f.amount.is_none() && ((f.own || f.trusted) && small || alone);
+        let agreed = f.own && tool.whole && level == tool.level && self.agreed.is_some_and(|(task, until)| task == f.task && now < until);
+        let free = agreed || level == 0 || actor == Actor::Agent && f.amount.is_none() && ((f.own || f.trusted) && small || alone);
         if free && why == Why::Change { Check::Allow { level, grants } } else { Check::Ask { level, why, grants } }
     }
 
@@ -533,7 +604,10 @@ impl<J: Journal> Broker<J> {
             // Если новая сцена снимает запрет текущей, ИИ получил бы больше, чем сейчас. Нужно «да».
             return Ok(if self.scenes.get(&self.scene).is_none_or(|old| old.is_subset(new)) { 0 } else { 1 });
         }
-        Ok(if f.touches_others && tool.level == 1 { 2 } else { tool.level })
+        // Надпись кнопки сообщил инструмент. «Удалить» и «Оплатить» ждут «да», даже если он назвал дело мелким (ADR 0055).
+        let serious = PRESSES.contains(&tool.name) && commitment::consequence(&f.text).is_some();
+        let level = if f.touches_others && tool.level == 1 { 2 } else { tool.level };
+        Ok(if serious { level.max(2) } else { level })
     }
 
     /// Запреты, которые не снимает ни право, ни «да» человека.
@@ -628,7 +702,8 @@ impl<J: Journal> Broker<J> {
 
     /// Сначала запись в журнал, потом изменение: без журнала ничего не разрешается.
     fn allow(&mut self, actor: Actor, r: &Request, f: &Facts, level: u8, grants: &[u64], by: Option<Input>) -> Res<Decision> {
-        let journal_id = self.log(actor_name(actor), r, level, Verdict::Allowed, by, grants.first().copied(), "")?;
+        let agreed = by.is_none() && registry::find(&r.tool).is_some_and(|t| t.whole);
+        let journal_id = self.log(actor_name(actor), r, level, Verdict::Allowed, by, grants.first().copied(), if agreed { "Разрешено вместе со всем делом" } else { "" })?;
         match r.tool.as_str() {
             // Это меняет состояние самого брокера, отдельного сервера у этих инструментов нет.
             "case.create" => {

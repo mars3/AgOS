@@ -20,8 +20,8 @@ fi
 run <<IN
 apk add --no-cache -q labwc grim wtype procps-ng mesa-vulkan-swrast vulkan-loader fontconfig freetype libxkbcommon libxkbcommon-x11 libxcb alsa-lib shared-mime-info xkeyboard-config
 files/install $READY /
-mkdir -p /usr/share/fonts/inter
-cp shell/fonts/*.ttf /usr/share/fonts/inter/
+mkdir -p /usr/share/fonts/exo2
+cp shell/fonts/*.ttf /usr/share/fonts/exo2/
 ls -l /usr/libexec/agos/rustyfiles
 ldd /usr/libexec/agos/rustyfiles
 tests/files_ui.sh /cache/shots

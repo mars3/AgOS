@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+# Модель другого своего устройства (ADR 0060). Пока оно отвечает, ИИ-служба
+# спрашивает его; перестало — снова свою.
+
+name="Модель другого устройства"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-link
+command_user="agos-link:agos-agent"
+respawn_delay=5
+respawn_max=5
+
+depend() {
+	need agos-link
+}
+
+start_pre() {
+	address=$(/usr/sbin/agos-device used-address) || return 1
+	checkpath -d -m 0750 -o agos-link:agos-agent /run/agos-link
+	command_args="borrow [$address]:7747 /run/agos-link/llm.sock"
+}
+
+stop_post() {
+	rm -f /run/agos-link/llm.sock
+}

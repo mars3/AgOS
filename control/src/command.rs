@@ -9,6 +9,7 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::thread;
 
@@ -41,7 +42,7 @@ pub fn program(command: &str) -> String {
     if plain { name.into() } else { "sh".into() }
 }
 
-fn limit(what: i32, to: u64) {
+pub(crate) fn limit(what: i32, to: u64) {
     let l = libc::rlimit { rlim_cur: to, rlim_max: to };
     // SAFETY: структура живёт до конца вызова.
     unsafe { libc::setrlimit(what as _, &l) };
@@ -92,45 +93,78 @@ impl Shell {
                 Ok(())
             });
         }
-        let mut child = c.spawn().map_err(odd)?;
-        // Наш конец трубы закрывается здесь: иначе чтение не увидит конца.
-        drop(c);
-        let reader = thread::spawn(move || read(File::from(std::os::fd::OwnedFd::from(out))));
-        let until = Instant::now() + self.patience;
-        let end = loop {
-            match child.try_wait().map_err(odd)? {
-                Some(status) => break Some(status),
-                None if Instant::now() > until => {
-                    // Вместе с bwrap ядро убирает и всё, что внутри.
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-                None => thread::sleep(Duration::from_millis(20)),
-            }
-        };
-        let said = reader.join().unwrap_or_default();
-        Ok(match end {
-            None => format!("Остановлено: дольше {} секунд\n{said}", self.patience.as_secs()),
-            Some(s) if s.success() => said,
-            Some(s) => format!("Код ошибки {}\n{said}", s.code().unwrap_or(-1)),
-        })
+        finish(c, out, self.patience, &|| false)
     }
 }
 
+/// Ждёт команду и собирает её вывод. `gone`: просившему ответ больше не нужен.
+/// Команда могла оставить после себя службу, которая держит трубу: её конца не ждём.
+pub(crate) fn finish(mut c: Command, out: std::io::PipeReader, patience: Duration, gone: &dyn Fn() -> bool) -> Result<String, String> {
+    let odd = |e: std::io::Error| format!("Команда не запустилась: {e}");
+    c.process_group(0);
+    let mut child = c.spawn().map_err(odd)?;
+    // Наш конец трубы закрывается здесь: иначе чтение не увидит конца.
+    drop(c);
+    let kept = Arc::new(Mutex::new(Kept::default()));
+    let into = kept.clone();
+    thread::spawn(move || read(File::from(std::os::fd::OwnedFd::from(out)), &into));
+    let until = Instant::now() + patience;
+    let end = loop {
+        match child.try_wait().map_err(odd)? {
+            Some(status) => break Some(status),
+            None if Instant::now() > until || gone() => {
+                // Вместе с bwrap ядро убирает и всё, что внутри, а у команды без него своя группа.
+                // SAFETY: группа наша, лидер ещё не забран через wait.
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                let _ = child.wait();
+                break None;
+            }
+            None => thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let last = Instant::now() + Duration::from_secs(1);
+    while !lock(&kept).over && Instant::now() < last {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let said = lock(&kept).text();
+    Ok(match end {
+        None => format!("Остановлено: дольше {} секунд\n{said}", patience.as_secs()),
+        Some(s) if s.success() => said,
+        Some(s) => format!("Код ошибки {}\n{said}", s.code().unwrap_or(-1)),
+    })
+}
+
+#[derive(Default)]
+struct Kept {
+    bytes: Vec<u8>,
+    more: bool,
+    over: bool,
+}
+
+impl Kept {
+    fn text(&self) -> String {
+        let mut text: String = String::from_utf8_lossy(&self.bytes).chars().filter(|c| !hidden(*c)).collect();
+        if self.more {
+            text += "\n… дальше обрезано";
+        }
+        text
+    }
+}
+
+fn lock(kept: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
+    kept.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Читает до конца, но помнит только начало: иначе команда ждала бы места в трубе.
-fn read(mut out: File) -> String {
-    let (mut kept, mut buf, mut more) = (vec![], [0; 8192], false);
+fn read(mut out: File, kept: &Mutex<Kept>) {
+    let mut buf = [0; 8192];
     while let Ok(n @ 1..) = out.read(&mut buf) {
-        let free = MAX_OUTPUT - kept.len();
-        kept.extend_from_slice(&buf[..n.min(free)]);
-        more |= n > free;
+        let mut k = lock(kept);
+        let free = MAX_OUTPUT - k.bytes.len();
+        k.bytes.extend_from_slice(&buf[..n.min(free)]);
+        k.more |= n > free;
     }
-    let mut text: String = String::from_utf8_lossy(&kept).chars().filter(|c| !hidden(*c)).collect();
-    if more {
-        text += "\n… дальше обрезано";
-    }
-    text
+    lock(kept).over = true;
 }
 
 #[cfg(test)]

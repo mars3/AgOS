@@ -52,12 +52,15 @@ def safe_mode() -> None:
         print(vm.run("rc-status -a; ps -o user,args; cat /run/user/1000/desktop.log")[1])
         for name in ("agos-llm", "agos-agent", "agos-cloud", "agos-stt", "agos-voice", "llama-server"):
             vm.refused(f"pidof {name}")
-        vm.ok("pidof agos-shell labwc")
+        vm.ok("pidof agos-shell quickshell")
         vm.ok("rc-service networkmanager status")
         assert vm.ok("cat /home/agos/note") == MARKER + "\n", "данные не видны"
         vm.refused("test -e /etc/agos/note")
         vm.ok("test -e /var/agos/etc-upper/agos/note")
         vm.ok("touch /etc/agos/safe-only")
+        vm.refused("test -e /usr/bin/galculator")
+        vm.refused("touch /usr/x")
+        vm.refused("test -e /run/agos-base")
         for dev in ("vda", "vda1", "vda2"):
             assert vm.ok(f"cat /sys/class/block/{dev}/ro") == "1\n", f"{dev} открыт на запись"
         vm.monitor("screendump /work/safe.ppm")
@@ -80,8 +83,9 @@ def back_to_b() -> None:
         assert "agos.safe" not in vm.ok("cat /proc/cmdline")
         assert vm.ok("cat /etc/agos/note") == MARKER + "\n", "свои настройки не вернулись"
         vm.refused("test -e /etc/agos/safe-only")
+        vm.ok("test -x /usr/bin/galculator")
         # Выключение с работающего экрана раньше отметки — тоже удачная загрузка.
-        vm.ok("for i in $(seq 50); do pidof agos-shell && pidof labwc && break; sleep 1; done; pidof agos-shell")
+        vm.ok("for i in $(seq 50); do pidof agos-shell && pidof Hyprland labwc && break; sleep 1; done; pidof agos-shell")
         vm.refused("test -e /run/agos-boot-ok")
         vm.poweroff()
     check_entries("agos-a+0-1", "agos-b+1")

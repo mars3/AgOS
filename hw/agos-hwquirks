@@ -1,0 +1,56 @@
+#!/bin/sh
+# Читает таблицу исправлений и пишет параметры модулей в /run/modprobe.d до того, как udev их загрузит (ADR 0057).
+set -euf
+
+sys=${AGOS_SYSROOT:-}
+table=${1:-/usr/share/agos/hw-quirks}
+out=${2:-/run/modprobe.d/agos-quirks.conf}
+
+names=$(cat "$sys/sys/class/dmi/id/product_name" "$sys/sys/class/dmi/id/board_name" 2>/dev/null || true)
+
+# Номера всех устройств PCI строками «pci:8086:591b» и «sub:1043:1f8e».
+ids=
+set +f
+for dev in "$sys"/sys/bus/pci/devices/*; do
+	[ -r "$dev/vendor" ] || continue
+	v=$(cat "$dev/vendor")
+	d=$(cat "$dev/device")
+	ids="$ids pci:${v#0x}:${d#0x}"
+	if [ -r "$dev/subsystem_vendor" ]; then
+		v=$(cat "$dev/subsystem_vendor")
+		d=$(cat "$dev/subsystem_device")
+		ids="$ids sub:${v#0x}:${d#0x}"
+	fi
+done
+set -f
+
+matches() {
+	case "$1" in
+	dmi:*)
+		# По строке на название: пробелы внутри него не делят.
+		while IFS= read -r name; do
+			# shellcheck disable=SC2254
+			case "$name" in ${1#dmi:}) return 0 ;; esac
+		done <<-NAMES
+			$names
+		NAMES
+		;;
+	pci:* | sub:*)
+		case " $ids " in *" $1 "*) return 0 ;; esac
+		;;
+	esac
+	return 1
+}
+
+mkdir -p "$(dirname "$out")"
+: > "$out"
+while read -r match module params; do
+	case "$match" in '' | '#'*) continue ;; esac
+	# В настройки модулей попадают только простые слова: «install» и команды сюда не пройдут.
+	case "$module" in '' | *[!A-Za-z0-9_-]*) continue ;; esac
+	case "$params" in '' | *[!A-Za-z0-9_=,.:\ -]*) continue ;; esac
+	if matches "$match"; then
+		echo "options $module $params" >> "$out"
+		echo "agos-hwquirks: $module $params"
+	fi
+done < "$table"

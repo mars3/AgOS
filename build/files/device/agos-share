@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+# Своя модель для своих устройств (ADR 0060). Слушает только адрес туннеля.
+
+name="Модель для своих устройств"
+supervisor=supervise-daemon
+command=/usr/libexec/agos-link
+command_user="agos-link:agos-agent"
+respawn_delay=5
+respawn_max=5
+
+depend() {
+	need agos-link
+	after agos-llm
+}
+
+start_pre() {
+	[ -e /var/agos/device/share ] || return 1
+	address=$(/usr/sbin/agos-device own-address) || return 1
+	command_args="serve [$address]:7747 /run/agos-llm/llm.sock"
+}

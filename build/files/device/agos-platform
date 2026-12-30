@@ -1,0 +1,38 @@
+#!/bin/sh
+# Диспетчер операций платформы (ADR 0060). Список операций закрыт. Что запустится,
+# решает только этот файл: не настройки, не переменные и не PATH вызвавшего.
+# Коды выхода: 0 готово, 1 ошибка, 2 неверный вызов, 3 здесь такой операции нет.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+operations="slot boot-good boot-check tpm-device"
+
+usage() {
+	echo "Вызов: agos-platform name | <операция>" >&2
+	echo "Операции: $operations" >&2
+	exit 2
+}
+
+[ $# = 1 ] || usage
+root=$(cd "$(dirname "$0")/../.." && pwd)
+root=${root%/}
+
+case "$(uname -m)" in
+x86_64) platform=pc ;;
+aarch64) platform=phone ;; # модель телефона не выбрана, реализаций пока нет
+*) platform=unknown ;;
+esac
+
+[ "$1" != name ] || { echo "$platform"; exit 0; }
+case " $operations " in
+*" $1 "*) ;;
+*) usage ;;
+esac
+case "$1" in *[!a-z-]*) usage ;; esac
+
+impl=$root/usr/libexec/agos/platform/$platform/$1
+if [ ! -x "$impl" ]; then
+	echo "agos-platform: «$1» на платформе $platform ещё не сделана" >&2
+	exit 3
+fi
+exec env -i PATH="$PATH" "$impl"

@@ -12,18 +12,28 @@
 //! служба `agos-search`, просьба к ней идёт той же дорогой (ADR 0025).
 
 pub mod aside;
+pub mod calc;
+pub mod faults;
+pub mod commands;
 pub mod instant;
+pub mod gpu;
+pub mod learn;
+pub mod lessons;
 pub mod llm;
 pub mod local;
 pub mod mcp;
+pub mod memory;
 pub mod model;
 pub mod openai;
 pub mod search;
 pub mod outside;
+pub mod reading;
+pub mod router;
 pub mod rules;
 pub mod service;
 pub mod settings;
 pub mod skills;
+pub mod tier;
 pub mod wire;
 
 /// Тот же код, что у диктовки: кто на другом конце сокета и отказ от прав.
@@ -39,5 +49,7 @@ pub const OPENAI_SOCKET: &str = "/run/agos/openai.sock";
 pub const MCP_SOCKET: &str = "/run/agos/mcp.sock";
 pub const LLM_DIR: &str = "/run/agos-llm";
 pub const LLM_SOCKET: &str = "/run/agos-llm/llm.sock";
+/// Модель другого своего устройства: сокет есть, пока оно отвечает (ADR 0060).
+pub const BORROWED_SOCKET: &str = "/run/agos-link/llm.sock";
 pub const SETTINGS: &str = "/var/agos/ai/settings";
 pub const MODELS: &str = "/var/agos/models/llm";

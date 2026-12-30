@@ -1,0 +1,27 @@
+name: Проба обучения
+
+# Разовая проба (ADR 0043): Марс разрешил её 26 декабря 2026. Образ не собирается.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: learn-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        keys: [""]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: tests/learn_probe/run.sh "$KEYS"
+        env:
+          KEYS: ${{ matrix.keys }}

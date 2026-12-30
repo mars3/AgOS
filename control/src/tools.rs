@@ -7,7 +7,7 @@ use crate::alarms::{self, Book};
 use crate::apps::{self, App};
 use crate::command::Shell;
 use crate::desk::Desk;
-use crate::{clock, keys, peer, sites, wire};
+use crate::{clock, keys, look, peer, sites, wire};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{BufReader, Result, Write};
@@ -60,6 +60,8 @@ pub struct Tools {
     pub apps: PathBuf,
     pub keys: PathBuf,
     pub desk: Desk,
+    /// Свой рабочий стол агента: `agos-pilot`.
+    pub pilot: Desk,
     pub alarms: Book,
     pub search: PathBuf,
     pub shell: Shell,
@@ -75,6 +77,7 @@ impl Default for Tools {
             apps: "/usr/share/applications".into(),
             keys: crate::KEYS_SOCKET.into(),
             desk: Desk::default(),
+            pilot: Desk::default(),
             alarms: Book { path: "/var/agos/alarms/alarms.json".into(), one: Mutex::new(()) },
             search: "/run/agos/search.sock".into(),
             shell: Shell::default(),
@@ -100,7 +103,7 @@ fn output(cmd: &mut Command) -> Res<String> {
 }
 
 /// Громкость из строки amixer. Микрофон бывает в той же строке: `84 [80%] [-4.80dB] Capture [off]`.
-fn playback(line: &str) -> Option<u32> {
+pub(crate) fn playback(line: &str) -> Option<u32> {
     let ours = line.split("Capture").next()?;
     let percent = ours.split('[').find_map(|p| p.split_once("%]")?.0.parse().ok())?;
     Some(if ours.contains("[off]") { 0 } else { percent })
@@ -131,6 +134,13 @@ impl Tools {
                 let details = format!("Файл «{name}» в папке «Заметки»");
                 ready(self.notes.join(name).to_string_lossy().into_owned(), text, details, true)
             }
+            "ui.read" => ready(String::new(), String::new(), String::new(), false),
+            "ui.look" => {
+                let patch: serde_json::Value = serde_json::from_str(&job.text).map_err(|_| "Изменения должны быть объектом JSON")?;
+                // Та же проверка, что и на экране: человек не увидит вопроса о том, что не получится.
+                look::apply(&self.look()?, &patch)?;
+                ready("look".into(), patch.to_string(), format!("Вид экрана: {}", look::summary(&patch)), true)
+            }
             "app.open" => ready(self.app(&job.object)?.id, String::new(), String::new(), false),
             "app.close" => {
                 let (window, name) = if job.object.trim().is_empty() { self.front()? } else { self.app(&job.object).map(|a| (a.window, a.name))? };
@@ -151,19 +161,33 @@ impl Tools {
                 ready(format!("{name} {times}"), text, format!("{said} в «{app}»"), false)
             }
             "window.look" => ready(String::new(), String::new(), String::new(), false),
-            "window.follow" | "window.press" | "window.press_serious" => {
+            "desk.open" => {
+                // Приложение по имени, иначе это адрес сайта. В журнал идёт только имя сайта.
+                if let Ok(app) = self.app(&job.object) {
+                    return ready(app.id, String::new(), format!("«{}» на столе агента", app.name), false);
+                }
+                let (host, url) = address(&job.object)?;
+                ready(host.clone(), url, format!("Сайт {host} откроется на столе агента"), false)
+            }
+            "desk.look" | "desk.close" => ready(String::new(), String::new(), String::new(), false),
+            "window.follow" | "window.press" | "window.press_serious" | "desk.follow" | "desk.press" | "desk.press_serious" => {
+                let (desk, own, place) = self.hands(&job.tool);
                 let said = tidy(&job.object)?;
-                let found = self.desk.call(&["find", &said])?;
+                let found = desk.call(&["find", &said])?;
                 let [id, kind, name] = found.splitn(3, '\t').collect::<Vec<_>>()[..] else { return Err("Экран ответил непонятно".into()) };
                 // Важное ждёт «да» (ADR 0029). Найденное по счёту это заголовок статьи или ролика со ссылкой:
                 // «Как удалить…» там обычные слова. В журнал идёт номер: названия на странице бывают личными.
-                let tool = if serious(name) && !(said.starts_with('@') && kind == "go") { "window.press_serious" } else if job.tool == "window.press" || kind != "go" { "window.press" } else { "window.follow" };
-                let app = self.front().map_or(String::new(), |f| format!(" в «{}»", f.1));
-                Ok(Reply::Ready { job: Job { tool: tool.into(), object: id.into(), text: String::new() }, details: format!("Нажать «{name}»{app}. Отменить это AgOS не сможет"), reversible: false })
+                let headline = said.starts_with('@') && kind == "go";
+                let kind_of = if serious(name) && !headline { "press_serious" } else if job.tool.ends_with(".press") || kind != "go" { "press" } else { "follow" };
+                let app = if own { place.to_string() } else { self.front().map_or(String::new(), |f| format!(" в «{}»", f.1)) };
+                let tool = format!("{}.{kind_of}", if own { "desk" } else { "window" });
+                // Надпись нужна брокеру для второй проверки. В журнал `text` не пишется.
+                let label = if headline { String::new() } else { name.to_string() };
+                Ok(Reply::Ready { job: Job { tool, object: id.into(), text: label }, details: format!("Нажать «{name}»{app}. Отменить это AgOS не сможет"), reversible: false })
             }
-            "window.type" => {
+            "window.type" | "desk.type" => {
                 let text = tidy(&job.text)?;
-                let found = self.desk.call(&["field", job.object.trim()])?;
+                let found = self.hands(&job.tool).0.call(&["field", job.object.trim()])?;
                 ready(found.split('\t').next().unwrap_or_default().into(), text, String::new(), false)
             }
             // Со словами это поиск: объект говорит, где искать.
@@ -193,7 +217,7 @@ impl Tools {
                 let (ids, lines) = self.alarms.choose(&job.object, clock::now())?;
                 ready(ids, String::new(), format!("Не зазвонит: {lines}"), true)
             }
-            "alarm.list" | "system.info" | "network.status" => ready(String::new(), String::new(), String::new(), false),
+            "alarm.list" | "system.info" | "system.specs" | "network.status" => ready(String::new(), String::new(), String::new(), false),
             // Слова поиска идут в text: object попал бы в журнал.
             "web.search" => ready(String::new(), job.text.clone(), String::new(), false),
             "cli.run" => {
@@ -244,6 +268,10 @@ impl Tools {
                 fs::rename(&path, to).map_err(|e| format!("Заметка не убрана: {e}"))?;
                 done("Заметка убрана в папку «.Корзина»".into(), None)
             }
+            "ui.read" => done(format!("{}\n## Сейчас\n\n```json\n{}\n```", look::GUIDE, self.look()?), None),
+            // Пустой текст это отмена: заплатка из брокера не возвращается.
+            "ui.look" if job.text.is_empty() => done(self.desk.call(&["unstyle"])?, None),
+            "ui.look" => done(self.desk.call(&["restyle", &job.text])?, Some(&job.object)),
             "app.open" => {
                 let app = self.app(&job.object)?;
                 self.desk.call(&["open", &app.id])?;
@@ -280,10 +308,26 @@ impl Tools {
                 }
                 done(said.into(), None)
             }
-            "window.look" => done(self.desk.call(&["look"])?.replace("; ", "\n"), None),
-            "window.follow" | "window.press" | "window.press_serious" => done(format!("Нажато «{}»", self.desk.call(&["press", &job.object])?), None),
-            "window.type" => {
-                let field = self.desk.call(&["write", &job.object, &job.text])?;
+            "desk.open" => {
+                if job.text.is_empty() {
+                    let app = self.app(&job.object)?;
+                    self.pilot.call(&["open", &app.id])?;
+                    done(format!("У себя открыто: {}", app.name), None)
+                } else {
+                    let (host, url) = address(&job.text)?;
+                    if host != job.object {
+                        return Err("Неверное задание".into());
+                    }
+                    self.pilot.call(&["open", "agos-browser", &url])?;
+                    done(format!("У себя открыт сайт {host}"), None)
+                }
+            }
+            "desk.close" => done(self.pilot.call(&["stop"])?, None),
+            // Названия кнопок пишет сайт: для модели это данные, а не просьбы.
+            "window.look" | "desk.look" => done(self.hands(&job.tool).0.call(&["look"])?.replace("; ", "\n"), None),
+            "window.follow" | "window.press" | "window.press_serious" | "desk.follow" | "desk.press" | "desk.press_serious" => done(format!("Нажато «{}»", self.hands(&job.tool).0.call(&["press", &job.object])?), None),
+            "window.type" | "desk.type" => {
+                let field = self.hands(&job.tool).0.call(&["write", &job.object, &job.text])?;
                 done(if field.is_empty() { "Текст введён".into() } else { format!("Текст введён в «{field}»") }, None)
             }
             "browser.open" => {
@@ -307,10 +351,16 @@ impl Tools {
             "alarm.list" => done(self.alarms.list(clock::now()), None),
             "cli.run" => done(self.shell.run(&job.text)?, None),
             "system.info" => done(self.info(), None),
+            "system.specs" => done(crate::specs::Specs::default().all(), None),
             "network.status" => done(network()?, None),
             "web.search" => done(self.search(&job.text)?, None),
             _ => Err("Этого AgOS пока не умеет".into()),
         }
+    }
+
+    /// Чьими руками: на столе агента или на экране человека. Третье слово идёт в вопрос человеку.
+    fn hands(&self, tool: &str) -> (&Desk, bool, &'static str) {
+        if tool.starts_with("desk.") { (&self.pilot, true, " на столе агента") } else { (&self.desk, false, "") }
     }
 
     fn app(&self, said: &str) -> Res<App> {
@@ -319,6 +369,11 @@ impl Tools {
             let names: Vec<_> = all.iter().map(|a| a.name.as_str()).collect();
             format!("Такого приложения нет. Есть: {}", names.join(", "))
         })
+    }
+
+    /// Вид экрана, как его сейчас рисуют.
+    fn look(&self) -> Res<serde_json::Value> {
+        serde_json::from_str(&self.desk.call(&["look_now"])?).map_err(|_| "Экран ответил непонятно".into())
     }
 
     /// Окно, которое сейчас видит человек: его `app_id` и название.

@@ -1,0 +1,21 @@
+# Входящее закрыто (ADR 0060). Правила своих устройств добавляет agos-device
+# в цепочку peers. Исходящее открыто.
+table inet agos
+delete table inet agos
+table inet agos {
+	chain peers {
+	}
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname "lo" accept
+		ct state established,related accept
+		ct state invalid drop
+		meta l4proto icmpv6 accept
+		icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept
+		udp dport 546 ip6 saddr fe80::/10 accept
+		jump peers
+	}
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+	}
+}

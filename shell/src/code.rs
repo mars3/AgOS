@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Окно программы `foot` с агентом внутри.
@@ -28,8 +28,8 @@ pub struct Kind {
 }
 
 pub const KINDS: [Kind; 2] = [
-    Kind { id: "claude", name: "Claude Code", company: "Anthropic", plans: "Claude Pro и Max", terms: "https://code.claude.com/docs/en/legal-and-compliance" },
-    Kind { id: "codex", name: "Codex", company: "OpenAI", plans: "ChatGPT Plus и Pro", terms: "https://openai.com/policies/" },
+    Kind { id: "claude", name: "Claude Code", company: "Anthropic", plans: "Claude Pro или Max", terms: "https://code.claude.com/docs/en/legal-and-compliance" },
+    Kind { id: "codex", name: "Codex", company: "OpenAI", plans: "ChatGPT Plus или Pro", terms: "https://openai.com/policies/" },
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,10 +112,11 @@ impl Account {
 
     /// Открывает агента в его окне. `task` человек увидит до отправки.
     pub fn open(&self, task: Task) {
-        let mut c = Command::new("foot");
+        let mut c = crate::apps::command("foot");
         c.args(["--config=/usr/share/agos/foot.ini", &format!("--app-id={WINDOW}"), &format!("--title={}", self.title()), "agos-code", "run", &self.id()]);
         match task {
             Task::Talk => {}
+            Task::New => drop(c.arg("new")),
             Task::Game => drop(c.arg("game")),
             Task::Crash(id) => drop(c.args(["crash", &id])),
         }
@@ -129,13 +130,20 @@ impl Account {
     pub fn refresh(&self) {
         let fresh = self.limits().is_some_and(|l| now().saturating_sub(l.at) < 300);
         if self.kind.id == "codex" && !fresh && self.dir().join(".codex/auth.json").exists() {
-            let _ = Command::new("agos-code").args(["limits", &self.id()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            let _ = crate::apps::command("agos-code").args(["limits", &self.id()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
     }
 }
 
+/// Программа уже скачана.
+pub fn installed(kind: &Kind) -> bool {
+    root().join("programs").join(kind.id).join("current").exists()
+}
+
 pub enum Task {
     Talk,
+    /// Только что подключён: человек уже согласился поставить программу, остался вход.
+    New,
     Game,
     Crash(String),
 }
@@ -200,6 +208,19 @@ impl Limits {
         [("5 часов", self.hours), ("неделя", self.week)].into_iter().filter_map(|(n, w)| Some((n, w?)))
     }
 
+    /// Claude Code называет пределы только во время разговора, поэтому цифры могут быть старыми.
+    /// Свежие, моложе четверти часа, не помечаются.
+    pub fn old(&self, now: u64) -> Option<String> {
+        let minutes = now.saturating_sub(self.at) / 60;
+        let ago = match minutes {
+            0..15 => return None,
+            15..60 => format!("{minutes} мин"),
+            60..1440 => format!("{} ч", minutes / 60),
+            _ => format!("{} д", minutes / 1440),
+        };
+        Some(format!("Узнано {ago} назад, обновится при следующем разговоре"))
+    }
+
     pub fn words(&self, now: u64) -> String {
         self.windows().map(|(n, w)| format!("{n}: {} %", w.percent(now))).collect::<Vec<_>>().join(", ")
     }
@@ -229,6 +250,15 @@ mod tests {
         assert_eq!(free_name(&KINDS[0], &[]), "Основной");
         assert_eq!(free_name(&KINDS[0], &[a("Основной")]), "Основной 2");
         assert_eq!(free_name(&KINDS[1], &[a("Основной")]), "Основной");
+    }
+
+    #[test]
+    fn old_limits_are_marked() {
+        let l = Limits { at: 1000, ..Limits::default() };
+        assert_eq!(l.old(1000 + 14 * 60), None);
+        assert_eq!(l.old(1000 + 15 * 60).unwrap(), "Узнано 15 мин назад, обновится при следующем разговоре");
+        assert!(l.old(1000 + 7200).unwrap().starts_with("Узнано 2 ч"));
+        assert!(l.old(1000 + 200_000).unwrap().starts_with("Узнано 2 д"));
     }
 
     #[test]

@@ -9,6 +9,8 @@ on:
       - broker/**
       - control/**
       - shell/src/apps.rs
+      - shell/src/look.rs
+      - shell/src/interface.md
       - search/**
       - tests/fake_search.py
       - cloud/**
@@ -22,6 +24,10 @@ on:
       - tests/models_check.py
       - .github/workflows/ai.yml
   workflow_dispatch:
+    inputs:
+      only:
+        description: web, если менялся только поиск; router, если только ступень 2
+        default: ""
 
 permissions:
   contents: read
@@ -33,10 +39,14 @@ concurrency:
 jobs:
   alpine:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - run: python3 -I tests/models_check.py
+      # Ubuntu запрещает обычным программам своё пространство имён, а в AgOS оно разрешено: без него нет запертых команд.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: make ai-check
+        env:
+          AGOS_ONLY: ${{ inputs.only }}

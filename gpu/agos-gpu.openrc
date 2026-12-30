@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="Драйвер видеокарты NVIDIA"
+
+depend() {
+	need sysfs devfs localmount
+	after udev-settle modules
+	before agos-llm seatd
+}
+
+start() {
+	ebegin "Видеокарта NVIDIA"
+	/usr/libexec/agos-gpu start > /dev/null
+	eend 0
+}

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Какая копия системы загружена: a или b.
+root=$(cd "$(dirname "$0")/../../../../.." && pwd)
+for word in $(cat "${root%/}/proc/cmdline"); do
+	case "$word" in
+	agos.slot=a | agos.slot=b) echo "${word#agos.slot=}"; exit 0 ;;
+	esac
+done
+echo "agos-platform: загрузчик не назвал копию" >&2
+exit 1
