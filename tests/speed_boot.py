@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import base64
 import functools
 import http.server
 import re
@@ -84,6 +85,10 @@ def measure() -> list[str]:
         for app, limit in LATE.items():
             if (took := open_app(vm, "когда всё готово", app)) > limit:
                 slow.append(f"{app}: {took:.1f} с вместо {limit}")
+        # Флешка изнашивается и в простое: показать, кто пишет.
+        script = base64.b64encode((ROOT / "tests/idle_writes.sh").read_bytes()).decode()
+        vm.ok(f"echo {script} | base64 -d > /tmp/idle.sh")
+        print(vm.run("sh /tmp/idle.sh", 300)[1], flush=True)
         vm.poweroff()
     return slow
 

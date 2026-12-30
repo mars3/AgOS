@@ -91,7 +91,7 @@ impl Assist {
     /// `out`: сюда приходят звонки будильника.
     pub fn new(out: std::sync::mpsc::Sender<Message>) -> (Assist, Task<Message>) {
         let ring = out.clone();
-        desk::serve(move |r| ring.send(Message::Ring(r)).is_ok());
+        desk::serve(crate::looks::words, move |r| ring.send(Message::Ring(r)).is_ok());
         std::thread::spawn(move || {
             let mut last = None;
             loop {

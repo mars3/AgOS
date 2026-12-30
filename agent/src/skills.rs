@@ -8,7 +8,7 @@ use crate::peer;
 use crate::verify;
 use agos_control::apps::App;
 use agos_control::service::{Ask, Reply};
-use agos_control::{keys, wire};
+use agos_control::{keys, look, wire};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::io::{self, BufReader, ErrorKind, Read, Write};
@@ -92,7 +92,7 @@ pub fn functions(question: &str, apps: &[App]) -> Vec<Value> {
             names.push("remember");
         }
     }
-    let mut out: Vec<Value> = all(apps).into_iter().filter(|(_, f)| !(remove && f["function"]["name"] == "list_alarms")).filter(|(stems, f)| about(stems) || journal && f["function"]["name"] == "read_journal").map(|(_, f)| f).collect();
+    let mut out: Vec<Value> = all(apps).into_iter().filter(|(_, f)| !(remove && f["function"]["name"] == "list_alarms")).filter(|(stems, f)| about(stems) || journal && f["function"]["name"] == "read_journal" || styling(&words) && STYLE.contains(&name(f))).map(|(_, f)| f).collect();
     out.extend(work().into_iter().filter(|f| f["function"]["name"].as_str().is_some_and(|n| names.contains(&n))));
     out
 }
@@ -244,6 +244,17 @@ pub fn all(apps: &[App]) -> Vec<(&'static [&'static str], Value)> {
     let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
     let mut all: Vec<(&'static [&'static str], Value)> = vec![];
     let mut offer = |stems, function| all.push((stems, function));
+    let hue = json!({"type": "string", "description": "Цвет словом, например синий, тёмно-зелёный, белый, или #rrggbb"});
+    offer(&[], f("set_color", "Сменить цвет экрана: фона, акцента (кнопки) или текста", json!({"part": one_of("Что красить", vec!["background", "accent", "text", "bar"]), "color": hue})));
+    offer(&[], f("set_theme", "Поставить готовую тему оформления", json!({"theme": one_of("agos обычная, ocean океан, forest лес, graphite графит, sunset закат, paper светлая", look::THEMES.iter().map(|t| t.0).collect())})));
+    offer(&[], f("set_text_size", "Сделать буквы на экране крупнее или мельче", json!({"percent": text("От 85 до 135, обычный 100")})));
+    offer(&[], f("add_widget", "Добавить или изменить виджет на главном экране", json!({
+        "kind": one_of("note заметка, list список, countdown дней до даты, number крупное число, clock время в другом поясе", vec!["note", "list", "countdown", "number", "clock"]),
+        "title": text("Короткий заголовок"),
+        "content": text("Текст; строки списка через запятую; дата ГГГГ-ММ-ДД; число; часы от UTC"),
+    })));
+    offer(&[], f("remove_widget", "Убрать виджет с главного экрана", json!({"title": text("Заголовок виджета или all для всех")})));
+    offer(&[], f("reset_look", "Вернуть обычный вид экрана", json!({})));
     offer(LOUD, f("set_volume", "Изменить громкость звука: громче, тише, потише, погромче, выключить звук", percent("Громкость")));
     offer(BRIGHT, f("set_brightness", "Изменить яркость экрана: ярче, темнее", percent("Яркость")));
     offer(NOTE, f("create_note", "Создать заметку, записать текст для человека", json!({"text": text("Полный текст заметки")})));
@@ -287,6 +298,17 @@ const INFO: &[&str] = &["памят", "диск", "мест", "батаре", "�
 const NET: &[&str] = &["сеть", "сети", "интернет", "wifi", "wi", "вайфай", "подключ", "network", "internet"];
 const OPEN: &[&str] = &["открой", "открыть", "запусти", "запустить", "включи", "приложени", "программ", "open", "launch"];
 const CLOSE: &[&str] = &["закрой", "закрыть", "close", "quit"];
+/// Просят о виде экрана (ADR 0065). Слова целиком: «цветы», «фонарь» и «на тему космоса» это не о нём.
+fn styling(words: &[&str]) -> bool {
+    const LOOK: &[&str] = &[
+        "цвет", "цвета", "цветом", "цвете", "цветов", "фон", "фона", "фону", "фоне", "фоном", "обои", "обоев", "интерфейс", "интерфейса", "интерфейсе", "виджет", "виджета", "виджеты", "виджетов",
+        "шрифт", "шрифта", "шрифты", "шрифтом", "акцент", "акцента", "оформление", "theme", "color", "widget", "wallpaper", "font", "background",
+    ];
+    let change = words.iter().any(|w| ["смени", "поменя", "измени", "поставь", "включи", "сделай"].iter().any(|v| w.starts_with(v)));
+    words.iter().any(|w| LOOK.contains(w) || change && ["тему", "тема"].contains(w))
+}
+
+const STYLE: &[&str] = &["set_color", "set_theme", "set_text_size", "add_widget", "remove_widget", "reset_look"];
 const SITE: &[&str] = &["сайт", "страниц", "ютуб", "открой", "зайди", "website"];
 const MOVE: &[&str] = &["прокрут", "пролист", "листай", "промота", "вкладк", "обнови", "масштаб", "scroll", "tab", "zoom"];
 const PRESS: &[&str] = &["нажми", "нажать", "нажат", "кликни", "ткни", "кнопк", "ссылк", "press", "click", "button"];
@@ -370,9 +392,54 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "desk_type" => ("desk.type", arg("field").unwrap_or_default(), arg("text")?, true),
         "desk_close" => ("desk.close", String::new(), String::new(), true),
         "read_journal" => ("journal.read", String::new(), String::new(), true),
-        _ => return None,
+        "read_interface" => ("ui.read", String::new(), String::new(), true),
+        _ => ("ui.look", String::new(), restyle(&call.name, &args)?.to_string(), false),
     };
     Some((Ask { tool: tool.into(), object, text, reason: words(question), ..Ask::default() }, read))
+}
+
+/// Функция про вид экрана как заплатка для `ui.look` (ADR 0065).
+fn restyle(name: &str, args: &Value) -> Option<Value> {
+    let arg = |name: &str| match args.get(name) {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    };
+    Some(match name {
+        // Агент присылает объект или его же строкой.
+        "change_interface" => match args.get("changes")? {
+            Value::String(s) => serde_json::from_str(s).ok()?,
+            other => other.clone(),
+        },
+        "set_color" => {
+            let part = arg("part")?;
+            json!({"colors": {part: arg("color")?}})
+        }
+        "set_theme" => json!({"theme": arg("theme")?}),
+        "set_font" => json!({"font": arg("font")?}),
+        "set_text_size" => json!({"text_size": arg("percent")?.trim().trim_end_matches('%').parse::<f64>().ok()? / 100.0}),
+        "move_bar" => json!({"bar": arg("to")?}),
+        "add_widget" => {
+            let kind = arg("kind").unwrap_or_else(|| "note".into());
+            let content = arg("content").unwrap_or_default();
+            let field = match kind.as_str() {
+                "list" => "items",
+                "countdown" => "date",
+                "number" => "value",
+                "clock" => "utc",
+                _ => "text",
+            };
+            let mut widget = json!({"kind": kind, "title": arg("title").unwrap_or_default()});
+            // Без содержимого это правка заголовка или колонки: прежнее остаётся.
+            if !content.is_empty() {
+                widget[field] = content.into();
+            }
+            json!({"widget": widget})
+        }
+        "remove_widget" => json!({"remove_widget": arg("title")?}),
+        "reset_look" => json!({"reset": true}),
+        _ => return None,
+    })
 }
 
 /// Просьба человека одной короткой строкой: её увидят на экране подтверждения.
@@ -464,5 +531,32 @@ pub fn request(broker: &Path, request: &Ask, read: bool, human: &mut UnixStream)
             // Брокер упал посреди дела. Чем кончилось, знает только журнал.
             Err(_) => no("Служба прав прервалась. Что успело произойти, видно в журнале: agos-log".into()),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Всё, что модель может сказать о виде экрана, проходит ту же проверку, что и на экране.
+    #[test]
+    fn style_calls_become_patches_the_screen_accepts() {
+        for (function, arguments) in [
+            ("set_color", r#"{"part":"accent","color":"синий"}"#),
+            ("set_theme", r#"{"theme":"ocean"}"#),
+            ("set_text_size", r#"{"percent":"120"}"#),
+            ("add_widget", r#"{"kind":"list","title":"Покупки","content":"молоко, хлеб"}"#),
+            ("reset_look", "{}"),
+            ("change_interface", r#"{"changes":"{\"bar\":\"bottom\"}"}"#),
+            ("change_interface", r#"{"changes":{"corners":8}}"#),
+        ] {
+            let call = Call { name: function.into(), arguments: arguments.into(), ..Call::default() };
+            let (ask, read) = translate(&call, "").unwrap_or_else(|| panic!("{function}"));
+            assert_eq!((ask.tool.as_str(), read), ("ui.look", false));
+            look::apply(&json!({}), &serde_json::from_str(&ask.text).unwrap()).unwrap_or_else(|e| panic!("{function}: {e}"));
+        }
+        let shown = |q: &str| functions(q, &[]).iter().any(|f| name(f) == "set_color");
+        assert!(shown("сделай фон потемнее") && shown("поменяй тему") && shown("какого цвета сделать акцент"));
+        assert!(!shown("посади цветы") && !shown("расскажи на тему космоса") && !shown("где мой фонарь"));
     }
 }

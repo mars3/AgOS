@@ -350,6 +350,29 @@ def main():
     wait("«Починить» спрашивает свой ИИ", lambda: "Почини Wi‑Fi" in asked()[len(before):], 5)
     os.remove("/run/agos/trouble.json")
 
+    # Вид по команде (ADR 0065): тема, виджеты по лекалам, полоса снизу, и обратно.
+    press("super")
+    time.sleep(1)
+    look = "/home/agos/.config/agos/look.json"
+
+    def restyle(patch):
+        code, out = program(f"agos-shell look '{json.dumps(patch, ensure_ascii=False)}'")
+        time.sleep(3)
+        return code == 0
+
+    widgets = [{"kind": "list", "title": "Покупки", "items": ["молоко", "хлеб", "чай"], "column": "right"},
+               {"kind": "countdown", "title": "До отпуска", "date": "2027-06-01"},
+               {"kind": "progress", "title": "Книга", "share": 40, "caption": "глава 4 из 10", "column": "right"},
+               {"kind": "buttons", "title": "Быстро", "apps": ["Браузер", "Файлы"], "sites": ["wikipedia.org"]}]
+    check("тема и виджеты приняты", restyle({"theme": "ocean", "widget": widgets, "layout": {"hidden": ["computer", "rings"]}}))
+    shot("21-look-ocean")
+    check("светлая тема, крупные буквы и полоса снизу приняты", restyle({"theme": "paper", "text_size": 1.15, "bar": "bottom", "corners": 8}))
+    shot("22-look-paper")
+    saved = open(look).read()
+    check("нечитаемый вид не принят", not restyle({"colors": {"text": "#f4f1ea"}}) and open(look).read() == saved)
+    check("обычный вид вернулся", restyle({"reset": True}) and open(look).read().strip() == "{}")
+    shot("23-look-reset")
+
     # Блокировка (ADR 0051). В образе пароль человеку задаёт image/init.
     sh("echo agos:parol | chpasswd")
     press("super+l")

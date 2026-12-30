@@ -8,8 +8,9 @@ PanelWindow {
     id: window
     required property var modelData
     readonly property var bar: Core.bar
+    readonly property bool low: Core.look.bar === "bottom"
     screen: modelData
-    anchors { top: true; left: true; right: true }
+    anchors { top: !window.low; bottom: window.low; left: true; right: true }
     implicitHeight: Style.touch
     exclusiveZone: Style.touch
     color: "transparent"
@@ -23,7 +24,7 @@ PanelWindow {
         // На домашнем экране полоса сливается с фоном.
         color: Style.fade(Style.bar, window.bar.home === false ? 1 : 0.45)
         Behavior on color { ColorAnimation { duration: Style.motion } }
-        Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: Style.line }
+        Rectangle { anchors { left: parent.left; right: parent.right } y: window.low ? 0 : parent.height - 1; height: 1; color: Style.line }
     }
     RowLayout {
         anchors { fill: parent; rightMargin: 18 }

@@ -45,7 +45,7 @@ fn program(command: &mut Command) -> Result<()> {
         check(libc::setresgid(own, own, own))?;
     }
     command.env("WAYLAND_DISPLAY", "wayland-0");
-    for name in ["AGOS_RUN", "AGOS_UI", "AGOS_BACKDROP", "HYPRLAND_INSTANCE_SIGNATURE", "HYPRLAND_CMD", "QT_QUICK_BACKEND"] {
+    for name in ["AGOS_RUN", "AGOS_UI", "HYPRLAND_INSTANCE_SIGNATURE", "HYPRLAND_CMD", "QT_QUICK_BACKEND"] {
         command.env_remove(name);
     }
     Ok(())

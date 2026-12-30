@@ -5,7 +5,7 @@ import Quickshell
 
 GridLayout {
     Layout.fillWidth: true
-    columns: 3
+    columns: Core.look.tiles || 3
     uniformCellWidths: true
     columnSpacing: Style.gap
     rowSpacing: Style.gap

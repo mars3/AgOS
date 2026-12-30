@@ -9,6 +9,8 @@ on:
       - broker/**
       - control/**
       - shell/src/apps.rs
+      - shell/src/look.rs
+      - shell/src/interface.md
       - search/**
       - tests/fake_search.py
       - cloud/**

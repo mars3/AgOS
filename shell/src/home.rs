@@ -56,6 +56,8 @@ pub enum Message {
     Clear,
     Windows(Vec<windows::Window>),
     Open(String),
+    /// Кнопка виджета с адресом сайта.
+    Visit(String),
     /// Программа закончилась. `false`: с ошибкой.
     Ended(String, bool),
 }
@@ -320,6 +322,7 @@ impl Part for Home {
         let power = || if arg == "off" { Power::Off } else { Power::Reboot };
         Some(match what {
             "open" => Message::Open(text()?),
+            "visit" => Message::Visit(text().filter(|u| u.starts_with("https://"))?),
             "send" => Message::Send(text()?),
             "clear" => Message::Clear,
             "language" => Message::Language,
@@ -343,6 +346,8 @@ impl Part for Home {
         match message {
             Message::Tick => {
                 self.relist();
+                // Даты в виджетах, правки `look.json` руками.
+                crate::looks::publish();
                 self.ticks += 1;
                 let state = blocking(State::load, |s| Message::System(Box::new(s)));
                 if self.busy || !self.ticks.is_multiple_of(3) {
@@ -442,6 +447,9 @@ impl Part for Home {
                 }
                 self.opening = Some(id.clone());
                 return blocking(move || apps::run(&app, None), move |ok| Message::Ended(id, ok));
+            }
+            Message::Visit(url) => {
+                return blocking(move || crate::desk::launch("agos-browser", Some(&url)).is_ok(), |ok| Message::Ended("agos-browser".into(), ok));
             }
             Message::Ended(id, ok) => {
                 // Вторая копия могла передать просьбу первой и сразу закончиться.
