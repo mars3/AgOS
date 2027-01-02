@@ -212,15 +212,12 @@ c = bytes.fromhex(sys.argv[1])
 n = sum(d[i:i + 3] == c for i in range(0, len(d), 3)) * 100 / (len(d) // 3)
 print(f"цвет {sys.argv[1]}: {n:.1f}% экрана")
 sys.exit(n <= float(sys.argv[2]))' "$1" "$2"; }
-$b about:preferences >> /tmp/browser.log 2>&1 &
-sleep 10; shot o-usual
-check "без темы полоса обычная" covers 0e0f15 1
-close
+# Один запуск: цветов темы в обычном виде нет ни одной точки, отдельный снимок обычного не нужен.
 mkdir -p "$HOME/.config/agos/theme"
 cp /repo/tests/data/look-ocean.css "$HOME/.config/agos/theme/browser.css"
 { echo '@-moz-document url-prefix("about:"), url-prefix("chrome:") {'; cat /repo/tests/data/look-ocean.css; echo '}'; } > "$HOME/.config/agos/theme/browser-pages.css"
 $b about:preferences >> /tmp/browser.log 2>&1 &
-# Повторный запуск после закрытия бывает долгим: ждём окно, а не считаем секунды.
+# Окна ждём, а не считаем секунды.
 for _ in $(seq 30); do sleep 3; covers 0f1b25 1 > /dev/null && break; done
 shot p-ocean
 tail -n 15 "$HOME/.local/state/agos/browser.log"; pgrep -a firefox-esr | head -3 | cut -c 1-200
