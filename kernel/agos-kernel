@@ -32,7 +32,7 @@ RUNNING=${AGOS_UNAME:-$(uname -r)}
 # Свой выпуск отличается этим хвостом: по нему его узнают и эта команда, и read_kernel.
 TAIL=-0-agos
 NEED_GB=${AGOS_KERNEL_GB:-10}
-TOOLS="build-essential flex bison bc libssl-dev libelf-dev xz-utils zstd kmod cpio perl python3 squashfs-tools systemd-ukify"
+TOOLS="build-essential flex bison bc libssl-dev openssl libelf-dev dwarves gawk rsync xz-utils zstd kmod cpio perl python3 squashfs-tools systemd-ukify"
 
 die() {
 	echo "$1"
@@ -145,7 +145,12 @@ status() {
 	if building; then echo "Сборка идёт."; else echo "Сборка не идёт."; fi
 	[ ! -f "$S/state" ] || cat "$S/state"
 	[ ! -f "$W/out/release" ] || echo "Собранное ядро: $(cat "$W/out/release")"
-	[ ! -f "$S/log" ] || tail -n 15 "$S/log"
+	[ -f "$S/log" ] || return 0
+	# make идёт в несколько потоков: причина поломки часто намного выше конца журнала.
+	if ! building && [ ! -f "$W/out/release" ]; then
+		grep -E -m 8 'error:|[Ee]rror [0-9]|\*\*\*|not found' "$S/log" || true
+	fi
+	tail -n 15 "$S/log"
 }
 
 unmount_pack() {

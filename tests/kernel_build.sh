@@ -65,6 +65,8 @@ while kernel/agos-kernel status | head -n 1 | grep -qx 'Сборка идёт.';
 	df -h "$AGOS_ROOT" | tail -n 1
 done
 tail -n 40 "$T/state/log"
+echo "--- первые ошибки в журнале сборки ---"
+grep -n -B3 -m 20 -E 'error:|\*\*\*|not found|No such file' "$T/state/log" || true
 W="$AGOS_UBUNTU/root/var/agos-kernel"
 [ -f "$W/out/release" ] || die "ядро не собралось"
 new=$(cat "$W/out/release")
