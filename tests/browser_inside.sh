@@ -200,7 +200,10 @@ exec > /out/theme.log 2>&1
 shot() { sleep "${2:-2}"; grim "/out/shots/$1.png"; }
 check() { what=$1; shift; if "$@"; then echo "хорошо: $what"; else echo "ПЛОХО: $what"; fi; }
 b=/usr/bin/agos-browser
+# Тему браузер берёт только при новом запуске: прежний должен закрыться весь.
+close() { pkill firefox-esr; for _ in $(seq 20); do pgrep firefox-esr > /dev/null || break; sleep 0.5; done; pkill -9 firefox-esr; sleep 2; }
 wtype -s 100000 -k Shift_L &
+close
 # Выбранная тема (ADR 0065): окно и собственные страницы. Обычные цвета сначала, чтобы было с чем сравнить.
 # Доля точек экрана ровно такого цвета больше $2 процентов.
 covers() { grim -t ppm - | python3 -c 'import sys
@@ -212,7 +215,7 @@ sys.exit(n <= float(sys.argv[2]))' "$1" "$2"; }
 $b about:preferences >> /tmp/browser.log 2>&1 &
 sleep 10; shot o-usual
 check "без темы полоса обычная" covers 0e0f15 1
-pkill -o firefox-esr; sleep 3
+close
 mkdir -p "$HOME/.config/agos/theme"
 cp /repo/tests/data/look-ocean.css "$HOME/.config/agos/theme/browser.css"
 { echo '@-moz-document url-prefix("about:"), url-prefix("chrome:") {'; cat /repo/tests/data/look-ocean.css; echo '}'; } > "$HOME/.config/agos/theme/browser-pages.css"
@@ -221,7 +224,7 @@ sleep 10; shot p-ocean
 check "полоса браузера взяла тему" covers 0f1b25 1
 check "страницы браузера взяли тему" covers 06121c 20
 rm -r "$HOME/.config/agos/theme"
-pkill -o firefox-esr; sleep 3
+close
 echo "проверка темы дошла до конца"
 labwc --exit
 S

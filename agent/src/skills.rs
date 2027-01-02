@@ -391,13 +391,13 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "desk_close" => ("desk.close", String::new(), String::new(), true),
         "read_journal" => ("journal.read", String::new(), String::new(), true),
         "read_interface" => ("ui.read", String::new(), String::new(), true),
-        _ => ("ui.look", String::new(), restyle(&call.name, &args)?.to_string(), false),
+        _ => ("ui.look", String::new(), restyle(&call.name, &args, question)?.to_string(), false),
     };
     Some((Ask { tool: tool.into(), object, text, reason: words(question), ..Ask::default() }, read))
 }
 
 /// Функция про вид экрана как заплатка для `ui.look` (ADR 0065).
-fn restyle(name: &str, args: &Value) -> Option<Value> {
+fn restyle(name: &str, args: &Value, question: &str) -> Option<Value> {
     let arg = |name: &str| match args.get(name) {
         Some(Value::String(s)) => Some(s.clone()),
         Some(Value::Number(n)) => Some(n.to_string()),
@@ -430,6 +430,12 @@ fn restyle(name: &str, args: &Value) -> Option<Value> {
             let mut widget = json!({"kind": kind, "title": arg("title").unwrap_or_default()});
             // Без содержимого это правка заголовка или колонки: прежнее остаётся.
             if !content.is_empty() {
+                // Модель не знает, какой сейчас год: не названный человеком берётся ближайший.
+                let named = question.split(|c: char| !c.is_ascii_digit()).any(|n| n.len() == 4 && n.starts_with("20"));
+                let content = match kind.as_str() {
+                    "countdown" => look::spoken_date(&content, look::today(), named).unwrap_or(content),
+                    _ => content,
+                };
                 widget[field] = content.into();
             }
             json!({"widget": widget})

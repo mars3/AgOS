@@ -227,6 +227,43 @@ pub fn date(s: &str) -> Option<(i64, u32, u32)> {
     (parts.next().is_none() && (1970..=2200).contains(&y) && (1..=12).contains(&m) && d >= 1 && d <= long[m as usize - 1]).then_some((y, m, d))
 }
 
+/// Дата словами и цифрами: «2027-06-01», «01.06», «06-01», «1 июня», «первое июня 2027».
+/// Без года, а также когда `keep_year` ложно, берётся ближайшая такая дата не раньше `today`.
+pub fn spoken_date(said: &str, today: i64, keep_year: bool) -> Option<String> {
+    const MONTHS: [&str; 12] = ["янв", "фев", "мар", "апр", "ма", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+    const DAYS: [&str; 10] = ["перв", "втор", "трет", "четверт", "пят", "шест", "седьм", "восьм", "девят", "десят"];
+    let s = said.trim().to_lowercase().replace('ё', "е");
+    let words: Vec<&str> = s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let numbers: Vec<i64> = words.iter().filter_map(|w| w.trim_end_matches(|c: char| !c.is_ascii_digit()).parse().ok()).collect();
+    // «Марта» начинается и с «ма», поэтому март ищется раньше мая.
+    let named = words.iter().find_map(|w| MONTHS.iter().position(|m| if *m == "ма" { ["май", "мая", "мае"].contains(w) } else { w.starts_with(m) }));
+    let year = numbers.iter().copied().find(|n| *n >= 1970);
+    let short: Vec<i64> = numbers.iter().copied().filter(|n| *n < 1970).collect();
+    let (month, dom) = if let Some(m) = named {
+        let spoken = words.iter().find_map(|w| DAYS.iter().position(|d| w.starts_with(d))).map(|i| i as i64 + 1);
+        (m as i64 + 1, short.first().copied().or(spoken)?)
+    } else if let [a, b] = short[..] {
+        // С годом впереди идёт месяц и день, точками пишут день и месяц.
+        if s.contains('.') { (b, a) } else { (a, b) }
+    } else {
+        return None;
+    };
+    let build = |y: i64| {
+        let text = format!("{y:04}-{month:02}-{dom:02}");
+        date(&text).map(|(y, m, d)| (day(y, m, d), text))
+    };
+    if let Some(y) = year.filter(|_| keep_year) {
+        return build(y).map(|d| d.1);
+    }
+    let from = 1970 + today / 366;
+    (from..from + 12).filter_map(build).find(|d| d.0 >= today).map(|d| d.1)
+}
+
+/// Сегодняшний номер дня по UTC.
+pub fn today() -> i64 {
+    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) / 86_400) as i64
+}
+
 /// Номер дня от 1970-01-01.
 pub fn day(y: i64, m: u32, d: u32) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -308,8 +345,8 @@ fn widget(v: &Value, old: Option<&Value>) -> Res<Value> {
         }
         "countdown" => {
             let when = get("date");
-            date(&when).ok_or("«date»: дата вида 2027-01-31")?;
-            put("date", when.into());
+            let found = spoken_date(&when, today(), true).ok_or_else(|| format!("«date»: дата вида 2027-01-31, а получено «{}»", when.chars().take(40).collect::<String>()))?;
+            put("date", found.into());
         }
         "clock" => {
             let hours = number(all.get("utc").unwrap_or(&Value::Null), "utc", -12.0, 14.0)?;
@@ -647,6 +684,20 @@ mod tests {
             assert_eq!(find_widget(&look, said), Some(0), "{said}");
         }
         assert_eq!((find_widget(&look, "отпуск"), find_widget(&look, "погода"), find_widget(&look, "список")), (Some(1), None, None));
+    }
+
+    #[test]
+    fn a_date_is_understood_the_way_it_is_said() {
+        let today = day(2027, 1, 2);
+        for said in ["2027-06-01", "01.06.2027", "01.06", "06-01", "1 июня", "первое июня", "June 1: 1 июня 2027 года"] {
+            assert_eq!(spoken_date(said, today, true).as_deref(), Some("2027-06-01"), "{said}");
+        }
+        assert_eq!(spoken_date("2025-06-01", today, true).as_deref(), Some("2025-06-01"));
+        assert_eq!(spoken_date("2025-06-01", today, false).as_deref(), Some("2027-06-01"));
+        assert_eq!(spoken_date("8 марта", today, true).as_deref(), Some("2027-03-08"));
+        assert_eq!(spoken_date("9 мая", today, true).as_deref(), Some("2027-05-09"));
+        assert_eq!(spoken_date("1 января", today, true).as_deref(), Some("2028-01-01"));
+        assert_eq!((spoken_date("скоро", today, true), spoken_date("31.02.2027", today, true)), (None, None));
     }
 
     #[test]
