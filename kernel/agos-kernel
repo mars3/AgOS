@@ -32,7 +32,7 @@ RUNNING=${AGOS_UNAME:-$(uname -r)}
 # Свой выпуск отличается этим хвостом: по нему его узнают и эта команда, и read_kernel.
 TAIL=-0-agos
 NEED_GB=${AGOS_KERNEL_GB:-10}
-TOOLS="build-essential flex bison bc libssl-dev openssl libelf-dev dwarves gawk rsync xz-utils zstd kmod cpio perl python3 squashfs-tools systemd-ukify"
+TOOLS="build-essential flex bison bc libssl-dev openssl libelf-dev gawk rsync xz-utils zstd kmod cpio perl python3 squashfs-tools systemd-ukify"
 
 die() {
 	echo "$1"
@@ -106,13 +106,15 @@ build() {
 		# Отладочные сведения занимают гигабайты и для работы не нужны.
 		scripts/config --set-str LOCALVERSION '' --disable LOCALVERSION_AUTO --disable DEBUG_INFO_BTF \
 			--disable DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT --disable DEBUG_INFO_DWARF4 --disable DEBUG_INFO_DWARF5 --enable DEBUG_INFO_NONE
+		# Подписи модулей нет: ключа тоже. В настройках Alpine стоит путь к ключу их сборщика,
+		# которого здесь не существует, а свой закрытый ключ заводить незачем.
+		scripts/config --set-str MODULE_SIG_KEY '' --disable MODULE_SIG_ALL --set-str SYSTEM_TRUSTED_KEYS '' \
+			--set-str SYSTEM_REVOCATION_KEYS ''
 		make olddefconfig
 		nice -n 10 make -j$(nproc) LOCALVERSION=$TAIL bzImage modules
 		make LOCALVERSION=$TAIL INSTALL_MOD_PATH=$INSIDE/out INSTALL_MOD_STRIP=1 modules_install
 		cp arch/x86/boot/bzImage $INSIDE/out/vmlinuz
 		make -s LOCALVERSION=$TAIL kernelrelease > $INSIDE/out/release
-		# Ключ, которым сборка подписала модули, одноразовый и дальше никому не нужен.
-		rm -f certs/signing_key.pem
 		find $INSIDE/out/lib/modules -maxdepth 2 \\( -name build -o -name source \\) -type l -delete
 	" || die "Ядро не собралось, причина выше"
 	say "Собрано $(cat "$W/out/release"). Дальше: agos-kernel package"
