@@ -59,9 +59,10 @@ export AGOS_KERNEL="$T/state" AGOS_UBUNTU="$T/ubuntu" AGOS_UBUNTU_TOOL="$AGOS_RO
 	AGOS_UNAME="$stock" AGOS_KERNEL_GB=8
 began=$(date +%s)
 kernel/agos-kernel start
-while kernel/agos-kernel status | head -n 1 | grep -qx 'Сборка идёт.'; do
+# Без конвейера: head закрыл бы его раньше, и с pipefail цикл кончился бы посреди сборки.
+while state=$(kernel/agos-kernel status); [[ $state == "Сборка идёт."* ]]; do
 	sleep 300
-	kernel/agos-kernel status | tail -n 3
+	tail -n 3 "$T/state/log"
 	df -h "$AGOS_ROOT" | tail -n 1
 done
 tail -n 40 "$T/state/log"
