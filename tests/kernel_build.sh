@@ -90,7 +90,8 @@ cp "$T/package/system.squashfs" "$T/package/agos-a.efi" "$WORK/"
 tool_sh "cd /work && for s in linux initrd cmdline; do objcopy -O binary --only-section=.\$s agos-a.efi uki.\$s; done"
 grep -q "agos.slot=a " "$WORK/uki.cmdline" || die "в agos-a.efi нет agos.slot=a"
 [ "$(stat -c %s "$WORK/system.squashfs")" -le $((2048 << 20)) ] || die "проверочная система не помещается в раздел"
-truncate -s 3G "$WORK/disk.img"
+# init требует не меньше 3 ГиБ свободного под данные. Файл разреженный, места не занимает.
+truncate -s 8G "$WORK/disk.img"
 tool_sh "printf '%s\n' 'label: gpt' 'size=2GiB, type=linux, name=\"agos-a\"' 'size=16MiB, type=linux, name=\"agos-models\"' | sfdisk -q /work/disk.img"
 dd if="$WORK/system.squashfs" of="$WORK/disk.img" bs=1M seek=1 conv=notrunc,sparse status=none
 log="$WORK/boot.log"
