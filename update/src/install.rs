@@ -107,15 +107,13 @@ fn arrange(dir: &Path, slot: Slot, order: &str, tries: Option<&str>) -> io::Resu
     sync_dir(dir)
 }
 
-/// Безопасный режим берёт ядро и копию, которые сейчас работают: у новой копии
+/// Безопасный режим берёт UKI и копию, которые сейчас работают: у новой копии
 /// может быть другое ядро, и его модулей в старой нет.
 fn point_safe(dir: &Path, running: Slot) -> io::Result<()> {
     let path = dir.join("agos-safe.conf");
     let other = running.other().letter();
     let letter = running.letter();
-    let text = fs::read_to_string(&path)?
-        .replace(&format!("/agos-{other}/"), &format!("/agos-{letter}/"))
-        .replace(&format!("agos.slot={other}"), &format!("agos.slot={letter}"));
+    let text = fs::read_to_string(&path)?.replace(&format!("/agos-{other}/"), &format!("/agos-{letter}/"));
     replace(&path, &text)?;
     sync_dir(dir)
 }
@@ -187,10 +185,11 @@ pub fn install(
 
     let folder = target.esp.join(format!("agos-{}", new.letter()));
     fs::create_dir_all(&folder).map_err(broken("ESP"))?;
-    for name in ["vmlinuz-lts", "initramfs-lts"] {
+    for (kind, name) in [("", "agos.efi"), ("-safe", "safe.efi")] {
+        let source = format!("agos-{}{kind}.efi", new.letter());
         let next = folder.join(format!("{name}.new"));
         let _ = fs::remove_file(&next);
-        put(&package.join(name), file(name), &next, &|| Ok(()))?;
+        put(&package.join(&source), file(&source), &next, &|| Ok(()))?;
         fs::rename(&next, folder.join(name)).map_err(broken(name))?;
     }
     sync_dir(&folder).map_err(broken("ESP"))?;
@@ -227,19 +226,57 @@ pub fn verify_menu(esp: &Path, expected: Slot) -> Result<(), Refusal> {
         let field = |key: &str| {
             text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(' ')).unwrap_or_default().to_string()
         };
-        all.push((spent, field("sort-key"), name, field("linux"), field("initrd"), field("options")));
+        all.push((spent, field("sort-key"), name, field("uki")));
     }
     all.sort();
-    let Some((spent, _, name, linux, initrd, options)) = all.first() else { return Err(lost("меню пустое")) };
-    if *spent || Slot::from_cmdline(options) != Some(expected) {
+    let Some((spent, _, name, uki)) = all.first() else { return Err(lost("меню пустое")) };
+    if *spent {
         return Err(lost(name));
     }
-    for file in [linux, initrd] {
-        if file.is_empty() || !esp.join(file.trim_start_matches('/')).is_file() {
-            return Err(lost("нет ядра или initramfs"));
-        }
+    if uki.is_empty() {
+        return Err(lost("в записи нет UKI"));
+    }
+    let cmdline = uki_cmdline(&esp.join(uki.trim_start_matches('/'))).map_err(|_| lost("UKI не читается"))?;
+    if Slot::from_cmdline(&cmdline) != Some(expected) {
+        return Err(lost(name));
     }
     Ok(())
+}
+
+/// Командная строка из секции `.cmdline` файла PE: копию называет сам UKI, а не запись.
+fn uki_cmdline(path: &Path) -> io::Result<String> {
+    let bad = || io::Error::other("не UKI");
+    let mut file = File::open(path)?;
+    let mut at = |offset: u64, into: &mut [u8]| {
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(into)
+    };
+    let le = |b: &[u8]| b.iter().rev().fold(0u64, |n, &byte| n << 8 | u64::from(byte));
+    let mut dos = [0; 64];
+    at(0, &mut dos)?;
+    let pe = le(&dos[60..64]);
+    let mut head = [0; 24];
+    at(pe, &mut head)?;
+    if &dos[..2] != b"MZ" || &head[..4] != b"PE\0\0" {
+        return Err(bad());
+    }
+    let table = pe + 24 + le(&head[20..22]);
+    for index in 0..le(&head[6..8]) {
+        let mut section = [0; 40];
+        at(table + index * 40, &mut section)?;
+        if &section[..8] == b".cmdline" {
+            // VirtualSize это длина строки, SizeOfRawData выровнен вверх.
+            let size = le(&section[8..12]).min(le(&section[16..20]));
+            if size > 4096 {
+                return Err(bad());
+            }
+            let mut text = vec![0; size as usize];
+            at(le(&section[20..24]), &mut text)?;
+            let text = String::from_utf8(text).map_err(|_| bad())?;
+            return Ok(text.trim_end_matches('\0').to_string());
+        }
+    }
+    Err(bad())
 }
 
 /// «Попробовать прежнюю версию»: одна загрузка другой копии. Следующее

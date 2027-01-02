@@ -1,10 +1,10 @@
-# Загрузочный раздел: по одному UKI на копию и для безопасного режима (ADR 0050).
+# Загрузочный раздел: у каждой копии свой UKI и UKI безопасного режима (ADR 0050, 0072).
 # Подключается через source из build/image.sh и из tests/uki_boot.sh: проверяется
 # тот же код, что собирает образ. Нужны build/common.sh, TOOL и WORK внутри TOOL.
 # UKI это один файл EFI с ядром, initramfs и командной строкой. Прошивок и
 # драйверов видеокарт в нём нет: они в копии системы и грузятся после перехода.
 
-# Крупнее этого UKI не бывает: на ESP 512 МиБ должны помещаться три и запасной.
+# Крупнее этого UKI не бывает: на ESP 512 МиБ должны помещаться четыре и запасной.
 UKI_MAX_MIB=96
 
 # Что не должно попасть в initramfs: прошивки и драйверы настоящих видеокарт.
@@ -45,20 +45,21 @@ CONF
 	# Название латиницей: в шрифте прошивки кириллицы обычно нет. Порядок задаёт
 	# sort-key: A, B, безопасный режим. Запись без попыток загрузчик ставит в конец
 	# и сам выбирает первую. Строки default в loader.conf быть не должно: она
-	# выбирает запись и без попыток (ADR 0023). Строки options в записях нет:
-	# командная строка лежит внутри UKI.
+	# выбирает запись и без попыток (ADR 0023). Ключ записи «uki», а не «efi»:
+	# попытки systemd-boot считает только у linux и uki (ADR 0072). Строки options
+	# нет: командная строка лежит внутри UKI, и под Secure Boot она подписана.
 	for slot in a b; do
 		make_uki "agos.slot=$slot $common" "$1/agos-$slot/agos.efi"
+		make_uki "agos.slot=$slot agos.safe=1 $common" "$1/agos-$slot/safe.efi"
 		cat > "$tree/loader/entries/agos-$slot+1.conf" <<CONF
 title AgOS ${slot^^}
 sort-key agos-$slot
-efi /agos-$slot/agos.efi
+uki /agos-$slot/agos.efi
 CONF
 	done
-	make_uki "agos.slot=b agos.safe=1 $common" "$1/agos-b/safe.efi"
 	cat > "$tree/loader/entries/agos-safe.conf" <<'CONF'
 title AgOS Safe Mode
 sort-key agos-safe
-efi /agos-b/safe.efi
+uki /agos-b/safe.efi
 CONF
 }

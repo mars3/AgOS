@@ -1,5 +1,5 @@
 #!/bin/sh
-# Поднимет ли загрузчик обе копии: у каждой на ESP ядро, initramfs и запись.
+# Поднимет ли загрузчик обе копии: у каждой на ESP оба UKI и запись (ADR 0072).
 # Спрашивать перед перезагрузкой после обновления. ESP только читается.
 dir=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$dir/../../../../.." && pwd)
@@ -18,7 +18,7 @@ mkdir -p "$root/run/esp-check"
 mount -t vfat -o ro "/dev/$esp" "$root/run/esp-check" || exit 1
 bad=0
 for slot in a b; do
-	for file in "agos-$slot/vmlinuz-lts" "agos-$slot/initramfs-lts"; do
+	for file in "agos-$slot/agos.efi" "agos-$slot/safe.efi"; do
 		[ -s "$root/run/esp-check/$file" ] || { echo "agos-platform: нет $file" >&2; bad=1; }
 	done
 	set -- "$root/run/esp-check/loader/entries/agos-$slot.conf" "$root/run/esp-check/loader/entries/agos-$slot+"*.conf

@@ -277,39 +277,8 @@ esp_img="$WORK/esp.img"
 rm -f "$esp_img"
 truncate -s $((ESP_SECTORS * 512)) "$esp_img"
 tool_sh "mkfs.vfat -F 32 -n ESP /work/esp.img"
-# Ядро, initramfs и командная строка лежат порознь: счётчик попыток systemd-boot считает
-# только записи linux и uki, а не efi (ADR 0063). UKI из build/esp.sh в образ не идёт.
-mkdir -p "$ESP_TREE/EFI/BOOT" "$ESP_TREE/EFI/systemd" "$ESP_TREE/loader/entries"
-cp "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$ESP_TREE/EFI/BOOT/BOOTX64.EFI"
-cp "$ROOTFS/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$ESP_TREE/EFI/systemd/systemd-bootx64.efi"
-cat > "$ESP_TREE/loader/loader.conf" <<'EOF'
-timeout 3
-editor no
-auto-entries no
-auto-firmware no
-EOF
-# Название латиницей: в шрифте прошивки кириллицы обычно нет. Порядок задаёт
-# sort-key: A, B, безопасный режим. Запись без попыток загрузчик ставит в конец
-# и сам выбирает первую. Строки default в loader.conf быть не должно: она
-# выбирает запись и без попыток (ADR 0023).
-for slot in a b; do
-	mkdir -p "$ESP_TREE/agos-$slot"
-	cp "$ROOTFS/boot/vmlinuz-lts" "$ROOTFS/boot/initramfs-lts" "$ESP_TREE/agos-$slot/"
-	cat > "$ESP_TREE/loader/entries/agos-$slot+1.conf" <<EOF
-title AgOS ${slot^^}
-sort-key agos-$slot
-linux /agos-$slot/vmlinuz-lts
-initrd /agos-$slot/initramfs-lts
-options agos.slot=$slot panic=10 console=ttyS0,115200 console=tty0
-EOF
-done
-cat > "$ESP_TREE/loader/entries/agos-safe.conf" <<'EOF'
-title AgOS Safe Mode
-sort-key agos-safe
-linux /agos-b/vmlinuz-lts
-initrd /agos-b/initramfs-lts
-options agos.slot=b agos.safe=1 panic=10 console=ttyS0,115200 console=tty0
-EOF
+# У каждой копии UKI в обычном и безопасном виде, записи с ключом uki (ADR 0072).
+make_esp_tree esp-tree
 tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader agos-a agos-b ::/"
 
 echo "agos: модели"

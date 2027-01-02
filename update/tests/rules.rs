@@ -53,7 +53,15 @@ impl Release {
         key(&release.dir.0, "good");
         fs::create_dir(release.package()).unwrap();
         for name in FILES {
-            fs::write(release.package().join(name), format!("содержимое {name}")).unwrap();
+            let body = match name.strip_suffix(".efi") {
+                Some(stem) => {
+                    let slot = if stem.starts_with("agos-a") { "a" } else { "b" };
+                    let safe = if stem.ends_with("-safe") { " agos.safe=1" } else { "" };
+                    uki(&format!("agos.slot={slot}{safe} новый={name}"))
+                }
+                None => format!("содержимое {name}").into_bytes(),
+            };
+            fs::write(release.package().join(name), body).unwrap();
         }
         release.manifest(&release.text(version));
         release.sign("good");
@@ -247,6 +255,24 @@ fn the_command_takes_no_path_and_no_switch() {
     }
 }
 
+/// Наименьший PE с секцией `.cmdline`: столько `agos-update` из UKI и читает.
+fn uki(cmdline: &str) -> Vec<u8> {
+    let mut file = vec![0; 128];
+    file[..2].copy_from_slice(b"MZ");
+    file[60] = 64;
+    file[64..68].copy_from_slice(b"PE\0\0");
+    file[70] = 1; // секций
+    // Таблица секций сразу за заголовком: SizeOfOptionalHeader равен нулю.
+    let mut section = [0; 40];
+    section[..8].copy_from_slice(b".cmdline");
+    section[8..12].copy_from_slice(&(cmdline.len() as u32).to_le_bytes());
+    section[16..20].copy_from_slice(&(cmdline.len() as u32).to_le_bytes());
+    section[20..24].copy_from_slice(&128u32.to_le_bytes());
+    file[88..128].copy_from_slice(&section);
+    file.extend_from_slice(cmdline.as_bytes());
+    file
+}
+
 /// ESP и раздел копии из обычных файлов: записи загрузчика как их кладёт build/image.sh.
 struct Disk {
     dir: Dir,
@@ -259,15 +285,15 @@ impl Disk {
         fs::create_dir_all(&menu).unwrap();
         for slot in ["a", "b"] {
             fs::create_dir_all(disk.esp().join(format!("agos-{slot}"))).unwrap();
-            fs::write(disk.esp().join(format!("agos-{slot}/initramfs-lts")), "старый initramfs").unwrap();
-            fs::write(disk.esp().join(format!("agos-{slot}/vmlinuz-lts")), "старое ядро").unwrap();
+            fs::write(disk.esp().join(format!("agos-{slot}/agos.efi")), uki(&format!("agos.slot={slot} panic=10"))).unwrap();
+            fs::write(disk.esp().join(format!("agos-{slot}/safe.efi")), uki(&format!("agos.slot={slot} agos.safe=1"))).unwrap();
             fs::write(
                 menu.join(format!("agos-{slot}+1.conf")),
-                format!("title AgOS {slot}\nsort-key agos-{slot}\nlinux /agos-{slot}/vmlinuz-lts\ninitrd /agos-{slot}/initramfs-lts\noptions agos.slot={slot}\n"),
+                format!("title AgOS {slot}\nsort-key agos-{slot}\nuki /agos-{slot}/agos.efi\n"),
             )
             .unwrap();
         }
-        fs::write(menu.join("agos-safe.conf"), "sort-key agos-safe\nlinux /agos-b/vmlinuz-lts\noptions agos.slot=b agos.safe=1\n")
+        fs::write(menu.join("agos-safe.conf"), "sort-key agos-safe\nuki /agos-b/safe.efi\n")
             .unwrap();
         fs::write(disk.slot(), vec![0; 4096]).unwrap();
         disk
@@ -311,17 +337,16 @@ fn the_new_copy_boots_first_with_one_try() {
     assert_eq!(disk.install(&release, Slot::A, &|| Ok(())), Ok("0.8".into()));
     let system = fs::read(release.package().join("system.squashfs")).unwrap();
     assert_eq!(fs::read(disk.slot()).unwrap()[..system.len()], system[..]);
-    assert_eq!(
-        fs::read(disk.esp().join("agos-b/vmlinuz-lts")).unwrap(),
-        fs::read(release.package().join("vmlinuz-lts")).unwrap()
-    );
-    assert_eq!(fs::read_to_string(disk.esp().join("agos-a/vmlinuz-lts")).unwrap(), "старое ядро");
+    for (on_esp, in_package) in [("agos-b/agos.efi", "agos-b.efi"), ("agos-b/safe.efi", "agos-b-safe.efi")] {
+        assert_eq!(fs::read(disk.esp().join(on_esp)).unwrap(), fs::read(release.package().join(in_package)).unwrap());
+    }
+    assert_eq!(fs::read(disk.esp().join("agos-a/agos.efi")).unwrap(), uki("agos.slot=a panic=10"));
     let names: Vec<String> = disk.menu().into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, ["agos-a+1.conf", "agos-b+1.conf", "agos-safe.conf"]);
     assert!(disk.entry("agos-b+1.conf").contains("sort-key agos-1\n"));
     assert!(disk.entry("agos-a+1.conf").contains("sort-key agos-2\n"));
     // Безопасный режим остаётся на копии, которая точно работает.
-    assert!(disk.entry("agos-safe.conf").contains("linux /agos-a/vmlinuz-lts\noptions agos.slot=a agos.safe=1"));
+    assert!(disk.entry("agos-safe.conf").contains("uki /agos-a/safe.efi"));
 }
 
 #[test]
@@ -405,7 +430,7 @@ fn the_previous_version_boots_once_and_then_gives_way() {
     assert_eq!(verify_menu(&esp, Slot::A), Ok(()));
     let names: Vec<String> = disk.menu().into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, ["agos-a+1.conf", "agos-b+1.conf", "agos-safe.conf"]);
-    assert!(disk.entry("agos-safe.conf").contains("agos.slot=a"));
+    assert!(disk.entry("agos-safe.conf").contains("uki /agos-a/safe.efi"));
 }
 
 #[test]
@@ -422,7 +447,12 @@ fn a_menu_that_would_boot_the_wrong_copy_is_noticed() {
     let disk = Disk::new();
     assert_eq!(verify_menu(&disk.esp(), Slot::A), Ok(()));
     assert!(verify_menu(&disk.esp(), Slot::B).is_err());
-    fs::remove_file(disk.esp().join("agos-a/vmlinuz-lts")).unwrap();
+    // UKI чужой копии под своим именем: загрузчик поднял бы не ту.
+    fs::write(disk.esp().join("agos-a/agos.efi"), uki("agos.slot=b")).unwrap();
+    assert!(verify_menu(&disk.esp(), Slot::A).is_err());
+    fs::write(disk.esp().join("agos-a/agos.efi"), "не PE").unwrap();
+    assert!(verify_menu(&disk.esp(), Slot::A).is_err());
+    fs::remove_file(disk.esp().join("agos-a/agos.efi")).unwrap();
     assert!(verify_menu(&disk.esp(), Slot::A).is_err());
 }
 
