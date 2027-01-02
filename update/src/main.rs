@@ -1,7 +1,7 @@
-//! `agos-update check|install|previous|keep|booted`. Путь, сертификат и отказ от проверки в
+//! `agos-update check|install|try|try-local|previous|keep|booted`. Путь, сертификат и отказ от проверки в
 //! командной строке не задаются (ADR 0047).
 //!
-//! `install` это явная команда человека в консоли root (ADR 0006). Компьютер
+//! `install` и `try` это явная команда человека в консоли root (ADR 0006). Компьютер
 //! она не перезагружает.
 
 use std::fs;
@@ -9,8 +9,8 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use agos_update::{
-    Refusal, Slot, Target, Version, check, install, keep, partitions, previous, raise_floor, read_floor,
-    release_version, source,
+    Kind, Refusal, Slot, Target, Version, check, install, keep, partitions, previous, raise_floor, read_floor,
+    release_version, source, try_local,
 };
 
 const CONFIG: &str = "/etc/agos/update.conf";
@@ -19,6 +19,8 @@ const RELEASE: &str = "/etc/agos-release";
 const FLOOR: &str = "/var/agos/update/floor";
 const ESP: &str = "/run/agos-update-esp";
 const LOCK: &str = "/run/agos-update.lock";
+/// Сюда кладёт пакет тот, кто собирает своё ядро. Путь не задаётся в команде.
+const LOCAL: &str = "/var/agos/kernel/package";
 
 fn installed() -> Result<Version, Refusal> {
     fs::read_to_string(RELEASE).ok().and_then(|t| release_version(&t)).ok_or(Refusal::BadFloor)
@@ -54,10 +56,10 @@ fn on_disk<T>(work: impl FnOnce(&Target) -> Result<T, Refusal>) -> Result<T, Ref
     result
 }
 
-fn put_in() -> Result<Version, Refusal> {
+fn put_in(kind: Kind) -> Result<Version, Refusal> {
     let package = source(Path::new(CONFIG), 0)?;
     let (installed, floor) = (installed()?, read_floor(Path::new(FLOOR))?);
-    on_disk(|target| install(&package, Path::new(ANCHOR), &installed, floor.as_ref(), target))
+    on_disk(|target| install(&package, Path::new(ANCHOR), &installed, floor.as_ref(), target, kind))
 }
 
 fn main() -> ExitCode {
@@ -70,7 +72,29 @@ fn main() -> ExitCode {
             let version = check(&package, Path::new(ANCHOR), &installed()?, floor.as_ref())?;
             Ok(format!("Обновление {version} подписано и подходит."))
         })(),
-        ["install"] => put_in().map(|v| format!("Версия {v} записана во вторую копию. Перезагрузите компьютер.")),
+        ["install"] => {
+            put_in(Kind::Main).map(|v| format!("Версия {v} записана во вторую копию. Перезагрузите компьютер."))
+        }
+        ["try"] => put_in(Kind::Trial).map(|v| {
+            format!("Версия {v} записана во вторую копию на пробу: одно включение. Чтобы оставить её: agos-update keep.")
+        }),
+        ["try-local"] => (|| {
+            // Со своего ядра другая копия — единственная с заводским: её не затирать.
+            let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+            if kernel.trim_end().ends_with("-agos") {
+                return Err(Refusal::Write(
+                    "сейчас работает своё ядро: вернитесь на заводскую копию (agos-update previous)".into(),
+                ));
+            }
+            let (installed, floor) = (installed()?, read_floor(Path::new(FLOOR))?);
+            on_disk(|target| try_local(Path::new(LOCAL), 0, &installed, floor.as_ref(), target))
+        })()
+        .map(|v| {
+            format!(
+                "Своя сборка {v} без подписи записана во вторую копию на одно включение. Заработала: agos-update keep.\n\
+                 При включённом Secure Boot она не запустится, вернётся прежняя."
+            )
+        }),
         ["previous"] => on_disk(previous).map(|()| {
             "Следующее включение запустит прежнюю версию, один раз. Чтобы оставить её: agos-update keep.".into()
         }),
@@ -83,7 +107,7 @@ fn main() -> ExitCode {
             Ok(String::new())
         })(),
         _ => {
-            eprintln!("agos-update check | install | previous | keep | booted");
+            eprintln!("agos-update check | install | try | try-local | previous | keep | booted");
             return ExitCode::from(2);
         }
     };

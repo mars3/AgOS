@@ -7,8 +7,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agos_update::{
-    FILES, Refusal, Slot, Target, Version, check, install, keep, partitions, previous, raise_floor, read_floor,
-    release_version, source, verify_menu,
+    FILES, Kind, Refusal, Slot, Target, Version, check, install, keep, partitions, previous, raise_floor, read_floor,
+    release_version, source, try_local, verify_menu,
 };
 use sha2::{Digest, Sha256};
 
@@ -326,7 +326,7 @@ impl Disk {
     fn install(&self, release: &Release, running: Slot, flush: &dyn Fn() -> std::io::Result<()>) -> Result<String, Refusal> {
         let (slot, esp) = (self.slot(), self.esp());
         let target = Target { running, slot: &slot, esp: &esp, flush };
-        install(&release.package(), &release.anchor(), &Version::parse("0.7").unwrap(), None, &target)
+        install(&release.package(), &release.anchor(), &Version::parse("0.7").unwrap(), None, &target, Kind::Main)
             .map(|v| v.to_string())
     }
 }
@@ -347,6 +347,49 @@ fn the_new_copy_boots_first_with_one_try() {
     assert!(disk.entry("agos-a+1.conf").contains("sort-key agos-2\n"));
     // Безопасный режим остаётся на копии, которая точно работает.
     assert!(disk.entry("agos-safe.conf").contains("uki /agos-a/safe.efi"));
+}
+
+#[test]
+fn a_trial_copy_boots_once_and_the_working_one_stays_first() {
+    let (release, disk) = (Release::new("0.8"), Disk::new());
+    let (slot, esp) = (disk.slot(), disk.esp());
+    let target = Target { running: Slot::A, slot: &slot, esp: &esp, flush: &|| Ok(()) };
+    let seven = Version::parse("0.7").unwrap();
+    install(&release.package(), &release.anchor(), &seven, None, &target, Kind::Trial).unwrap();
+    assert!(disk.entry("agos-try+1.conf").contains("uki /agos-b/agos.efi"));
+    assert!(disk.entry("agos-a+1.conf").contains("sort-key agos-1\n"));
+    assert!(disk.entry("agos-b+0-1.conf").contains("sort-key agos-2\n"));
+    assert_eq!(verify_menu(&esp, Slot::B), Ok(()));
+    // Загрузчик списал разовую попытку: дальше снова прежняя.
+    let menu = esp.join("loader/entries");
+    fs::rename(menu.join("agos-try+1.conf"), menu.join("agos-try+0-1.conf")).unwrap();
+    assert_eq!(verify_menu(&esp, Slot::A), Ok(()));
+    keep(&esp, Slot::B).unwrap();
+    assert_eq!(verify_menu(&esp, Slot::B), Ok(()));
+}
+
+#[test]
+fn an_own_kernel_needs_no_signature_but_only_goes_in_on_trial() {
+    let (release, disk) = (Release::new("0.7"), Disk::new());
+    let package = release.package();
+    fs::remove_file(package.join("manifest.sig")).unwrap();
+    fs::set_permissions(&package, fs::Permissions::from_mode(0o755)).unwrap();
+    let me = fs::metadata(&package).unwrap().uid();
+    let (slot, esp) = (disk.slot(), disk.esp());
+    let target = Target { running: Slot::A, slot: &slot, esp: &esp, flush: &|| Ok(()) };
+    let seven = Version::parse("0.7").unwrap();
+    let before = disk.menu();
+    // Обычная постановка без подписи по-прежнему отказывает.
+    assert_eq!(release.check("0.7", None), Err(Refusal::NoSignature));
+    // Чужой каталог и каталог, куда пишут все, не годятся.
+    assert_eq!(try_local(&package, me + 1, &seven, None, &target), Err(Refusal::BadSource));
+    fs::set_permissions(&package, fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(try_local(&package, me, &seven, None, &target), Err(Refusal::BadSource));
+    assert_eq!(disk.menu(), before);
+    fs::set_permissions(&package, fs::Permissions::from_mode(0o755)).unwrap();
+    try_local(&package, me, &seven, None, &target).unwrap();
+    assert!(disk.entry("agos-try+1.conf").contains("uki /agos-b/agos.efi"));
+    assert!(disk.entry("agos-a+1.conf").contains("sort-key agos-1\n"));
 }
 
 #[test]
