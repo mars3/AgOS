@@ -1,0 +1,241 @@
+#!/bin/sh
+# Своё ядро (ADR 0074). Запускает agos-root по команде ИИ или человек от root.
+#
+#   agos-kernel status     что собрано и конец журнала
+#   agos-kernel start      скачать исходники и собрать своё ядро в стороне от остального
+#   agos-kernel stop       остановить сборку
+#   agos-kernel package    пакет для пробной установки: копия системы с новыми модулями, ядро, initramfs
+#   agos-kernel clean      удалить исходники и сборку
+#
+# Работающую копию команда не трогает и на диск копий сама не пишет: пакет ставит
+# agos-update, после подписи человека.
+#
+# Что меняется в ядре: /var/agos/kernel/patches/*.patch и /var/agos/kernel/config
+# (строки CONFIG_…, поверх заводских настроек).
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+umask 022
+
+S=${AGOS_KERNEL:-/var/agos/kernel}
+UBUNTU=${AGOS_UBUNTU:-/var/agos/ubuntu}
+ENV=${AGOS_UBUNTU_TOOL:-/usr/sbin/agos-ubuntu}
+# Рабочая папка лежит внутри среды Ubuntu: там сборщик, а снаружи те же файлы видны по $W.
+W=$UBUNTU/root/var/agos-kernel
+INSIDE=/var/agos-kernel
+BASE=${AGOS_BASE:-/run/agos-base}
+CONFIG=${AGOS_KERNEL_CONFIG:-/usr/share/agos/kernel/config}
+PACKAGE=${AGOS_PACKAGE:-/var/agos/update/package}
+RELEASE_FILE=${AGOS_RELEASE:-/etc/agos-release}
+SITE=${AGOS_KERNEL_SITE:-https://cdn.kernel.org/pub/linux/kernel}
+RUNNING=${AGOS_UNAME:-$(uname -r)}
+# Свой выпуск отличается этим хвостом: по нему его узнают и эта команда, и read_kernel.
+TAIL=-0-agos
+NEED_GB=${AGOS_KERNEL_GB:-10}
+TOOLS="build-essential flex bison bc libssl-dev libelf-dev xz-utils zstd kmod cpio perl python3 squashfs-tools"
+
+die() {
+	echo "$1"
+	exit 1
+}
+
+need_root() {
+	[ "$(id -u)" = 0 ] || die "Нужны права root: sudo agos-kernel $1"
+}
+
+# Собирать из-под своего ядра нельзя: вторая копия тогда единственная заводская.
+stock() {
+	case "$RUNNING" in
+	*"$TAIL") die "Работает своё ядро. Сначала перезагрузитесь в заводское: новое собирается только из него" ;;
+	esac
+}
+
+building() {
+	[ -f "$S/pid" ] && grep -q agos-kernel "/proc/$(cat "$S/pid")/cmdline" 2>/dev/null
+}
+
+say() {
+	echo "$(date '+%H:%M') $1"
+	echo "$1" > "$S/state"
+}
+
+source_name() {
+	version=${RUNNING%%-*}
+	# Первый выпуск ветки лежит без третьего числа: 7.3, а не 7.3.0.
+	echo "linux-${version%.0}"
+}
+
+fetch() {
+	name=$(source_name)
+	folder=v${RUNNING%%.*}.x
+	say "Скачиваю исходники $name"
+	sums=$(curl -fsS --retry 3 --max-time 60 "$SITE/$folder/sha256sums.asc") || die "kernel.org не отвечает. Проверьте интернет"
+	sum=$(printf '%s\n' "$sums" | awk -v f="$name.tar.xz" '$2 == f { print $1 }')
+	[ -n "$sum" ] || die "На kernel.org нет $name.tar.xz"
+	curl -fsS --retry 3 --max-time 900 -o "$W/$name.tar.xz" "$SITE/$folder/$name.tar.xz" || die "Исходники не скачались"
+	echo "$sum  $W/$name.tar.xz" | sha256sum -c - > /dev/null 2>&1 || die "Исходники скачались повреждёнными"
+	"$ENV" root tar -xJf "$INSIDE/$name.tar.xz" -C "$INSIDE" || die "Не хватило места для исходников"
+	rm -f "${W:?}/${name:?}.tar.xz"
+}
+
+build() {
+	name=$(source_name)
+	say "Готовлю сборщик"
+	"$ENV" setup || die "Среда сборки не приготовилась"
+	# shellcheck disable=SC2086
+	"$ENV" root apt-get -q -y install $TOOLS || die "Сборщик не установился. Проверьте интернет"
+	mkdir -p "$W"
+	# Правки накладываются на чистые исходники, иначе вторая сборка наложила бы их дважды.
+	rm -rf "${W:?}/${name:?}" "${W:?}/out" "${W:?}/in"
+	fetch
+	mkdir -p "$W/in/patches"
+	cp "$CONFIG" "$W/in/base"
+	[ ! -f "$S/config" ] || cp "$S/config" "$W/in/config"
+	for patch in "$S"/patches/*.patch; do
+		[ ! -f "$patch" ] || cp "$patch" "$W/in/patches/"
+	done
+	say "Собираю ядро. Это долго"
+	"$ENV" root sh -c "
+		set -e
+		cd $INSIDE/$name
+		for p in $INSIDE/in/patches/*.patch; do
+			[ ! -f \"\$p\" ] || patch -p1 --forward --fuzz=0 -i \"\$p\"
+		done
+		cp $INSIDE/in/base .config
+		[ ! -f $INSIDE/in/config ] || scripts/kconfig/merge_config.sh -m .config $INSIDE/in/config
+		# Отладочные сведения занимают гигабайты и для работы не нужны.
+		scripts/config --set-str LOCALVERSION '' --disable LOCALVERSION_AUTO --disable DEBUG_INFO_BTF \
+			--disable DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT --disable DEBUG_INFO_DWARF4 --disable DEBUG_INFO_DWARF5 --enable DEBUG_INFO_NONE
+		make olddefconfig
+		nice -n 10 make -j$(nproc) LOCALVERSION=$TAIL bzImage modules
+		make LOCALVERSION=$TAIL INSTALL_MOD_PATH=$INSIDE/out INSTALL_MOD_STRIP=1 modules_install
+		cp arch/x86/boot/bzImage $INSIDE/out/vmlinuz
+		make -s LOCALVERSION=$TAIL kernelrelease > $INSIDE/out/release
+		# Ключ, которым сборка подписала модули, одноразовый и дальше никому не нужен.
+		rm -f certs/signing_key.pem
+		find $INSIDE/out/lib/modules -maxdepth 2 \\( -name build -o -name source \\) -type l -delete
+	" || die "Ядро не собралось, причина выше"
+	say "Собрано $(cat "$W/out/release"). Дальше: agos-kernel package"
+}
+
+start() {
+	need_root start
+	stock
+	building && die "Сборка уже идёт: agos-kernel status"
+	[ -f "$CONFIG" ] || die "В этой системе нет настроек заводского ядра"
+	mkdir -p "$S/patches" "$UBUNTU"
+	free=$(df -Pk "$UBUNTU" | awk 'NR == 2 { print int($4 / 1048576) }')
+	[ "$free" -ge "$NEED_GB" ] || die "Свободно $free ГБ, для сборки ядра нужно $NEED_GB"
+	setsid "$0" build > "$S/log" 2>&1 < /dev/null &
+	echo $! > "$S/pid"
+	echo "Сборка началась. Смотреть ход: agos-kernel status"
+}
+
+stop() {
+	need_root stop
+	building || die "Сборка не идёт"
+	group=$(cat "$S/pid")
+	kill -TERM -- "-${group:?}" 2>/dev/null
+	rm -f "${S:?}/pid"
+	echo "Остановлено" > "$S/state"
+	echo "Сборка остановлена"
+}
+
+status() {
+	if building; then echo "Сборка идёт."; else echo "Сборка не идёт."; fi
+	[ ! -f "$S/state" ] || cat "$S/state"
+	[ ! -f "$W/out/release" ] || echo "Собранное ядро: $(cat "$W/out/release")"
+	[ ! -f "$S/log" ] || tail -n 15 "$S/log"
+}
+
+unmount_pack() {
+	umount "$W/pack/merged/dev" "$W/pack/merged/proc" 2>/dev/null
+	umount "$W/pack/merged" 2>/dev/null
+}
+
+# Пока что-то подключено внутри pack, удалять его нельзя: под ним /dev и сама система.
+drop_pack() {
+	unmount_pack
+	if awk -v d="$W/pack/" 'index($2, d) == 1 { found = 1 } END { exit !found }' /proc/mounts; then
+		die "Не отключается $W/pack. Перезагрузите компьютер и повторите"
+	fi
+	rm -rf "${W:?}/pack"
+}
+
+package() {
+	need_root package
+	stock
+	building && die "Сборка ещё идёт"
+	[ -f "$W/out/release" ] && [ -f "$W/out/vmlinuz" ] || die "Своё ядро ещё не собрано: agos-kernel start"
+	release=$(cat "$W/out/release")
+	awk -v d="$BASE" '$2 == d && $3 == "squashfs" { found = 1 } END { exit !found }' /proc/mounts ||
+		die "Не видна копия системы. В безопасном режиме пакет не собирается"
+	version=$(sed -n 's/^VERSION=.*[ =]//p' "$RELEASE_FILE")
+	[ -n "$version" ] || die "Не читается версия AgOS"
+	if [ -e "$PACKAGE/manifest" ] && ! cmp -s "$PACKAGE/manifest" "$S/manifest"; then
+		die "В $PACKAGE лежит другой пакет обновления. Уберите его сами, если он не нужен"
+	fi
+
+	# Копия системы не меняется: новые модули ложатся слоем поверх неё.
+	drop_pack
+	mkdir -p "$W/pack/upper" "$W/pack/work" "$W/pack/merged" "$W/pack/out"
+	trap unmount_pack EXIT
+	m=$W/pack/merged
+	mount -t overlay -o "lowerdir=$BASE,upperdir=$W/pack/upper,workdir=$W/pack/work" overlay "$m" || die "Не открылся слой поверх системы"
+	mkdir -p "$m/lib/modules"
+	cp -a "$W/out/lib/modules/$release" "$m/lib/modules/" || die "Нет модулей $release"
+	mount --bind /dev "$m/dev" && mount -t proc proc "$m/proc" || die "Не подключились /dev и /proc"
+	chroot "$m" /sbin/depmod "$release" &&
+		chroot "$m" /sbin/mkinitfs -i /usr/share/agos/init -o /boot/initramfs-agos "$release" ||
+		die "initramfs не собрался"
+	# Без этих модулей своё ядро не откроет диск, и проверить это лучше сейчас.
+	list=$(zcat "$m/boot/initramfs-agos" | cpio -t 2>/dev/null)
+	for need in squashfs overlay dm-crypt btrfs; do
+		printf '%s\n' "$list" | grep -q "/$need\.ko" || grep -q "/$need\.ko" "$m/lib/modules/$release/modules.builtin" ||
+			die "В новом ядре нет $need: без него система не запустится"
+	done
+	cp "$m/boot/initramfs-agos" "$W/pack/out/initramfs-lts"
+	cp "$W/out/vmlinuz" "$W/pack/out/vmlinuz-lts"
+	umount "$m/dev" "$m/proc" || die "Не отключаются /dev и /proc"
+	"$ENV" root mksquashfs "$INSIDE/pack/merged" "$INSIDE/pack/out/system.squashfs" \
+		-comp zstd -noappend -no-progress -quiet -wildcards -e 'boot/*' || die "Копия системы не собралась"
+	unmount_pack
+
+	mkdir -p "$PACKAGE"
+	rm -f "${PACKAGE:?}/manifest" "${PACKAGE:?}/manifest.sig"
+	printf 'agos-update 1\nversion %s\n' "$version" > "$S/manifest"
+	for file in system.squashfs vmlinuz-lts initramfs-lts; do
+		mv -f "$W/pack/out/$file" "$PACKAGE/$file" || die "Не хватило места для пакета"
+		printf 'file %s %s %s\n' "$(sha256sum "$PACKAGE/$file" | cut -d ' ' -f 1)" "$(stat -c %s "$PACKAGE/$file")" "$file" >> "$S/manifest"
+	done
+	cp "$S/manifest" "$PACKAGE/manifest"
+	drop_pack
+	echo "Пакет с ядром $release собран: $PACKAGE."
+	echo "Теперь его подписываете вы, на своей машине: перенесите manifest и выполните"
+	echo "  openssl cms -sign -binary -in manifest -signer agos-update.crt -inkey agos-update.key -outform DER -out manifest.sig"
+	echo "manifest.sig положите рядом в $PACKAGE. Без вашей подписи пакет не встанет."
+}
+
+clean() {
+	need_root clean
+	building && die "Сборка идёт: сначала agos-kernel stop"
+	drop_pack
+	rm -rf "${W:?}"
+	rm -f "${S:?}/log" "${S:?}/state" "${S:?}/pid"
+	echo "Исходники и сборка удалены"
+}
+
+case "$1" in
+status) status ;;
+start) start ;;
+build)
+	need_root build
+	stock
+	(build)
+	done=$?
+	rm -f "${S:?}/pid"
+	exit "$done"
+	;;
+stop) stop ;;
+package) package ;;
+clean) clean ;;
+*) sed -n '2,/^export PATH/s/^# \{0,1\}//p' "$0" | sed '$d'; [ -z "$1" ] || [ "$1" = help ] ;;
+esac

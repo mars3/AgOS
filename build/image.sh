@@ -149,6 +149,7 @@ build/browser.sh
 build/openers.sh
 build/office.sh
 build/programs.sh
+build/kernel.sh
 build/gpu.sh
 build/memory.sh
 build/device.sh

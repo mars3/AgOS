@@ -168,3 +168,8 @@ wifi-check:
 device-check:
 	cargo test --locked --manifest-path peer/Cargo.toml
 	python3 tests/test_device.py
+
+# Настоящая сборка своего ядра и загрузка в QEMU (ADR 0074). Часы. Нужны root, /dev/kvm и сеть.
+.PHONY: kernel-check
+kernel-check:
+	tests/kernel_build.sh
