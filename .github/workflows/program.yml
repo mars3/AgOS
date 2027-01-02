@@ -2,8 +2,7 @@ name: Программы Linux
 
 on:
   push:
-    # Ветка здесь, пока у неё нет PR: PR запускает сборку образа, а на неё нужно разрешение Марса.
-    branches: [main, claude/project-thread-uakuqd]
+    branches: [main]
   pull_request:
     paths:
       - programs/**
