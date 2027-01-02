@@ -251,7 +251,7 @@ fi
 # «Вернуть заводскую систему» (agos-program reset). Файлы человека, пароль и сети Wi‑Fi остаются.
 if [ -z "$safe" ] && [ -e /mnt/agos/reset-system ]; then
 	say "Возвращаю заводскую систему. Ваши файлы остаются."
-	rm -rf /mnt/agos/system
+	rm -rf /mnt/agos/system /mnt/agos/ubuntu
 	find /mnt/agos/etc-upper -mindepth 1 -maxdepth 1 ! -name shadow ! -name NetworkManager -exec rm -rf {} +
 	rm -f /mnt/agos/reset-system
 	sync

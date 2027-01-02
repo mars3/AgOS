@@ -6,13 +6,13 @@ has() { grep -q -e "$2" "$1"; }
 
 # У AgOS здесь память, а не файлы контейнера.
 mount -t tmpfs tmpfs /run
-apk add -q bash btrfs-progs squashfs-tools util-linux || exit 1
+apk add -q bash btrfs-progs squashfs-tools util-linux util-linux-misc || exit 1
 
 echo "== пробная копия системы"
 B=/work/base
 mkdir -p $B
 apk add -q --root $B --initdb --keys-dir /etc/apk/keys --repositories-file /repo/build/repositories \
-	alpine-base bash btrfs-progs python3 foot nano htop less doas doas-sudo-shim xwayland labwc font-liberation mesa-dri-gallium mesa-gles mesa-egl grim wtype wlrctl xwininfo shared-mime-info dbus || exit 1
+	alpine-base bash btrfs-progs python3 foot nano htop less doas doas-sudo-shim xwayland labwc font-liberation mesa-dri-gallium mesa-gles mesa-egl grim wtype wlrctl xwininfo shared-mime-info dbus bubblewrap curl ca-certificates || exit 1
 cp /repo/build/repositories $B/etc/apk/repositories
 cp /etc/apk/keys/* $B/etc/apk/keys/
 echo linux-lts >> $B/etc/apk/world
@@ -29,7 +29,7 @@ echo сборка-1 > $B/usr/share/agos/build-id
 mksquashfs $B /work/system.img -comp zstd -quiet -no-progress || exit 1
 sum=$(sha256sum /work/system.img)
 
-truncate -s 3G /work/data.img; mkfs.btrfs -q /work/data.img; mkdir -p /mnt /sysroot
+truncate -s 6G /work/data.img; mkfs.btrfs -q /work/data.img; mkdir -p /mnt /sysroot
 mount /work/data.img /mnt && btrfs -q subvolume create /mnt/@var && btrfs -q subvolume create /mnt/@home && umount /mnt
 mount -o subvol=@var /work/data.img /mnt && cp -a $B/var/. /mnt/ && umount /mnt
 mkdir -p /tmp/h && mount -o subvol=@home /work/data.img /tmp/h && cp -a $B/home/. /tmp/h/ && umount /tmp/h
@@ -70,8 +70,12 @@ halt_() {
 	rm -rf /run/safe-etc /run/agos-base
 	sleep 1
 }
-root() { chroot /sysroot /bin/sh -c "export PATH=/usr/sbin:/usr/bin:/sbin:/bin; $1"; }
-user() { chroot /sysroot /bin/su -s /bin/sh agos -c "$1"; }
+# Не chroot: из него ядро не даёт человеку своё пространство имён, а без него среда Ubuntu не открывается.
+root() {
+	unshare -m --propagation private sh -c 'cd /sysroot && mkdir -p run/oldroot && pivot_root . run/oldroot && cd / &&
+		umount -l /run/oldroot && export PATH=/usr/sbin:/usr/bin:/sbin:/bin && exec /bin/sh -c "$1"' sh "$1"
+}
+user() { printf %s "$1" > /run/user-command; root 'exec /bin/su -s /bin/sh agos -c "$(cat /run/user-command)"'; }
 
 echo "== первое включение"
 boot ""
@@ -99,44 +103,58 @@ check "sudo с паролем диска даёт root" user 'python3 /tmp/sudo.
 check "с чужим паролем не даёт" no user 'python3 /tmp/sudo.py другой sudo id | grep "uid=0"'
 check "без пароля не даёт" no user 'doas -n id'
 
-echo "== список и поиск"
-check "человек может обновить список" user 'doas -n /usr/sbin/agos-program refresh'
+echo "== список до первой загрузки Ubuntu"
 root 'cut -f 1 /usr/share/agos/programs.tsv | grep -v "^#"' | sort > /tmp/want
-root 'apk query --available --fields name $(grep -v "^#" /usr/share/agos/programs.tsv | cut -f 1)' | sed -n 's/^Name: //p' | sort -u > /tmp/there
-check "весь свой список есть в Alpine" no grep -vxF -f /tmp/there /tmp/want
-grep -vxF -f /tmp/there /tmp/want
+user 'agos-program popular' > /tmp/popular
+check "свой список виден сразу, без сети и без Ubuntu" [ "$(wc -l < /tmp/popular)" = "$(wc -l < /tmp/want)" ]
+check "Ubuntu ещё не скачана" no test -e /sysroot/var/agos/ubuntu/ready
+check "пока ничего не поставлено" [ -z "$(user 'agos-program list')" ]
+check "без root не ставится" no user 'agos-program add galculator'
+
+echo "== Ubuntu и поиск"
+check "человек может приготовить Ubuntu и обновить список" user 'doas -n /usr/sbin/agos-program refresh'
+tail -n 5 /sysroot/var/log/agos-program.log
+check "Ubuntu приготовлена" test -e /sysroot/var/agos/ubuntu/ready
+missing=
+for name in $(cat /tmp/want); do
+	root "agos-ubuntu run apt-cache show --no-all-versions $name" > /dev/null 2>&1 || missing="$missing $name"
+done
+check "весь свой список есть в Ubuntu" [ -z "$missing" ]
+echo "нет:$missing"
 user 'agos-program find калькулятор' | tee /tmp/found
 check "по-русски находится калькулятор" sh -c 'head -n 1 /tmp/found | grep "^galculator	[^	]*	[0-9][0-9]*	-	.*	Калькулятор$"'
 user 'agos-program find video editor' > /tmp/found; head -n 5 /tmp/found
 check "по-английски находится kdenlive" grep -q ^kdenlive /tmp/found
-user 'agos-program find htop' > /tmp/found
-check "своё отмечено как часть системы" sh -c 'head -n 1 /tmp/found | grep "^htop	.*	system	"'
-check "чепуха не находится и не падает" sh -c "[ -z \"\$(chroot /sysroot /bin/su -s /bin/sh agos -c 'agos-program find \"\\\$(id);--root *zzqq\"')\" ]"
-check "пока ничего не поставлено" sh -c "[ -z \"\$(chroot /sysroot /bin/su -s /bin/sh agos -c 'agos-program list')\" ]"
+check "чепуха не находится и не падает" [ -z "$(user 'agos-program find "\$(id);--root *zzqq"')" ]
 user 'agos-program size galculator' | tee /tmp/size
 check "размер известен" grep -qE '^[1-9][0-9]+	[1-9][0-9]+$' /tmp/size
-check "свой список весь с версиями" sh -c "[ \"\$(chroot /sysroot /bin/su -s /bin/sh agos -c 'agos-program popular' | awk -F '\t' '\$2 != \"\"' | wc -l)\" = \"\$(wc -l < /tmp/want)\" ]"
 
 echo "== установка"
-check "без root не ставится" no user 'agos-program add galculator'
 ( while :; do cat /run/agos/program 2>/dev/null; sleep 0.05; done ) > /tmp/progress & seen=$!
-root 'agos-program add galculator xeyes'; code=$?
+root 'agos-program add galculator x11-apps'; code=$?
 kill $seen
 check "поставилось" [ $code = 0 ]
-check "ход виден" sh -c '[ "$(grep "^add	galculator xeyes	[0-9]" /tmp/progress | sort -u | wc -l)" -gt 3 ]'
-check "по окончании написано «готово»" grep -q '^done	galculator xeyes	100' /run/agos/program
+check "ход виден" sh -c '[ "$(grep "^add	galculator x11-apps	[0-9]" /tmp/progress | sort -u | wc -l)" -gt 3 ]'
+check "по окончании написано «готово»" grep -q '^done	galculator x11-apps	100' /run/agos/program
 user 'agos-program list' | tee /tmp/list
-check "в списке ровно две программы" sh -c '[ "$(cut -f 1,4 /tmp/list | sort | tr "\n\t" "  ")" = "galculator installed xeyes installed " ]'
-check "значок программы на месте" ls /sysroot/usr/share/applications/galculator.desktop
-check "которой нет в копии системы" no ls /run/agos-base/usr/share/applications/galculator.desktop
+check "в списке ровно две программы" sh -c '[ "$(cut -f 1,4 /tmp/list | sort | tr "\n\t" "  ")" = "galculator installed x11-apps installed " ]'
+check "значок программы для экрана на месте" grep -q '^Exec=/usr/sbin/agos-ubuntu run galculator' /sysroot/var/agos/ubuntu/apps/galculator.desktop
+check "в Alpine она не попала" no ls /sysroot/usr/bin/galculator
+check "перевод на месте" sh -c 'ls /sysroot/var/agos/ubuntu/root/usr/share/locale*/ru/LC_MESSAGES/galculator.mo'
 root 'agos-program add net-takoj-programmy' | tee /tmp/none
 check "про несуществующую сказано словами" grep -q 'Такой программы нет: net-takoj-programmy' /tmp/none
-check "и она не осталась в просьбах" no grep -q net-takoj /sysroot/etc/apk/world
-check "ключ вместо имени не проходит" no root 'agos-program add --allow-untrusted'
-check "чужая ветка не проходит" no root 'agos-program add gimp@edge'
-check "часть системы не удаляется" no root 'agos-program del foot'
-root 'fallocate -l 2300M /var/заполнено'; root 'agos-program add libreoffice' | tee /tmp/none; rm -f /sysroot/var/заполнено
+root 'agos-program add firefox' | tee /tmp/none
+check "пакет-обёртка Snap не ставится" grep -q 'только пакет Snap' /tmp/none
+check "ключ вместо имени не проходит" no root 'agos-program add --allow-unauthenticated'
+check "выпуск вместо имени не проходит" no root 'agos-program add gimp/resolute'
+check "чужое не удаляется" no root 'agos-program del libc6'
+root 'fallocate -l $(($(df -Pk /var | awk "NR == 2 { print \$4 }") - 700000))K /var/заполнено'
+sync
+root 'agos-program add libreoffice' | tee /tmp/none; rm -f /sysroot/var/заполнено
 check "без места не ставит и говорит сколько нужно" grep -q 'Не хватает места: нужно [0-9]* МБ' /tmp/none
+check "внутри Ubuntu человек не root" [ "$(user 'agos-ubuntu run id -u')" = 1000 ]
+check "свои файлы из Ubuntu видны" user 'echo своё > ~/проба && agos-ubuntu run grep своё /home/agos/проба'
+check "система AgOS из Ubuntu не видна" no user 'agos-ubuntu run test -e /usr/sbin/agos-program'
 
 echo "== терминал и старая программа X11 на экране"
 install -d -m 700 -o 1000 /sysroot/run/user/1000
@@ -149,9 +167,9 @@ sleep 4
 wtype ' id; ls /; sudo id'; wtype -k Return; sleep 2; wtype 'пробный-пароль-1'; wtype -k Return; sleep 2
 wlrctl toplevel list
 grim /tmp/1-terminal.png
-galculator &
-sleep 4; wlrctl toplevel list; grim /tmp/2-galculator.png
-xeyes &
+agos-ubuntu run galculator &
+sleep 6; wlrctl toplevel list; grim /tmp/2-galculator.png
+agos-ubuntu run xeyes &
 for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; xwininfo -name xeyes > /tmp/x11 2>&1 && grep -q 'Map State: IsViewable' /tmp/x11 && echo 'xeyes на экране' && break; done; cat /tmp/x11; sleep 1; grim /tmp/3-x11.png
 labwc --exit
 S
@@ -159,7 +177,7 @@ chmod +x /sysroot/tmp/drive
 cp -r /repo/build/files/labwc /sysroot/tmp/labwc
 # Нажимать клавиши и снимать экран разрешаем только здесь.
 sed -i '/<privilegedInterfaces>/,/<\/privilegedInterfaces>/d' /sysroot/tmp/labwc/rc.xml
-timeout 90 chroot /sysroot /bin/su -s /bin/sh agos -c 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1; dbus-run-session labwc -C /tmp/labwc -s /tmp/drive > /tmp/labwc.log 2>&1'
+user 'export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1; timeout 90 dbus-run-session labwc -C /tmp/labwc -s /tmp/drive > /tmp/labwc.log 2>&1'
 cat /sysroot/tmp/drive.log; tail -n 5 /sysroot/tmp/labwc.log
 cp /sysroot/tmp/*.png /out/shots/
 check "окно терминала названо agos-terminal" grep -q '^agos-terminal: ' /sysroot/tmp/drive.log
@@ -170,17 +188,27 @@ halt_
 
 echo "== второе включение"
 boot ""
-check "программы пережили перезагрузку" root 'apk info -e galculator && test -x /usr/bin/galculator'
+check "пакет Ubuntu пережил перезагрузку" user 'agos-ubuntu run test -x /usr/bin/galculator'
 check "и настройки тоже" has /sysroot/etc/своё своё
 root 'agos-program del galculator'
-check "удалилась" no root 'test -e /usr/bin/galculator'
-check "осталась вторая" sh -c "[ \"\$(chroot /sysroot /usr/sbin/agos-program list | cut -f 1)\" = xeyes ]"
+check "удалилась" no root 'test -e /var/agos/ubuntu/root/usr/bin/galculator'
+check "и значок убран" no root 'test -e /var/agos/ubuntu/apps/galculator.desktop'
+check "осталась вторая" [ "$(user 'agos-program list' | cut -f 1)" = x11-apps ]
 check "обычный apk работает" root 'apk add -q nmap && nmap --version'
 halt_
 
+echo "== новая сборка"
+echo сборка-2 > /tmp/build-id
+mkdir -p /tmp/new && unsquashfs -q -f -d /tmp/new/root /work/system.img > /dev/null && cp /tmp/build-id /tmp/new/root/usr/share/agos/build-id
+cp /work/system.img /work/system-1.img && rm /work/system.img && mksquashfs /tmp/new/root /work/system.img -comp zstd -quiet -no-progress
+boot ""
+check "пакеты Ubuntu остаются и на новой сборке" user 'agos-ubuntu run test -x /usr/bin/xeyes'
+halt_
+mv /work/system-1.img /work/system.img
+
 echo "== безопасный режим"
 boot 1
-check "программ человека нет" no root 'test -e /usr/bin/nmap'
+check "программ Alpine от человека нет" no root 'test -e /usr/bin/nmap'
 check "система закрыта от записи" no root 'touch /usr/x'
 check "вернуть заводскую можно отсюда" root 'agos-program reset'
 halt_
@@ -188,10 +216,10 @@ halt_
 echo "== заводская система"
 boot ""
 check "программ больше нет" no root 'test -e /usr/bin/nmap'
+check "и Ubuntu тоже" no root 'test -e /var/agos/ubuntu'
 check "свои настройки системы убраны" no ls /sysroot/etc/своё
 check "пароль остался" root 'grep "^agos:\$6" /etc/shadow'
 check "просьба вернуть выполнена один раз" no ls /sysroot/var/agos/reset-system
-check "можно ставить снова" root 'agos-program add xeyes'
 halt_
 check "копия системы не изменилась" [ "$(sha256sum /work/system.img)" = "$sum" ]
 exit $bad

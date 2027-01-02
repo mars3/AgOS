@@ -8,6 +8,7 @@ TOOL=.build/alpine
 ROOTFS=${ROOTFS:-$TOOL/work/rootfs}
 
 install -D -m 0755 programs/agos-program "$ROOTFS/usr/sbin/agos-program"
+install -D -m 0755 programs/agos-ubuntu "$ROOTFS/usr/sbin/agos-ubuntu"
 install -D -m 0755 programs/agos-terminal "$ROOTFS/usr/bin/agos-terminal"
 install -D -m 0644 programs/programs.tsv "$ROOTFS/usr/share/agos/programs.tsv"
 install -D -m 0644 programs/profile.sh "$ROOTFS/etc/profile.d/agos.sh"

@@ -1,0 +1,150 @@
+#!/bin/sh
+# Среда Ubuntu на разделе данных (ADR 0067): в ней живут пакеты из магазина Ubuntu.
+#
+#   agos-ubuntu setup              от root: скачать и приготовить, если ещё нет
+#   agos-ubuntu root КОМАНДА…      от root: внутри, с сетью, для apt
+#   agos-ubuntu run КОМАНДА…       от человека: внутри, с его папками, звуком, видеокартой и экраном
+#   agos-ubuntu export             от root: значки поставленных программ для экрана AgOS
+#   agos-ubuntu add|del ПАКЕТ…     то же, что agos-program add|del
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
+
+HOME_=${AGOS_UBUNTU:-/var/agos/ubuntu}
+R=$HOME_/root
+SITE=${AGOS_UBUNTU_SITE:-https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release}
+# Без этого программы говорят по-английски, рисуют квадратиками и не находят сертификаты.
+BASE="locales language-pack-gnome-ru fonts-dejavu-core adwaita-icon-theme ca-certificates"
+
+die() {
+	echo "$1"
+	exit 1
+}
+
+need_root() {
+	[ "$(id -u)" = 0 ] || die "Нужны права root: sudo agos-ubuntu $1"
+}
+
+ready() {
+	[ -e "$HOME_/ready" ]
+}
+
+inside() {
+	bwrap --bind "$R" / --dev-bind /dev /dev --proc /proc --ro-bind /sys /sys --tmpfs /run --perms 1777 --tmpfs /tmp \
+		--ro-bind /etc/resolv.conf /etc/resolv.conf --cap-add ALL \
+		--setenv PATH /usr/sbin:/usr/bin:/sbin:/bin --setenv HOME /root --setenv LC_ALL C.UTF-8 \
+		--setenv DEBIAN_FRONTEND noninteractive --setenv DEBCONF_NONINTERACTIVE_SEEN true -- "$@"
+}
+
+fetch() {
+	list=$(curl -fsS --retry 3 --max-time 60 "$SITE/SHA256SUMS") || die "Ubuntu не скачалась. Проверьте интернет"
+	# Самый новый выпуск этой версии и его сумма.
+	line=$(printf '%s\n' "$list" | grep -E '^[0-9a-f]{64} \*?ubuntu-base-[0-9.]+-base-amd64\.tar\.gz$' | sort -t - -k 3 -V | tail -n 1)
+	[ -n "$line" ] || die "На сайте Ubuntu не нашлась основа системы"
+	name=${line##* }
+	name=${name#\*}
+	mkdir -p "$HOME_/download"
+	curl -fsS --retry 3 --max-time 600 -o "$HOME_/download/$name" "$SITE/$name" || die "Ubuntu не скачалась. Проверьте интернет"
+	echo "${line%% *}  $HOME_/download/$name" | sha256sum -c - > /dev/null 2>&1 || die "Ubuntu скачалась повреждённой. Попробуйте ещё раз"
+	rm -rf "$R"
+	mkdir -p "$R"
+	tar -xzf "$HOME_/download/$name" -C "$R" || die "Не хватило места для Ubuntu"
+	rm -rf "$HOME_/download"
+}
+
+setup() {
+	need_root setup
+	ready && return 0
+	mkdir -p "$HOME_"
+	chmod 0755 "$HOME_"
+	exec 8> "$HOME_/lock"
+	flock 8 || die "Не получилось начать"
+	ready && return 0
+	fetch
+	# Службы внутри не запускаются: это не отдельный компьютер.
+	printf '#!/bin/sh\nexit 101\n' > "$R/usr/sbin/policy-rc.d"
+	chmod 0755 "$R/usr/sbin/policy-rc.d"
+	# Основа Ubuntu сделана для серверов и выбрасывает переводы, а человек читает по-русски.
+	sed -i '/LC_MESSAGES/d' "$R/etc/dpkg/dpkg.cfg.d/excludes" 2>/dev/null
+	rm -f "$R/etc/resolv.conf"
+	: > "$R/etc/resolv.conf"
+	printf 'Acquire::Languages { "ru"; "en"; };\n' > "$R/etc/apt/apt.conf.d/90agos"
+	sed -i 's/^Components:.*/Components: main universe restricted multiverse/' "$R/etc/apt/sources.list.d/ubuntu.sources"
+	inside apt-get -q update >&2 || die "Список программ Ubuntu не скачался. Проверьте интернет"
+	# shellcheck disable=SC2086
+	inside apt-get -q -y install $BASE >&2 || die "Ubuntu не приготовилась. Проверьте интернет и место на диске"
+	inside locale-gen ru_RU.UTF-8 >&2
+	inside apt-get -q clean
+	inside useradd -u 1000 -U -M -d /home/agos -s /bin/bash agos >&2
+	mkdir -p "$R/home/agos" "$R/media" "$R/usr/local/share/fonts/agos"
+	sync
+	touch "$HOME_/ready"
+}
+
+run() {
+	ready || die "Магазин Ubuntu ещё не приготовлен"
+	[ $# -gt 0 ] || die "Что запустить?"
+	run=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+	exec bwrap --bind "$R" / --dev-bind /dev /dev --proc /proc --ro-bind /sys /sys --bind /tmp /tmp \
+		--tmpfs /run --bind-try "$run" "$run" --bind-try /run/dbus /run/dbus --bind /home /home --bind-try /media /media \
+		--ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind-try /usr/share/fonts /usr/local/share/fonts/agos \
+		--setenv PATH /usr/local/bin:/usr/bin:/bin:/usr/games --setenv LANG ru_RU.UTF-8 --unsetenv LC_ALL \
+		--chdir "${HOME:-/}" -- "$@"
+}
+
+# Значок чужой программы: абсолютный путь в среде Ubuntu, чтобы экран нашёл его снаружи.
+picture() {
+	case "$1" in
+	/*) [ -f "$R$1" ] && echo "$R$1"; return ;;
+	'' | */*) return ;;
+	esac
+	name=${1%.png}
+	name=${name%.svg}
+	for size in scalable 256x256 128x128 96x96 64x64 512x512 48x48 32x32; do
+		for kind in svg png; do
+			[ -f "$R/usr/share/icons/hicolor/$size/apps/$name.$kind" ] && { echo "$R/usr/share/icons/hicolor/$size/apps/$name.$kind"; return; }
+		done
+	done
+	for kind in png svg; do
+		[ -f "$R/usr/share/pixmaps/$name.$kind" ] && { echo "$R/usr/share/pixmaps/$name.$kind"; return; }
+	done
+}
+
+# Значки только у программ, которые поставил человек: то, что пришло следом, на экран не лезет.
+export_apps() {
+	need_root export
+	rm -rf "$HOME_/apps.new"
+	mkdir -p "$HOME_/apps.new"
+	while read -r package; do
+		list=$R/var/lib/dpkg/info/$package.list
+		[ -f "$list" ] || list=$R/var/lib/dpkg/info/$package:amd64.list
+		[ -f "$list" ] || continue
+		grep '^/usr/share/applications/[^/]*\.desktop$' "$list" | while read -r file; do
+			[ -f "$R$file" ] || continue
+			icon=$(picture "$(sed -n 's/^Icon=//p' "$R$file" | head -n 1)")
+			awk -v icon="$icon" '
+				/^\[/ { main = $0 == "[Desktop Entry]" }
+				main && /^Exec=/ { print "Exec=/usr/sbin/agos-ubuntu run " substr($0, 6); next }
+				main && /^Icon=/ { if (icon != "") print "Icon=" icon; next }
+				main && /^(TryExec|DBusActivatable)=/ { next }
+				{ print }
+			' "$R$file" > "$HOME_/apps.new/${file##*/}"
+		done
+	done < "$HOME_/mine"
+	rm -rf "$HOME_/apps"
+	mv "$HOME_/apps.new" "$HOME_/apps"
+}
+
+command=$1
+[ $# -eq 0 ] || shift
+case "$command" in
+setup) setup ;;
+ready) ready ;;
+root) need_root root; setup; inside "$@" ;;
+run) run "$@" ;;
+export) export_apps ;;
+add | del) exec /usr/sbin/agos-program "$command" "$@" ;;
+*)
+	sed -n '2,/^export PATH/s/^# \{0,1\}//p' "$0" | sed '$d'
+	[ -z "$command" ] || [ "$command" = help ]
+	;;
+esac

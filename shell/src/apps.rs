@@ -8,6 +8,8 @@ use std::time::SystemTime;
 const DIR: &str = "/usr/share/applications";
 /// Копия системы без слоя программ. Чего в ней нет, то поставил человек.
 const BASE: &str = "/run/agos-base";
+/// Значки программ из магазина Ubuntu, их пишет `agos-ubuntu export` (ADR 0067).
+const UBUNTU: &str = "/var/agos/ubuntu/apps";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
@@ -36,7 +38,7 @@ impl App {
         }
         let same = |name: &str| !name.is_empty() && name.eq_ignore_ascii_case(window);
         // У программ внутри терминала и оболочек вроде `env` имя файла ни о чём не говорит.
-        let program = self.exec.first().and_then(|e| e.rsplit('/').next()).filter(|p| !matches!(*p, "foot" | "env" | "sh"));
+        let program = self.exec.first().and_then(|e| e.rsplit('/').next()).filter(|p| !matches!(*p, "foot" | "env" | "sh" | "agos-ubuntu"));
         same(&self.window) || same(&self.id) || self.id.rsplit('.').next().is_some_and(same) || program.is_some_and(same)
     }
 }
@@ -54,7 +56,7 @@ fn sites_dir() -> PathBuf {
 pub fn changed() -> Option<SystemTime> {
     let when = |path: &Path| std::fs::metadata(path).ok()?.modified().ok();
     let apps = std::env::var("AGOS_APPS").unwrap_or_else(|_| DIR.into());
-    when(Path::new(&apps)).max(when(&sites_dir()))
+    when(Path::new(&apps)).max(when(&sites_dir())).max(when(Path::new(UBUNTU)))
 }
 
 pub fn load() -> Vec<App> {
@@ -94,13 +96,13 @@ fn sites(dir: &Path) -> Vec<App> {
 }
 
 pub fn from(dir: &Path) -> Vec<App> {
-    let mut apps = with(dir, Path::new(BASE), Path::new("/usr/share"));
+    let mut apps = with(dir, Path::new(BASE), Path::new("/usr/share"), Path::new(UBUNTU));
     apps.extend(sites(&sites_dir()));
     apps.sort_by(|a, b| (a.order, &a.name).cmp(&(b.order, &b.name)));
     apps
 }
 
-fn with(dir: &Path, base: &Path, share: &Path) -> Vec<App> {
+fn with(dir: &Path, base: &Path, share: &Path, ubuntu: &Path) -> Vec<App> {
     // Без слоя программ (безопасный режим, проверка на обычном Linux) чужих нет.
     let built_in = Some(base.join(dir.strip_prefix("/").unwrap_or(dir))).filter(|b| b.is_dir());
     let mut apps: Vec<App> = std::fs::read_dir(dir)
@@ -118,6 +120,13 @@ fn with(dir: &Path, base: &Path, share: &Path) -> Vec<App> {
             foreign(id, &text()?, share)
         })
         .collect();
+    // В безопасном режиме чужих программ нет, и эти тоже не показываются.
+    if built_in.is_some() {
+        apps.extend(std::fs::read_dir(ubuntu).into_iter().flatten().flatten().filter_map(|f| {
+            let id = f.file_name().into_string().ok()?;
+            foreign(id.strip_suffix(".desktop")?, &std::fs::read_to_string(f.path()).ok()?, share)
+        }));
+    }
     apps.sort_by(|a, b| (a.order, &a.name).cmp(&(b.order, &b.name)));
     apps
 }
@@ -331,8 +340,9 @@ mod tests {
         let top = std::env::temp_dir().join(format!("agos-foreign-{}", std::process::id()));
         let (dir, base, share) = (top.join("applications"), top.join("base"), top.join("share"));
         let built_in = base.join(dir.strip_prefix("/").unwrap());
+        let ubuntu = top.join("ubuntu");
         let png = share.join("icons/hicolor/64x64/apps");
-        for d in [&dir, &built_in, &png] {
+        for d in [&dir, &built_in, &png, &ubuntu] {
             std::fs::create_dir_all(d).unwrap();
         }
         std::fs::write(png.join("gimp.png"), "").unwrap();
@@ -345,18 +355,23 @@ mod tests {
         for (name, line) in [("a", "NoDisplay=true"), ("b", "OnlyShowIn=KDE;"), ("c", "Exec=")] {
             std::fs::write(dir.join(format!("{name}.desktop")), format!("{GIMP}{line}\n")).unwrap();
         }
-        let all = with(&dir, &base, &share);
-        let alone = with(&dir, &top.join("нет"), &share);
+        let calc = "[Desktop Entry]\nName=Calc\nExec=/usr/sbin/agos-ubuntu run galculator %U\nIcon=/nowhere.svg\n";
+        std::fs::write(ubuntu.join("galculator.desktop"), calc).unwrap();
+        let all = with(&dir, &base, &share, &ubuntu);
+        let alone = with(&dir, &top.join("нет"), &share, &ubuntu);
         std::fs::remove_dir_all(&top).unwrap();
-        assert_eq!(all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["agos-files", "htop", "org.gimp.GIMP"]);
+        assert_eq!(all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["agos-files", "galculator", "htop", "org.gimp.GIMP"]);
+        let calc = &all[1];
+        assert_eq!(calc.exec, ["/usr/sbin/agos-ubuntu", "run", "galculator"]);
+        assert!(calc.owns("galculator") && !calc.owns("agos-ubuntu"));
         assert_eq!(alone.len(), 1);
-        let gimp = &all[2];
+        let gimp = &all[3];
         assert_eq!((gimp.name.as_str(), gimp.words[0].as_str()), ("Редактор изображений GIMP", "GNU Image Manipulation Program"));
         assert_eq!(gimp.exec, ["env", "X=a b", "gimp-3.2", "--x=100%"]);
         assert_eq!(gimp.picture, Some(png.join("gimp.png")));
         assert!(gimp.owns("gimp") && gimp.owns("org.gimp.GIMP") && !gimp.owns("files") && !gimp.owns("env") && !gimp.owns(""));
-        assert_eq!(all[1].exec.last().unwrap(), "htop");
-        assert!(all[1].owns("htop") && !all[1].owns("foot") && !all[1].owns("agos-code"));
+        assert_eq!(all[2].exec.last().unwrap(), "htop");
+        assert!(all[2].owns("htop") && !all[2].owns("foot") && !all[2].owns("agos-code"));
         assert!(all[0].owns("files") && !all[0].owns("Files"));
     }
 

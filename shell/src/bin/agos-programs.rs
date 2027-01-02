@@ -1,6 +1,6 @@
 //! «Программы»: найти, поставить и удалить программы Linux (ADR 0037).
 //!
-//! Ищет `agos-program`, ему права не нужны. Поставить и удалить просим службу прав тем же путём,
+//! Пакеты берутся из магазина Ubuntu (ADR 0067). Ищет `agos-program`, ему права не нужны. Поставить и удалить просим службу прав тем же путём,
 //! что и все программы человека (`/run/agos/mcp.sock`): вопрос появится на экране доверия.
 //! Ход установки пишет сам `agos-program`, окно можно закрыть.
 
@@ -239,7 +239,7 @@ impl App {
         if self.searching {
             lists = lists.push(small("Ищу"));
         }
-        lists = lists.push(small("Программы скачиваются из Alpine Linux. Если программа со своим окном, её значок появится среди остальных."));
+        lists = lists.push(small("Программы скачиваются из Ubuntu. Если программа со своим окном, её значок появится среди остальных. В первый раз Ubuntu занимает около 500 МБ."));
         let inside = column![page, scrollable(lists.width(Length::Fill).padding(Padding::ZERO.right(14))).direction(ui::thin()).height(Length::Fill)].spacing(20).max_width(820);
         let under = Color { a: if self.redraw { 0.002 } else { 0.001 }, ..Color::BLACK };
         container(inside).padding(24).center_x(Length::Fill).height(Length::Fill).style(move |_| container::background(under)).into()
@@ -257,7 +257,9 @@ impl App {
             bar: ACCENT.into(),
             border: border::rounded(3),
         });
-        Some(framed(column![text(words).size(BODY).font(ui::MEDIUM).color(TEXT), bar, small("Окно можно закрыть, установка продолжится")].spacing(10).into()))
+        // Долгий первый шаг объясняется словами самой установки.
+        let note = if self.work.words.is_empty() { "Окно можно закрыть, установка продолжится" } else { &self.work.words };
+        Some(framed(column![text(words).size(BODY).font(ui::MEDIUM).color(TEXT), bar, small(note)].spacing(10).into()))
     }
 
     fn list<'a>(&'a self, all: impl IntoIterator<Item = &'a Program>) -> Element<'a, Message> {

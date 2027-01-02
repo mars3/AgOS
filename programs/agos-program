@@ -1,28 +1,30 @@
 #!/bin/sh
-# Программы Linux из Alpine: найти, поставить, удалить (ADR 0037).
+# Программы из магазина Ubuntu: найти, поставить, удалить (ADR 0067). Живут в среде agos-ubuntu.
+# Системные пакеты Alpine ставятся обычным apk, мимо этой команды.
 #
 # От любого пользователя:
 #   agos-program find СЛОВА    найти; строка: имя, версия, байты, состояние, описание, русское название
-#   agos-program popular       свой список с русскими названиями, в том же виде
+#   agos-program popular       свой список с русскими названиями, в том же виде; сеть не нужна
 #   agos-program list          что поставил человек, в том же виде
 #   agos-program size ИМЯ…     сколько места займёт вместе со всем нужным и сколько свободно, в байтах
 # От root, без вопросов:
 #   agos-program add ИМЯ…      поставить
 #   agos-program del ИМЯ…      удалить
-#   agos-program refresh       свежий список программ
+#   agos-program refresh       приготовить Ubuntu и скачать свежий список программ
 #   agos-program reset         заводская система после перезагрузки, файлы человека остаются
 #
-# Состояние программы: installed (поставил человек), system (часть AgOS) или «-».
+# Состояние программы: installed (поставил человек), system (стоит вместе с другой) или «-».
 # Ход установки для окон лежит в /run/agos/program: дело, имя, проценты, слова.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
 umask 022
 
 SHARE=${AGOS_SHARE:-/usr/share/agos}
-BASE_WORLD=${AGOS_BASE_WORLD:-/run/agos-base/etc/apk/world}
 STATE=${AGOS_STATE:-/run/agos/program}
+UBUNTU=${AGOS_UBUNTU:-/var/agos/ubuntu}
+ENV=${AGOS_UBUNTU_TOOL:-/usr/sbin/agos-ubuntu}
 LOG=/var/log/agos-program.log
 # Столько на разделе данных остаётся человеку и самой системе.
-KEEP=$((200 * 1024 * 1024))
+KEEP=$((500 * 1024 * 1024))
 TAB=$(printf '\t')
 
 die() {
@@ -49,12 +51,12 @@ check_names() {
 }
 
 fresh() {
-	[ -n "$(find /var/cache/apk -name 'APKINDEX*' -mmin -1440 2>/dev/null | head -n 1)" ]
+	"$ENV" ready && [ -n "$(find "$UBUNTU/updated" -mmin -1440 2>/dev/null)" ]
 }
 
 refresh() {
 	if [ "$(id -u)" = 0 ]; then
-		apk --quiet --timeout 30 update > /dev/null 2>&1
+		"$ENV" setup >> "$LOG" 2>&1 && "$ENV" root apt-get -q update >> "$LOG" 2>&1 && touch "$UBUNTU/updated"
 	else
 		doas -n /usr/sbin/agos-program refresh > /dev/null 2>&1
 	fi
@@ -62,44 +64,36 @@ refresh() {
 
 # Старый список лучше, чем никакого: без сети искать и смотреть можно.
 index() {
-	fresh || refresh || [ -n "$(find /var/cache/apk -name 'APKINDEX*' 2>/dev/null | head -n 1)" ] ||
-		die "Список программ не скачался. Проверьте интернет"
+	fresh || refresh || "$ENV" ready || die "Список программ Ubuntu не скачался. Проверьте интернет"
 }
 
-# Что человек поставил сам: просьбы к apk, которых нет в самой копии системы.
-own() {
-	sed 's/[<>=~@].*//' /etc/apk/world | grep -v '^!' | sort -u > "$tmp/world"
-	sed 's/[<>=~@].*//' "$BASE_WORLD" 2>/dev/null | sort -u > "$tmp/base"
-	grep -vxF -f "$tmp/base" "$tmp/world"
+apt_() {
+	"$ENV" run "$@"
 }
 
-# JSON от apk с одним полем в строке: в строки «имя, версия, байты, описание».
-rows() {
-	awk -F '": ' -v OFS="$TAB" '
-		function flush() { if (name != "") print name, version, size + 0, note; name = version = size = note = "" }
-		function value(v) {
-			sub(/,$/, "", v); sub(/^"/, "", v); sub(/"$/, "", v)
-			gsub(/\\"/, "\"", v); gsub(/\\[tnr]/, " ", v); gsub(/\\\//, "/", v); gsub(/\\\\/, "\\", v)
-			return v
-		}
-		/^ *"[a-z-]+": / {
-			key = $1; sub(/^ *"/, "", key)
-			v = value(substr($0, index($0, "\": ") + 3))
-			if (key == "name") name = v
-			else if (key == "version") version = v
-			else if (key == "installed-size") size = v
-			else if (key == "description") note = v
-		}
-		/^  }/ { flush() }
+# Имена поставленных пакетов без среды внутри: по базе dpkg.
+installed_names() {
+	awk '/^Package: / { p = $2 } /^Status: .* installed$/ { print p }' "$UBUNTU/root/var/lib/dpkg/status" 2>/dev/null
+}
+
+# Описания пакетов: строки «имя, версия, байты, описание». Перевод на русский берётся, если он есть.
+show() {
+	apt_ apt-cache show --no-all-versions "$@" 2>/dev/null | awk -v OFS="$TAB" '
+		function flush() { if (name != "") print name, version, size * 1024, ru != "" ? ru : en; name = version = ru = en = ""; size = 0 }
+		/^Package: / { flush(); name = $2 }
+		/^Version: / { version = $2 }
+		/^Installed-Size: / { size = $2 }
+		/^Description-ru[^:]*: / { sub(/^[^:]*: /, ""); ru = $0 }
+		/^Description[^:-]*(-en)?: / { sub(/^[^:]*: /, ""); en = $0 }
+		/^$/ { flush() }
+		END { flush() }
 	'
 }
 
-FIELDS="--fields name,version,installed-size,description --format json"
-
 # Добавляет состояние и русское название, расставляет по порядку: точное имя, свой список, начало имени, остальное.
 finish() {
-	own > "$tmp/own"
-	apk info 2>/dev/null > "$tmp/have"
+	cat "$UBUNTU/mine" > "$tmp/own" 2>/dev/null || : > "$tmp/own"
+	installed_names > "$tmp/have"
 	awk -F "$TAB" -v OFS="$TAB" -v said="$1" '
 		FILENAME ~ /\/own$/ { own[$1] = 1; next }
 		FILENAME ~ /\/have$/ { have[$1] = 1; next }
@@ -127,51 +121,51 @@ find_programs() {
 		mv "$tmp/next" "$tmp/ours"
 	done
 	{
-		if [ -s "$tmp/ours" ]; then
-			# shellcheck disable=SC2046,SC2086
-			apk query --available $FIELDS $(cut -f 1 "$tmp/ours") 2>/dev/null | rows
-		fi
-		# Описания в Alpine английские, русскими словами там искать нечего.
-		if ! printf %s "$said" | LC_ALL=C grep -q '[^ -~]'; then
-			# shellcheck disable=SC2086
-			apk query --available --search --match name,description $FIELDS "$(echo "$*" | tr ' ' '*')" 2>/dev/null | rows |
-				grep -v -E "^[^$TAB]*-(doc|dev|dbg|lang|pyc|pyc0|openrc|devhelp|static|libs|common|data|completion|vim|headers)$TAB"
-		fi
-	} | finish "$(echo "$*" | tr ' ' '-')"
+		cut -f 1 "$tmp/ours"
+		apt_ apt-cache search -- "$@" 2>/dev/null | sed 's/ - .*//' |
+			grep -v -E -- '-(doc|dev|dbg|dbgsym|common|data|l10n|locale|bin)$|^(lib|language-pack|fonts-)' | head -n 120
+	} | awk '!seen[$0]++' > "$tmp/names"
+	[ -s "$tmp/names" ] || return 0
+	# shellcheck disable=SC2046
+	show $(cat "$tmp/names") | finish "$(echo "$*" | tr ' ' '-')"
 }
 
+# Свой список показывается всегда, и без сети, и пока Ubuntu ещё не скачана.
 popular() {
-	index
-	# shellcheck disable=SC2046,SC2086
-	apk query --available $FIELDS $(grep -v '^#' "$SHARE/programs.tsv" | cut -f 1) 2>/dev/null | rows | finish ""
+	grep -v '^#' "$SHARE/programs.tsv" | awk -F '\t' -v OFS='\t' '{ print $1, "", 0, $3 }' | finish ""
 }
 
 list() {
-	own | while read -r name; do
-		# Перевод ставится вместе с программой и отдельно не показывается.
-		[ "${name%-lang}" != "$name" ] && grep -qxF "${name%-lang}" "$tmp/world" && continue
-		echo "$name"
-	done > "$tmp/mine"
-	[ -s "$tmp/mine" ] || return 0
-	# shellcheck disable=SC2046,SC2086
-	apk query --installed $FIELDS $(cat "$tmp/mine") 2>/dev/null | rows | finish ""
+	[ -s "$UBUNTU/mine" ] || return 0
+	# shellcheck disable=SC2046
+	show $(cat "$UBUNTU/mine") | finish ""
 }
 
-# Вместе с программой ставится её перевод, если он есть.
-with_lang() {
-	for name in "$@"; do
-		echo "$name"
-		if [ -n "$(apk query --available --fields name "$name-lang" 2>/dev/null)" ]; then echo "$name-lang"; fi
-	done
+# Что apt сделает: строки «Inst имя» и «Remv имя».
+plan() {
+	apt_ apt-get -s -q "$@" > "$tmp/plan" 2>&1
 }
 
-# Байты, которых не хватает до программы со всем нужным. Код 1: apk не знает, как её поставить.
+why() {
+	if grep -q 'Unable to locate package' "$tmp/plan"; then
+		echo "Такой программы нет: $(sed -n 's/.*Unable to locate package //p' "$tmp/plan" | tr '\n' ' ')"
+	else
+		echo "Эту программу сейчас не поставить: она не сочетается с остальными"
+	fi
+}
+
+# Байты, которые займёт программа со всем нужным.
 needed() {
-	apk --logfile=no add --simulate "$@" > "$tmp/plan" 2>&1 || return 1
-	new=$(sed -n 's/^([ 0-9/]*) Installing \([^ ]*\) .*/\1/p' "$tmp/plan")
+	plan install "$@" || return 1
+	new=$(sed -n 's/^Inst \([^ ]*\) .*/\1/p' "$tmp/plan")
 	[ -n "$new" ] || { echo 0; return 0; }
 	# shellcheck disable=SC2086
-	apk query --available $FIELDS $new 2>/dev/null | rows | awk -F "$TAB" '!seen[$1]++ { all += $3 } END { printf "%.0f\n", all }'
+	show $new | awk -F "$TAB" '{ all += $3 } END { printf "%.0f\n", all }'
+}
+
+# Часть пакетов Ubuntu лишь ставит Snap, а Snap без systemd не работает.
+snap() {
+	grep -q '^Inst snapd ' "$tmp/plan"
 }
 
 free() {
@@ -193,17 +187,9 @@ fail() {
 	die "$1"
 }
 
-why() {
-	if grep -q 'no such package' "$tmp/plan"; then
-		echo "Такой программы нет: $(sed -n 's/^ *\([^ ]*\) (no such package).*/\1/p' "$tmp/plan" | tr '\n' ' ')"
-	else
-		echo "Эту программу сейчас не поставить: она не сочетается с системой"
-	fi
-}
-
-# Ход установки: apk пишет «сделано/всего» много раз в секунду, окну хватает целых процентов.
+# apt пишет «скачано» и «ставлю» в процентах, окну нужна одна полоса: сначала загрузка.
 watch() {
-	awk -F '[/ ]' '$2 > 0 { p = int($1 * 100 / $2); if (p != last) { print p; fflush(); last = p } }' | while read -r percent; do
+	awk -F : '$1 == "dlstatus" || $1 == "pmstatus" { p = int($1 == "dlstatus" ? $3 * 0.4 : 40 + $3 * 0.6); if (p > last) { print p; fflush(); last = p } }' | while read -r percent; do
 		state "$1" "$what" "$percent" ""
 	done
 }
@@ -213,36 +199,37 @@ lock() {
 	flock -n 9 || die "Сейчас ставится или удаляется другая программа" 3
 }
 
+apt_do() {
+	{ "$ENV" root apt-get -q -y -o APT::Status-Fd=3 -o DPkg::Lock::Timeout=120 "$@" 3>&1 >> "$LOG" 2>&1 9>&-; echo $? > "$tmp/code"; } | watch "$doing"
+	# Скачанные пакеты место только занимают.
+	"$ENV" root apt-get -q clean >> "$LOG" 2>&1
+	sync
+}
+
 add() {
 	need_root add
 	check_names "$@"
 	lock
 	what=$*
+	doing=add
 	state add "$what" 0 "Готовлю"
+	"$ENV" ready || state add "$what" 0 "Готовлю магазин Ubuntu, в первый раз это несколько минут"
 	index
-	# shellcheck disable=SC2046
-	set -- $(with_lang "$@")
 	size=$(needed "$@") || fail "$(why)"
+	! snap || fail "В Ubuntu это только пакет Snap, здесь он не работает"
+	left=$(free)
 	# btrfs считает занятое с опозданием до полуминуты.
 	sync
-	left=$(free)
 	[ $((size + KEEP)) -le "$left" ] || fail "Не хватает места: нужно $(mib "$size") МБ и запас $(mib "$KEEP"), свободно $(mib "$left")"
-	: >> "$LOG"
-	began=$(($(wc -c < "$LOG") + 1))
 	echo "Ставлю $what, займёт до $(mib "$size") МБ"
-	{ apk --wait 120 --timeout 60 --no-interactive --progress-fd 3 add "$@" 3>&1 >> "$LOG" 2>&1 9>&-; echo $? > "$tmp/code"; } | watch add
-	sync
-	for name in $what; do
-		if ! apk info -e "$name" > /dev/null 2>&1; then
-			# Иначе apk ставил бы её снова при каждой следующей просьбе.
-			apk --wait 120 --quiet del "$@" >> "$LOG" 2>&1
-			[ "$(tail -c "+$began" "$LOG" | grep -c 'No space left')" = 0 ] || fail "Не хватило места для $name"
-			fail "Не получилось поставить $name. Проверьте интернет. Подробности: $LOG"
-		fi
-	done
+	apt_do install "$@"
+	[ "$(cat "$tmp/code")" = 0 ] || fail "Не получилось поставить $what. Проверьте интернет. Подробности: $LOG"
+	{ cat "$UBUNTU/mine" 2>/dev/null; printf '%s\n' "$@"; } | sort -u > "$tmp/mine"
+	cp "$tmp/mine" "$UBUNTU/mine"
+	chmod 0644 "$UBUNTU/mine"
+	"$ENV" export
 	state done "$what" 100 ""
 	echo "Готово: $what"
-	[ "$(cat "$tmp/code")" = 0 ] || echo "Были замечания, они в $LOG"
 }
 
 remove() {
@@ -250,21 +237,23 @@ remove() {
 	check_names "$@"
 	lock
 	what=$*
-	own > "$tmp/own"
-	extra=
+	doing=del
 	for name in "$@"; do
-		grep -qxF "$name" "$tmp/own" || die "$name вы не ставили, удалять нечего"
-		if grep -qxF "$name-lang" "$tmp/own"; then extra="$extra $name-lang"; fi
+		grep -qxF "$name" "$UBUNTU/mine" 2>/dev/null || die "$name вы не ставили, удалять нечего"
 	done
+	printf '%s\n' "$@" > "$tmp/going"
+	plan remove --autoremove "$@" || fail "Не получилось удалить. Подробности: $LOG"
+	# Вместе с этой apt унёс бы и другую поставленную программу: тогда не удаляем ничего.
+	taken=$(sed -n 's/^Remv \([^ ]*\) .*/\1/p' "$tmp/plan" | grep -xF -f "$UBUNTU/mine" | grep -vxF -f "$tmp/going")
+	[ -z "$taken" ] || fail "Без неё не работают: $(echo "$taken" | tr '\n' ' '). Удалите сначала их"
 	state del "$what" 0 ""
-	# shellcheck disable=SC2086
-	{ apk --wait 120 --no-interactive --progress-fd 3 del "$@" $extra 3>&1 > "$tmp/said" 2>&1 9>&-; echo $? > "$tmp/code"; } | watch del
-	cat "$tmp/said" >> "$LOG"
-	sync
+	apt_do remove --autoremove "$@"
 	[ "$(cat "$tmp/code")" = 0 ] || fail "Не получилось удалить. Подробности: $LOG"
+	grep -vxF -f "$tmp/going" "$UBUNTU/mine" > "$tmp/mine"
+	cp "$tmp/mine" "$UBUNTU/mine"
+	"$ENV" export
 	state removed "$what" 100 ""
 	echo "Удалено: $what"
-	if grep -q 'not removed due to' "$tmp/said"; then echo "Часть файлов осталась: они нужны другим программам"; fi
 }
 
 tmp=$(mktemp -d) || exit 1
@@ -280,20 +269,19 @@ list) list ;;
 size)
 	check_names "$@"
 	index
-	# shellcheck disable=SC2046
-	size=$(needed $(with_lang "$@")) || die "$(why)"
+	size=$(needed "$@") || die "$(why)"
 	printf '%s\t%s\n' "$size" "$(free)"
 	;;
 add) add "$@" ;;
 del) remove "$@" ;;
 refresh)
 	need_root refresh
-	refresh || die "Список программ не скачался. Проверьте интернет"
+	refresh || die "Список программ Ubuntu не скачался. Проверьте интернет"
 	;;
 reset)
 	need_root reset
 	touch /var/agos/reset-system && sync || die "Не записалось"
-	echo "После перезагрузки система станет заводской: поставленные программы и настройки системы пропадут."
+	echo "После перезагрузки система станет заводской: поставленные программы, пакеты Ubuntu и настройки системы пропадут."
 	echo "Ваши файлы, пароль и сети Wi-Fi останутся. Передумали: rm /var/agos/reset-system"
 	;;
 *)

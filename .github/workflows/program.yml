@@ -2,8 +2,8 @@ name: Программы Linux
 
 on:
   push:
-    # Ветка здесь, пока у неё нет PR: PR запускает сборку образа, а её Марс попросил подождать (2026-12-26).
-    branches: [main]
+    # Ветка здесь, пока у неё нет PR: PR запускает сборку образа, а на неё нужно разрешение Марса.
+    branches: [main, claude/project-thread-uakuqd]
   pull_request:
     paths:
       - programs/**
