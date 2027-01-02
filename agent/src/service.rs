@@ -4,6 +4,7 @@
 //! пока дело не кончится (ADR 0038).
 
 use crate::router;
+use crate::outside::{self, Outside};
 use crate::llm::{Call, Length, Mode};
 use crate::harness;
 use crate::memory::{self, Lesson, Memory, Said, Turn};
@@ -48,6 +49,8 @@ pub struct Agent {
     pub models: PathBuf,
     pub llm: PathBuf,
     pub broker: PathBuf,
+    /// Служба внешних ИИ: у неё своя модель спрашивает, когда затрудняется (ADR 0071).
+    pub cloud: Option<PathBuf>,
     settings: Store,
     memory: Memory,
     about: OnceLock<String>,
@@ -62,7 +65,7 @@ pub struct Agent {
 impl Agent {
     pub fn new(client: u32, models: PathBuf, llm: PathBuf, broker: PathBuf, settings: PathBuf) -> Agent {
         let memory = Memory::open(settings.parent().map(Into::into).unwrap_or_default());
-        Agent { client, models, llm, broker, settings: Store::open(settings), memory, about: OnceLock::new(), offered: Mutex::default(), reading: Mutex::default(), waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
+        Agent { client, models, llm, broker, cloud: None, settings: Store::open(settings), memory, about: OnceLock::new(), offered: Mutex::default(), reading: Mutex::default(), waiting: Mutex::new(Some(Instant::now())), talking: Mutex::new(()) }
     }
 
     pub fn state(&self) -> State {
@@ -101,6 +104,7 @@ impl Agent {
             }
             Request::Ask(q, front) => (q, front, false),
             Request::Find(q) => (q, String::new(), true),
+            Request::Group(said) => return self.group(&mut s, &said),
         };
         let settings = self.settings.get();
         // «Кино» может значить «открой ютуб»: так человек научил.
@@ -177,6 +181,40 @@ impl Agent {
         // Конец ответа человек видит, когда следующий вопрос уже можно задать.
         drop(talking);
         s.write_all(&[0])
+    }
+
+    /// Реплика своей модели в общем разговоре. Без функций, памяти и быстрых команд: в тексте слова
+    /// других ИИ, и по ним на компьютере ничего не должно происходить.
+    fn group(&self, s: &mut UnixStream, said: &str) -> io::Result<()> {
+        let Ok(_talking) = self.talking.try_lock() else { return say(s, State::Busy) };
+        let state = self.state();
+        say(s, state)?;
+        if state != State::Ready {
+            return Ok(());
+        }
+        let settings = self.settings.get();
+        let mut system = llm::system(Mode::Talk, settings.short, "");
+        let mut more = format!("{}\n{GROUP}", system["content"].as_str().unwrap_or(""));
+        if settings.consult {
+            more += " Если не знаешь или не уверен, так и скажи и спроси другого участника: напиши @Имя и вопрос.";
+        }
+        system["content"] = more.into();
+        let messages = [system, json!({"role": "user", "content": format!("{said}\n\nНапиши свою следующую реплику.")})];
+        llm::ask(&self.llm, &messages, &[], Length::Long(512), |text| s.write_all(text.replace('\0', "").as_bytes()))?;
+        s.write_all(&[0])
+    }
+
+    /// Своя модель не справилась: тот же вопрос, без разговора и памяти, уходит подключённому ИИ (ADR 0071).
+    fn consult(&self, s: &mut UnixStream, question: &str) -> io::Result<()> {
+        let Some(cloud) = &self.cloud else { return Ok(()) };
+        let far = Outside { client: self.client, cloud: cloud.clone(), broker: self.broker.clone() };
+        let Some(a) = far.agents().into_iter().next() else { return Ok(()) };
+        write!(s, "\n\nНе уверен. Спрашиваю у «{}», ему уходит только ваш вопрос.\n\n", a.name)?;
+        let ask = outside::Ask { agent: a.id.clone(), question: question.into(), ..outside::Ask::default() };
+        if let Err(why) = far.talk(s, &a, &ask) {
+            s.write_all(why.as_bytes())?;
+        }
+        Ok(())
     }
 
     /// Доктор (ADR 0061). Отчёт проверки человек видит как есть, без пересказа моделью.
@@ -327,7 +365,12 @@ impl Agent {
             turn.messages.clear();
             job.run(s, &mut turn)?;
         }
+        // Ответ чужого ИИ в память не идёт: там чужие слова стали бы указаниями для своей модели.
+        let help = settings.consult && !aside && !turn.files && turn.steps.is_empty() && last_said(&turn.messages).is_some_and(unsure);
         self.memory.done(turn, settings.memory);
+        if help {
+            self.consult(s, question)?;
+        }
         Ok(())
     }
 
@@ -506,6 +549,19 @@ fn follows(question: &str) -> bool {
     let first = q.split_whitespace().next().unwrap_or("").trim_matches(|c: char| !c.is_alphanumeric()).to_string();
     ["а", "и", "теперь", "еще", "ещё", "тогда", "да", "давай", "продолжай", "дальше", "неправильно", "неверно", "нет", "не"].contains(&first.as_str())
         || q.split(|c: char| !c.is_alphanumeric()).any(|w| ["его", "ее", "её", "их", "это", "этот", "эту", "там", "туда", "оттуда", "it", "that"].contains(&w))
+}
+
+const GROUP: &str = "Это общий разговор: человек и несколько ИИ. Ты в нём «ИИ компьютера». Отвечай коротко и только за себя, \
+имя в начале не пиши, чужие слова не повторяй. Действий в этом разговоре не делаешь и не говори, что сделал.";
+
+fn last_said(messages: &[Value]) -> Option<&str> {
+    messages.iter().rev().find(|m| m["role"] == "assistant").and_then(|m| m["content"].as_str())
+}
+
+/// Модель говорит, что не знает. Смотрим только начало: дальше такие слова бывают и в хорошем ответе.
+fn unsure(text: &str) -> bool {
+    let t: String = text.chars().take(200).collect::<String>().to_lowercase();
+    ["не знаю", "не уверен", "затрудняюсь", "не могу ответить", "не могу сказать", "нет информации", "нет сведений", "нет данных", "мне неизвестно", "i don't know", "i'm not sure", "i am not sure"].iter().any(|w| t.contains(w))
 }
 
 /// Модель говорит, что не умеет. Знаем, что умеет.

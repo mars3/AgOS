@@ -62,7 +62,7 @@ fn tools() -> Vec<Value> {
         let level = if name == LOCAL { 0 } else { registry::known(tool(name)).level };
         json!({"name": f["name"], "description": f["description"], "inputSchema": f["parameters"], "annotations": {"readOnlyHint": level == 0, "openWorldHint": false}, "_meta": {"io.agos/level": level}})
     });
-    // Настройка и примеры локальной модели (ADR 0065) идут не через службу прав, а в `agos-learn`.
+    // Настройка и примеры локальной модели (ADR 0070) идут не через службу прав, а в `agos-learn`.
     actions.chain(crate::teach::tools()).collect()
 }
 

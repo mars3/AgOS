@@ -217,3 +217,17 @@ fn agent_cannot_go_on_forever() {
     assert!(ask(&b.dir, &to("1", true)).contains("30 шагов"));
     assert_eq!(b.sent.try_iter().count(), 30);
 }
+
+#[test]
+fn shared_talk_reaches_the_agent_in_turns() {
+    let b = bench("group", "200 OK", OK, |_| event(json!({"content": "Да"})) + DONE);
+    let group = vec![(false, "Человек: Привет".into()), (false, "ИИ компьютера: здравствуйте".into()), (true, "и вам".into())];
+    assert_eq!(ask(&b.dir, &Ask { group, ..to("1", false) }), "Да");
+    let sent = b.sent.recv().unwrap();
+    let messages = sent["messages"].as_array().unwrap();
+    let roles: Vec<_> = messages.iter().map(|m| m["role"].as_str().unwrap()).collect();
+    assert_eq!(roles, ["system", "user", "assistant", "user"], "соседние склеены, после своих слов идёт просьба");
+    assert!(messages[0]["content"].as_str().unwrap().contains("Ты в нём «Клод»"));
+    assert_eq!(messages[1]["content"], "Человек: Привет\n\nИИ компьютера: здравствуйте");
+    assert!(sent.get("tools").is_none());
+}

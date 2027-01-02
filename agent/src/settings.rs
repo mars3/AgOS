@@ -14,11 +14,13 @@ pub struct Settings {
     pub voice: bool,
     /// Помнить ли человека и разговоры, учиться ли на них (`memory.rs`).
     pub memory: bool,
+    /// Может ли своя модель спросить подключённый ИИ, когда затрудняется (ADR 0071).
+    pub consult: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { short: true, web: true, voice: true, memory: true }
+        Settings { short: true, web: true, voice: true, memory: true, consult: false }
     }
 }
 
@@ -45,13 +47,14 @@ impl Settings {
             "web" => self.web = on,
             "voice" => self.voice = on,
             "memory" => self.memory = on,
+            "consult" => self.consult = on,
             _ => return false,
         }
         true
     }
 
     pub fn line(self) -> String {
-        format!("short={} web={} voice={} memory={}", u8::from(self.short), u8::from(self.web), u8::from(self.voice), u8::from(self.memory))
+        format!("short={} web={} voice={} memory={} consult={}", u8::from(self.short), u8::from(self.web), u8::from(self.voice), u8::from(self.memory), u8::from(self.consult))
     }
 }
 
@@ -105,7 +108,7 @@ mod tests {
         let _ = fs::remove_file(&path);
         let s = Store::open(path.clone());
         assert_eq!(s.get(), Settings::default());
-        assert_eq!(s.change("web=0").unwrap().line(), "short=1 web=0 voice=1 memory=1");
+        assert_eq!(s.change("web=0").unwrap().line(), "short=1 web=0 voice=1 memory=1 consult=0");
         for bad in ["web", "web=2", "root=1", ""] {
             assert!(s.change(bad).is_err(), "{bad}");
         }

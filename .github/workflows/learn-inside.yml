@@ -1,6 +1,6 @@
 name: Проба обучения внутри AgOS
 
-# Разовая проба (ADR 0065), образ не собирается.
+# Разовая проба (ADR 0070), образ не собирается.
 on:
   push:
     branches: [claude/project-thread-slh1ri]

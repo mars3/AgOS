@@ -1,5 +1,5 @@
 #!/bin/bash
-# Проба (ADR 0065): agent/agos-train целиком внутри Alpine, PyTorch в среде agos-ubuntu, настоящая Qwen.
+# Проба (ADR 0070): agent/agos-train целиком внутри Alpine, PyTorch в среде agos-ubuntu, настоящая Qwen.
 # `agos` здесь подставной: он только отдаёт готовые пары и смотрит на слой.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

@@ -434,7 +434,7 @@ impl Service {
         self.note(Record { actor: "learn".into(), tool: "model.learned".into(), object: ask.object.clone(), level, decision: Some("told".into()), note: "Модель выучила ваши примеры".into(), ..Record::default() })
     }
 
-    /// Подключённый ИИ поменял указания или навыки локальной модели (ADR 0065). Здесь только запись.
+    /// Подключённый ИИ поменял указания или навыки локальной модели (ADR 0070). Здесь только запись.
     fn tuned(&self, ask: &Ask) -> Reply {
         if ask.by.is_empty() || ask.object.chars().count() > 120 {
             return Reply::Denied("Непонятно, что записать".into());
