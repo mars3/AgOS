@@ -2,14 +2,6 @@ name: Своё ядро
 
 # Долго: настоящая сборка ядра (ADR 0074). Образ здесь не собирается.
 on:
-  push:
-    # Временная ветка: убрать после первой проверки.
-    branches: [claude/project-thread-2xt5nu]
-    paths:
-      - kernel/**
-      - build/kernel.sh
-      - tests/kernel_build.sh
-      - .github/workflows/kernel.yml
   workflow_dispatch:
 
 permissions:
