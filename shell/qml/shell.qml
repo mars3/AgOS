@@ -20,10 +20,15 @@ ShellRoot {
     First { }
     Pilot { }
     // Автоблокировка (ADR 0073). Видео и звонки просят не считать это простоем.
-    IdleMonitor {
-        enabled: (Core.setup.idle || 0) > 0
-        timeout: Core.setup.idle || 0
-        onIsIdleChanged: if (isIdle) Core.send("setup", "idle")
+    // Монитор на каждое время свой: менять timeout у живого нельзя. Quickshell 0.3.2 заводит новое уведомление
+    // на месте старого и, если адрес совпал, больше не замечает простоя.
+    Variants {
+        model: Core.setup.idle > 0 ? [Core.setup.idle] : []
+        IdleMonitor {
+            required property int modelData
+            timeout: modelData
+            onIsIdleChanged: if (isIdle) Core.send("setup", "idle")
+        }
     }
     // Клавиши, которые в Hyprland приходят без запуска программ. В запасном labwc их заменяет rc.xml.
     LazyLoader {
