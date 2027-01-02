@@ -55,6 +55,8 @@ type Res<T> = std::result::Result<T, String>;
 pub struct Tools {
     pub backlight: PathBuf,
     pub cards: PathBuf,
+    /// Настройки человека: там выбрано, куда идёт звук (ADR 0072).
+    pub settings: PathBuf,
     pub amixer: PathBuf,
     pub notes: PathBuf,
     pub apps: PathBuf,
@@ -72,6 +74,7 @@ impl Default for Tools {
         Tools {
             backlight: "/sys/class/backlight".into(),
             cards: "/proc/asound/cards".into(),
+            settings: "/home/agos/.config/agos/system.conf".into(),
             amixer: "/usr/bin/amixer".into(),
             notes: "/home/agos/Заметки".into(),
             apps: "/usr/share/applications".into(),
@@ -421,13 +424,25 @@ impl Tools {
     /// Карта, регулятор и громкость. Первой картой часто бывает HDMI без регулятора.
     fn volume(&self) -> Res<(String, &'static str, u32)> {
         let cards = fs::read_to_string(&self.cards).unwrap_or_default();
-        let cards: Vec<_> = cards.lines().filter_map(|l| l.trim_start().split(' ').next()).filter(|c| c.parse::<u8>().is_ok()).collect();
+        let settings = fs::read_to_string(&self.settings).unwrap_or_default();
+        let want = settings.lines().find_map(|l| l.strip_prefix("output="));
+        // ` 1 [PCH            ]: ...`: номер и имя. Выбранная человеком карта идёт отдельно и первой.
+        let (first, rest): (Vec<_>, Vec<_>) = cards
+            .lines()
+            .filter_map(|l| {
+                let (number, name) = l.trim_start().split_once(' ')?;
+                number.parse::<u8>().ok()?;
+                Some((number, name.trim_start().strip_prefix('[')?.split_once(']')?.0.trim()))
+            })
+            .partition(|c| Some(c.1) == want);
         // Общий регулятор любой карты важнее, чем частный у первой.
-        for control in ["Master", "Speaker", "PCM"] {
-            for card in &cards {
-                let Ok(out) = output(Command::new(&self.amixer).args(["-M", "-c", card, "sget", control])) else { continue };
-                if let Some(now) = out.lines().find_map(playback) {
-                    return Ok(((*card).into(), control, now));
+        for cards in [first, rest] {
+            for control in ["Master", "Speaker", "PCM"] {
+                for (card, _) in &cards {
+                    let Ok(out) = output(Command::new(&self.amixer).args(["-M", "-c", card, "sget", control])) else { continue };
+                    if let Some(now) = out.lines().find_map(playback) {
+                        return Ok(((*card).into(), control, now));
+                    }
                 }
             }
         }
@@ -594,7 +609,7 @@ mod tests {
         fs::write(d.join("amixer"), mixer).unwrap();
         fs::set_permissions(d.join("amixer"), fs::Permissions::from_mode(0o755)).unwrap();
         let alarms = Book { path: d.join("alarms.json"), one: Mutex::new(()) };
-        Tools { backlight: d.join("light"), cards: d.join("cards"), amixer: d.join("amixer"), notes: d.join("Заметки"), search: d.join("search"), alarms, shell: Shell::default(), ..Tools::default() }
+        Tools { backlight: d.join("light"), cards: d.join("cards"), settings: d.join("system.conf"), amixer: d.join("amixer"), notes: d.join("Заметки"), search: d.join("search"), alarms, shell: Shell::default(), ..Tools::default() }
     }
     fn job(tool: &str, object: &str, text: &str) -> Job {
         Job { tool: tool.into(), object: object.into(), text: text.into() }
@@ -632,6 +647,9 @@ mod tests {
         let t = bench("settings");
         round_trip(&t, job("audio.volume", "+20", ""), "Громкость: сейчас 40 %, станет 60 %", "40");
         assert_eq!(t.volume().unwrap(), ("1".into(), "Master", 40));
+        // Выбрана карта без регулятора: громкость берётся у той, где он есть.
+        fs::write(&t.settings, "output=HDMI\n").unwrap();
+        assert_eq!(t.volume().unwrap().0, "1");
         round_trip(&t, job("display.brightness", "0", ""), "Яркость экрана: сейчас 70 %, станет 5 %", "70");
         assert_eq!(t.brightness().unwrap().1, 70);
         assert_eq!(fs::read_to_string(t.backlight.join("intel_backlight/brightness")).unwrap(), "700");

@@ -188,6 +188,26 @@ class Clean(unittest.TestCase):
         self.assertEqual(done.stdout, "")
 
 
+class Speaker(unittest.TestCase):
+    def test_chosen_output_wins_while_it_is_there(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "pcm").write_text("00-03: HDMI 0 : HDMI 0 : playback 1\n01-00: ALC : ALC : playback 1\n")
+            for card, name in (("card0", "NVidia"), ("card1", "PCH")):
+                Path(tmp, card).mkdir()
+                Path(tmp, card, "id").write_text(name + "\n")
+            conf = Path(tmp, "system.conf")
+
+            def pick() -> str:
+                env = {"AGOS_PCM": tmp, "AGOS_CONF": str(conf), "PATH": os.environ["PATH"]}
+                return subprocess.run([ROOT / "apps/player/agos-speaker"], env=env, capture_output=True, text=True).stdout.strip()
+
+            self.assertEqual(pick(), "1")
+            conf.write_text("output=NVidia\n")
+            self.assertEqual(pick(), "0")
+            conf.write_text("output=Device\n")
+            self.assertEqual(pick(), "1")
+
+
 class Microphone(unittest.TestCase):
     def pick(self, pcm: str, usb: str = "") -> str:
         with tempfile.TemporaryDirectory() as tmp:

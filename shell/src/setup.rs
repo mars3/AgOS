@@ -1,4 +1,4 @@
-//! Настройки системы (ADR 0064): экран, клавиатура, тачпад, звук, часовой пояс. Рисует их `shell/qml/Setup.qml`.
+//! Настройки системы (ADR 0064, 0072): экран, клавиатура, тачпад, звук, блокировка, часовой пояс. Рисует их `shell/qml/Setup.qml`.
 //!
 //! Выбранное лежит в `~/.config/agos/system.conf` строками `ключ=значение` и накладывается при каждом запуске
 //! экрана. То же меняется командой `agos-shell config ключ значение`.
@@ -14,7 +14,7 @@ use std::time::Duration;
 const CONFIRM: u8 = 15;
 
 /// Ключ, что это, какие значения бывают.
-pub const KEYS: [(&str, &str, &str); 12] = [
+pub const KEYS: [(&str, &str, &str); 15] = [
     ("scale", "Масштаб экрана", "1, 1.25, 1.5, 2"),
     ("mode", "Разрешение и частота главного экрана", "preferred или вида 1920x1080@60.00"),
     ("second", "Второй экран", "right, left, mirror, off"),
@@ -27,10 +27,16 @@ pub const KEYS: [(&str, &str, &str); 12] = [
     ("volume", "Громкость в процентах", "0–100"),
     ("mute", "Звук выключен", "0 или 1"),
     ("zone", "Часовой пояс", "имя вида Asia/Almaty"),
+    ("rotate", "Поворот главного экрана", "0, 90, 180, 270"),
+    ("output", "Куда идёт звук", "auto или имя карты из /proc/asound/cards"),
+    ("lock", "Запирать экран после простоя, минут", "0 (никогда), 1, 5, 10, 30"),
 ];
 
 /// Ключи, после смены которых может не быть картинки.
-const SCREEN: [&str; 3] = ["scale", "mode", "second"];
+const SCREEN: [&str; 4] = ["scale", "mode", "second", "rotate"];
+/// Градусы по порядку: место в списке это `transform` у Hyprland.
+const TURNS: [&str; 4] = ["0", "90", "180", "270"];
+const LOCKS: [(&str, &str); 5] = [("0", "Никогда"), ("1", "1 мин"), ("5", "5 мин"), ("10", "10 мин"), ("30", "30 мин")];
 const SPEEDS: [&str; 5] = ["-0.8", "-0.4", "0", "0.4", "0.8"];
 const SCALES: [(&str, &str); 4] = [("1", "100 %"), ("1.25", "125 %"), ("1.5", "150 %"), ("2", "200 %")];
 const ZONES: [(&str, &str); 8] = [
@@ -58,6 +64,9 @@ pub fn valid(key: &str, value: &str) -> bool {
         "brightness" => percent(5),
         "volume" => percent(0),
         "zone" => zone(value),
+        "rotate" => TURNS.contains(&value),
+        "output" => value.len() < 16 && !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "lock" => LOCKS.iter().any(|l| l.0 == value),
         _ => false,
     }
 }
@@ -124,6 +133,7 @@ pub struct Monitor {
     modes: Vec<String>,
     disabled: bool,
     mirror: bool,
+    transform: u64,
 }
 
 /// Ответ `hyprctl -j monitors all`. Встроенный экран ноутбука идёт первым.
@@ -141,6 +151,7 @@ fn monitors(text: &str) -> Vec<Monitor> {
                 modes: m["availableModes"].as_array().into_iter().flatten().filter_map(|v| Some(v.as_str()?.trim_end_matches("Hz").to_string())).filter(|v| mode(v)).collect(),
                 disabled: m["disabled"].as_bool().unwrap_or(false),
                 mirror: m["mirrorOf"].as_str().is_some_and(|v| v != "none"),
+                transform: m["transform"].as_u64().unwrap_or(0),
             })
         })
         .collect();
@@ -167,8 +178,10 @@ fn commands(config: &Config, screens: &[Monitor]) -> Vec<[String; 3]> {
     let mut all = vec![];
     if let Some(main) = screens.first() {
         let scale = get("scale").unwrap_or("1");
-        if get("scale").is_some() || get("mode").is_some() {
-            all.push(keyword("monitor", format!("{},{},auto,{scale}", main.name, get("mode").map_or_else(|| current(main), String::from))));
+        if get("scale").is_some() || get("mode").is_some() || get("rotate").is_some() {
+            // Без transform Hyprland поставил бы экран прямо, поэтому выбранный поворот идёт каждый раз.
+            let turn = get("rotate").and_then(|r| TURNS.iter().position(|t| *t == r)).map_or_else(String::new, |t| format!(",transform,{t}"));
+            all.push(keyword("monitor", format!("{},{},auto,{scale}{turn}", main.name, get("mode").map_or_else(|| current(main), String::from))));
         }
         for other in &screens[1..] {
             let Some(second) = get("second") else { break };
@@ -249,9 +262,40 @@ fn level(sget: &str) -> Option<(u8, bool)> {
     Some((percent, sget.contains("[off]")))
 }
 
+/// Карта, умеющая играть: номер, имя, которое не меняется между включениями, и подпись для человека.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    number: u8,
+    id: String,
+    name: String,
+}
+
+const ASOUND: &str = "/proc/asound";
+
+fn cards(dir: &Path) -> Vec<Card> {
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+    // `00-03: HDMI 0 : HDMI 0 : playback 1`
+    let pcm = read("pcm");
+    let plays: Vec<u8> = pcm.lines().filter(|l| l.contains(": playback ")).filter_map(|l| l.split_once('-')?.0.parse().ok()).collect();
+    // ` 1 [PCH            ]: HDA-Intel - HDA Intel PCH`
+    read("cards")
+        .lines()
+        .filter_map(|l| {
+            let (number, rest) = l.trim_start().split_once(" [")?;
+            let (id, rest) = rest.split_once("]:")?;
+            let number = number.parse().ok()?;
+            let name = rest.split_once(" - ").map_or(rest, |n| n.1).trim();
+            plays.contains(&number).then(|| Card { number, id: id.trim().into(), name: name.into() })
+        })
+        .collect()
+}
+
 /// Карта и регулятор. Первой картой часто бывает HDMI без регулятора.
+/// Если человек выбрал, куда идёт звук, смотрим только эту карту: чужая громкость тут обманула бы.
 fn mixer() -> Option<(String, &'static str)> {
-    (0..8).map(|n| n.to_string()).find_map(|card| {
+    let chosen = load(&path()).remove("output");
+    let picked = cards(Path::new(ASOUND)).into_iter().find(|c| chosen.as_ref() == Some(&c.id)).map(|c| c.number);
+    (0..8).filter(|n| picked.is_none_or(|p| p == *n)).map(|n: u8| n.to_string()).find_map(|card| {
         let all = output(Command::new("amixer").args(["-c", &card, "scontrols"]))?;
         let name = ["Master", "PCM", "Speaker", "Headphone"].into_iter().find(|n| all.contains(&format!("'{n}',")))?;
         Some((card, name))
@@ -279,6 +323,7 @@ pub struct Facts {
     brightness: Option<u8>,
     sound: Option<(u8, bool)>,
     zone: String,
+    cards: Vec<Card>,
 }
 
 fn facts() -> Facts {
@@ -287,6 +332,7 @@ fn facts() -> Facts {
         brightness: backlight(Path::new(LIGHTS)).map(|(_, now, max)| (now * 100 / max).min(100) as u8),
         sound: volume(),
         zone: chosen_zone(),
+        cards: cards(Path::new(ASOUND)),
     }
 }
 
@@ -312,6 +358,8 @@ pub enum Message {
     Failed(&'static str),
     Keep,
     Back,
+    /// Человек не трогал компьютер выбранное время.
+    Idle,
 }
 
 pub struct Setup {
@@ -370,6 +418,12 @@ impl Setup {
                 let words: Vec<String> = if key == "volume" { vec!["playback".into(), format!("{value}%")] } else { vec![if value == "1" { "mute" } else { "unmute" }.into()] };
                 blocking(move || set_sound(&words.iter().map(String::as_str).collect::<Vec<_>>()), |ok| if ok { Message::Tick } else { Message::Failed("Регулятор громкости не найден") })
             }
+            // Играют программы через `agos-speaker`, он читает файл настроек сам.
+            "output" | "lock" => {
+                self.config.insert(key, value);
+                self.store();
+                read()
+            }
             "zone" => blocking(move || Command::new("doas").args(["-n", "/usr/libexec/agos-set-zone", &value]).status().is_ok_and(|s| s.success()), |ok| if ok { Message::Tick } else { Message::Failed("Часовой пояс не поменялся") }),
             _ => {
                 let screen = SCREEN.contains(&key.as_str());
@@ -394,6 +448,8 @@ impl Setup {
             all.insert("mode".into(), current(main));
         }
         all.entry("second".into()).or_insert_with(|| "right".into());
+        let turn = self.facts.screens.first().and_then(|m| TURNS.get(m.transform as usize)).unwrap_or(&"0");
+        all.insert("rotate".into(), (*turn).into());
         all
     }
 
@@ -437,6 +493,8 @@ impl Setup {
             let now = modes.iter().position(|m| stands(m));
             let all = modes.iter().enumerate().map(|(i, m)| chip("mode", m, &pretty(m), now == Some(i))).collect();
             screen.push(chips("Разрешение", all));
+            let turns = TURNS.iter().enumerate().map(|(i, t)| chip("rotate", t, &format!("{t}°"), main.transform == i as u64)).collect();
+            screen.push(chips("Поворот", turns));
         }
         if let [_, other, ..] = &self.facts.screens[..] {
             let now = if other.disabled { "off" } else if other.mirror { "mirror" } else { chosen("second", "right") };
@@ -466,10 +524,25 @@ impl Setup {
                 chips("Скорость указателя", speeds),
             ] }));
         }
+        let mut sound = vec![];
         if let Some((now, muted)) = self.facts.sound {
-            let mute = chips("Звук", vec![chip("mute", "0", "Включён", !muted), chip("mute", "1", "Выключен", muted)]);
-            groups.push(json!({ "title": "Звук", "rows": [stepper("volume", "Громкость", now, 0), mute] }));
+            sound.push(stepper("volume", "Громкость", now, 0));
+            sound.push(chips("Звук", vec![chip("mute", "0", "Включён", !muted), chip("mute", "1", "Выключен", muted)]));
         }
+        // Выбирать есть из чего только с двумя картами.
+        if self.facts.cards.len() > 1 {
+            let now = self.facts.cards.iter().find(|c| chosen("output", "auto") == c.id).map_or("auto", |c| &c.id);
+            let mut all = vec![chip("output", "auto", "Сам", now == "auto")];
+            all.extend(self.facts.cards.iter().map(|c| chip("output", &c.id, &c.name, now == c.id)));
+            sound.push(chips("Куда идёт звук", all));
+        }
+        if !sound.is_empty() {
+            groups.push(json!({ "title": "Звук", "note": "Уже открытая программа переключится после перезапуска.", "rows": sound }));
+        }
+        let after = chosen("lock", "0");
+        groups.push(json!({ "title": "Блокировка", "note": "Пока идёт видео, экран не запирается.", "rows": [
+            chips("Запирать после простоя", LOCKS.iter().map(|(id, name)| chip("lock", id, name, after == *id)).collect()),
+        ] }));
         let zones = ZONES.iter().map(|(id, name)| chip("zone", id, name, self.facts.zone == *id)).collect();
         groups.push(json!({ "title": "Время", "note": "Выберите пояс, по которому идут часы в Windows. Другой пояс покажет верное время только с интернетом.", "rows": [chips("Часовой пояс", zones)] }));
         Value::Array(groups)
@@ -502,6 +575,7 @@ impl Part for Setup {
             "close" => Message::Close,
             "keep" => Message::Keep,
             "back" => Message::Back,
+            "idle" => Message::Idle,
             "set" => Message::Set(arg[0].as_str()?.into(), arg[1].as_str()?.into()),
             _ => return None,
         })
@@ -545,6 +619,7 @@ impl Part for Setup {
                 self.store();
             }
             Message::Back => return self.back(),
+            Message::Idle => return Task::new(|_| crate::desk::lock()),
         }
         Task::none()
     }
@@ -555,6 +630,8 @@ impl Part for Setup {
             "groups": if self.open { self.rows() } else { json!([]) },
             "confirm": self.pending.as_ref().map(|p| format!("Оставить такой экран? Вернётся прежний через {} с", p.left)),
             "trouble": self.trouble,
+            // Секунды простоя до блокировки, 0 — не запирать. Простой замечает Quickshell.
+            "idle": self.config.get("lock").and_then(|m| m.parse::<u32>().ok()).unwrap_or(0) * 60,
         })
     }
 }
@@ -572,10 +649,10 @@ mod tests {
 
     #[test]
     fn only_known_values_reach_commands() {
-        for (key, value) in [("scale", "1.5"), ("mode", "2560x1440@59.95"), ("layouts", "us,ru,kz"), ("zone", "America/Argentina/Salta"), ("volume", "0"), ("speed", "-0.4")] {
+        for (key, value) in [("scale", "1.5"), ("mode", "2560x1440@59.95"), ("layouts", "us,ru,kz"), ("zone", "America/Argentina/Salta"), ("volume", "0"), ("speed", "-0.4"), ("rotate", "270"), ("output", "NVidia"), ("lock", "10")] {
             assert!(valid(key, value), "{key}={value}");
         }
-        for (key, value) in [("scale", "0"), ("mode", "1x1@1,disable"), ("layouts", "ru"), ("zone", "../etc/shadow"), ("zone", "Asia/../.."), ("zone", "-x/Y"), ("brightness", "0"), ("второе", "1"), ("second", "off;reboot")] {
+        for (key, value) in [("scale", "0"), ("mode", "1x1@1,disable"), ("layouts", "ru"), ("zone", "../etc/shadow"), ("zone", "Asia/../.."), ("zone", "-x/Y"), ("rotate", "45"), ("lock", "2"), ("output", "a b"), ("output", "$(x)"), ("brightness", "0"), ("второе", "1"), ("second", "off;reboot")] {
             assert!(!valid(key, value), "{key}={value}");
         }
         assert_eq!(config("scale=2\nroot=1\nмусор\nmode=плохой\n"), Config::from([("scale".into(), "2".into())]));
@@ -589,6 +666,8 @@ mod tests {
         let said = |text| commands(&config(text), &screens).into_iter().map(|c| format!("{} {}", c[1], c[2])).collect::<Vec<_>>();
         assert_eq!(said("second=off\nlayouts=us,kz\nswitch=caps"), ["monitor HDMI-A-1,disable", "input:kb_layout us,kz", "input:kb_options grp:caps_toggle"]);
         assert_eq!(said("scale=1.5\nsecond=mirror"), ["monitor eDP-1,1920x1080@144.00,auto,1.5", "monitor HDMI-A-1,preferred,auto,1,mirror,eDP-1"]);
+        assert_eq!(said("rotate=90"), ["monitor eDP-1,1920x1080@144.00,auto,1,transform,1"]);
+        assert_eq!(said("rotate=0\nscale=1.5"), ["monitor eDP-1,1920x1080@144.00,auto,1.5,transform,0"]);
         assert!(commands(&Config::new(), &screens).is_empty(), "без выбора настройки из hyprland.conf не трогаем");
         assert!(fits(&screens[0], 1.25) && fits(&screens[0], 1.5));
         assert!(!fits(&Monitor { width: 1024, height: 768, ..Monitor::default() }, 1.5));
@@ -611,6 +690,17 @@ mod tests {
         let _ = setup.update(Message::Set("scale".into(), "1.25".into()));
         let _ = setup.update(Message::Keep);
         assert_eq!(load(&path), config("natural=0\nscale=1.25"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_cards_that_play_are_offered() {
+        let dir = std::env::temp_dir().join(format!("agos-cards-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cards"), " 0 [NVidia         ]: HDA-Intel - HDA NVidia\n      irq 17\n 1 [PCH            ]: HDA-Intel - HDA Intel PCH\n 2 [Webcam         ]: USB-Audio - Webcam\n").unwrap();
+        std::fs::write(dir.join("pcm"), "00-03: HDMI 0 : HDMI 0 : playback 1\n01-00: ALC : ALC : playback 1 : capture 1\n02-00: USB : USB : capture 1\n").unwrap();
+        let found: Vec<_> = cards(&dir).into_iter().map(|c| (c.number, c.id, c.name)).collect();
+        assert_eq!(found, [(0, "NVidia".into(), "HDA NVidia".into()), (1, "PCH".into(), "HDA Intel PCH".into())]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
