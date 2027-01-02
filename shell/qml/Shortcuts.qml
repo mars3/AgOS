@@ -8,7 +8,7 @@ Scope {
     GlobalShortcut {
         appid: "agos"
         name: "ctrl"
-        description: "Говорить с ИИ"
+        description: Core.t("Говорить с ИИ")
         onPressed: Core.send("home", "ctrl", true)
         onReleased: Core.send("home", "ctrl", false)
     }

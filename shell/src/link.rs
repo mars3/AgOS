@@ -3,8 +3,11 @@
 //! Сюда:  {"part":"home","do":"open","arg":"agos-files"}
 //! Отсюда: {"part":"home","set":{"clock":"12:45"}} и {"part":"home","event":{"insert":"слова"}}
 //!
+//! Вид переводится на язык надписей (`lang.rs`) только здесь, перед отправкой.
+//!
 //! Сокет лежит в закрытом каталоге сеанса (`guard.rs`): программы человека его не видят.
 
+use crate::lang;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -48,8 +51,20 @@ pub fn show(part: &'static str, view: Value) {
     let hub = hub.as_mut().expect("создан");
     let new = changes(hub.shown.entry(part).or_default(), view);
     if !new.is_empty() {
-        hub.send(json!({ "part": part, "set": new }));
+        hub.send(json!({ "part": part, "set": lang::view(&Value::Object(new)) }));
     }
+}
+
+/// Язык надписей поменялся: всё показанное уходит заново, уже на нём.
+pub fn retranslate() {
+    let mut hub = hub();
+    let hub = hub.as_mut().expect("создан");
+    let all: Vec<Value> = hub.shown.iter().map(|(part, view)| line(part, view)).collect();
+    all.into_iter().for_each(|line| hub.send(line));
+}
+
+fn line(part: &str, view: &Map<String, Value>) -> Value {
+    json!({ "part": part, "set": lang::view(&Value::Object(view.clone())) })
 }
 
 /// Одноразовое событие: в отличие от вида не повторяется при новом подключении.
@@ -68,7 +83,7 @@ pub fn serve(path: &Path, doors: HashMap<&'static str, Sender<(String, Value)>>)
             {
                 let mut hub = hub();
                 let hub = hub.as_mut().expect("создан");
-                let all: Vec<Value> = hub.shown.iter().map(|(part, view)| json!({ "part": part, "set": view })).collect();
+                let all: Vec<Value> = hub.shown.iter().map(|(part, view)| line(part, view)).collect();
                 if all.iter().any(|line| writeln!(out, "{line}").is_err()) {
                     continue;
                 }

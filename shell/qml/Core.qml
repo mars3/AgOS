@@ -13,6 +13,7 @@ Singleton {
     property var assist: ({})
     property var first: ({})
     property var setup: ({})
+    property var lang: ({})
     property var look: ({})
 
     signal happened(string part, var what)
@@ -20,6 +21,11 @@ Singleton {
     function send(part, what, arg) {
         link.write(JSON.stringify({ part: part, do: what, arg: arg === undefined ? null : arg }) + "\n");
         link.flush();
+    }
+
+    // Надпись на выбранном языке (ADR 0073). По-русски таблица пуста.
+    function t(text) {
+        return (core.lang.words || {})[text] || text;
     }
 
     // Строка списка по ключу. Списки обновляются целиком, а плитки и вкладки остаются теми же.

@@ -72,7 +72,7 @@ Float {
                     model: window.strip.links || []
                     Press { required property var modelData; look: "row"; label: modelData.site; size: Style.small; padX: 12; padY: 9; onAct: Core.send("assist", "visit", modelData.url) }
                 }
-                Press { visible: window.strip.find === true; look: "row"; label: "Найти в интернете"; size: Style.small; padX: 12; padY: 9; onAct: Core.send("assist", "find") }
+                Press { visible: window.strip.find === true; look: "row"; label: Core.t("Найти в интернете"); size: Style.small; padX: 12; padY: 9; onAct: Core.send("assist", "find") }
             }
         }
         Press {

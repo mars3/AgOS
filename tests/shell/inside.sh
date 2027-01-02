@@ -26,4 +26,4 @@ done
 fc-cache -f
 chgrp video /dev/dri/* 2>/dev/null
 ls -l /dev/dri /dev/uinput
-timeout -k 5 500 python3 -u /repo/tests/shell/drive.py
+timeout -k 5 650 python3 -u /repo/tests/shell/drive.py

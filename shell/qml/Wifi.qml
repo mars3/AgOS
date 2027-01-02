@@ -45,14 +45,14 @@ ColumnLayout {
         Layout.margins: 10
         Layout.topMargin: 0
         spacing: 10
-        Field { id: password; Layout.fillWidth: true; hint: "Пароль сети"; secret: !row.reveal; onEnter: row.connect() }
+        Field { id: password; Layout.fillWidth: true; hint: Core.t("Пароль сети"); secret: !row.reveal; onEnter: row.connect() }
         RowLayout {
             spacing: 8
-            Press { look: "accent"; label: "Подключить"; ready: password.text.length >= 8 && !row.busy; onAct: row.connect() }
-            Press { label: row.reveal ? "Скрыть" : "Показать"; onAct: row.reveal = !row.reveal }
-            Press { label: "Отмена"; ready: !row.busy; onAct: Core.send("home", "cancel") }
+            Press { look: "accent"; label: Core.t("Подключить"); ready: password.text.length >= 8 && !row.busy; onAct: row.connect() }
+            Press { label: row.reveal ? Core.t("Скрыть") : Core.t("Показать"); onAct: row.reveal = !row.reveal }
+            Press { label: Core.t("Отмена"); ready: !row.busy; onAct: Core.send("home", "cancel") }
         }
-        Small { Layout.fillWidth: true; font.italic: true; text: row.busy ? "Подключаюсь, это до 40 секунд" : "Не меньше 8 знаков. Раскладка: Alt+Shift" }
+        Small { Layout.fillWidth: true; font.italic: true; text: row.busy ? Core.t("Подключаюсь, это до 40 секунд") : Core.t("Не меньше 8 знаков. Раскладка: Alt+Shift") }
     }
     Small { Layout.leftMargin: 14; Layout.fillWidth: true; visible: !!text; text: row.wifi.error || ""; color: Style.danger }
 }

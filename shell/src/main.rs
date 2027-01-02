@@ -12,6 +12,7 @@ mod first;
 mod guard;
 mod hands;
 mod home;
+mod lang;
 mod link;
 mod looks;
 mod net;

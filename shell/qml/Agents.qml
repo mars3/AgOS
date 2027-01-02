@@ -26,7 +26,7 @@ Float {
         Keys.onEscapePressed: Core.send("agents", "close")
 
         RowLayout {
-            Words { Layout.fillWidth: true; Layout.leftMargin: 4; text: "ИИ-агенты"; font.weight: Font.DemiBold }
+            Words { Layout.fillWidth: true; Layout.leftMargin: 4; text: Core.t("ИИ-агенты"); font.weight: Font.DemiBold }
             Press { look: "row"; implicitWidth: Style.touch; implicitHeight: Style.touch; onAct: Core.send("agents", "close"); Icon { anchors.centerIn: parent; name: "close"; size: 18; color: Style.muted } }
         }
         Scroll {
@@ -47,15 +47,15 @@ Float {
                 }
                 RowLayout {
                     visible: !!window.panel.better
-                    Small { Layout.fillWidth: true; Layout.leftMargin: 4; text: "Компьютеру по силам " + (window.panel.better || "") + ", она умнее" }
-                    Press { look: "accent"; label: "Поставить"; size: Style.small; padX: 14; padY: 8; onAct: Core.send("agents", "open", ["model"]) }
+                    Small { Layout.fillWidth: true; Layout.leftMargin: 4; text: Core.t("Компьютеру по силам {}, она умнее").replace("{}", window.panel.better || "") }
+                    Press { look: "accent"; label: Core.t("Поставить"); size: Style.small; padX: 14; padY: 8; onAct: Core.send("agents", "open", ["model"]) }
                 }
                 Small { Layout.fillWidth: true; Layout.margins: 4; visible: !!text; text: window.panel.trouble || ""; color: Style.danger }
                 Small { Layout.fillWidth: true; Layout.margins: 4; visible: !!text; text: window.panel.hint || ""; font.italic: true }
                 RowLayout {
                     visible: !!window.panel.muted
-                    Small { Layout.fillWidth: true; Layout.leftMargin: 4; text: "Не сообщаю о сбоях: " + (window.panel.muted || "") }
-                    Press { label: "Сообщать"; size: Style.small; padX: 14; padY: 8; onAct: Core.send("agents", "unmute") }
+                    Small { Layout.fillWidth: true; Layout.leftMargin: 4; text: Core.t("Не сообщаю о сбоях: {}").replace("{}", window.panel.muted || "") }
+                    Press { label: Core.t("Сообщать"); size: Style.small; padX: 14; padY: 8; onAct: Core.send("agents", "unmute") }
                 }
             }
         }
@@ -64,11 +64,11 @@ Float {
             spacing: 2
             Repeater {
                 model: [
-                    { icon: "agents", name: "Спросить главного", open: ["ask", "main"], some: true },
-                    { icon: "star", name: "Сделать игру", open: ["game"], some: true },
-                    { icon: "plus", name: "Подключить ИИ", open: ["connect"] },
-                    { icon: "download", name: "Локальная модель", open: ["model"] },
-                    { icon: "document", name: "Правила и навыки", open: ["rules"] },
+                    { icon: "agents", name: Core.t("Спросить главного"), open: ["ask", "main"], some: true },
+                    { icon: "star", name: Core.t("Сделать игру"), open: ["game"], some: true },
+                    { icon: "plus", name: Core.t("Подключить ИИ"), open: ["connect"] },
+                    { icon: "download", name: Core.t("Локальная модель"), open: ["model"] },
+                    { icon: "document", name: Core.t("Правила и навыки"), open: ["rules"] },
                 ]
                 Press {
                     id: line

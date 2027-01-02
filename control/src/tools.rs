@@ -55,7 +55,7 @@ type Res<T> = std::result::Result<T, String>;
 pub struct Tools {
     pub backlight: PathBuf,
     pub cards: PathBuf,
-    /// Настройки человека: там выбрано, куда идёт звук (ADR 0072).
+    /// Настройки человека: там выбрано, куда идёт звук (ADR 0073).
     pub settings: PathBuf,
     pub amixer: PathBuf,
     pub notes: PathBuf,

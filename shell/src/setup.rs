@@ -1,9 +1,10 @@
-//! Настройки системы (ADR 0064, 0072): экран, клавиатура, тачпад, звук, блокировка, часовой пояс. Рисует их `shell/qml/Setup.qml`.
+//! Настройки системы (ADR 0064, 0073): экран, клавиатура, тачпад, звук, блокировка, часовой пояс. Рисует их `shell/qml/Setup.qml`.
 //!
 //! Выбранное лежит в `~/.config/agos/system.conf` строками `ключ=значение` и накладывается при каждом запуске
 //! экрана. То же меняется командой `agos-shell config ключ значение`.
 
 use crate::task::{Part, Task, blocking};
+use crate::{lang, link};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use std::time::Duration;
 const CONFIRM: u8 = 15;
 
 /// Ключ, что это, какие значения бывают.
-pub const KEYS: [(&str, &str, &str); 15] = [
+pub const KEYS: [(&str, &str, &str); 16] = [
     ("scale", "Масштаб экрана", "1, 1.25, 1.5, 2"),
     ("mode", "Разрешение и частота главного экрана", "preferred или вида 1920x1080@60.00"),
     ("second", "Второй экран", "right, left, mirror, off"),
@@ -30,6 +31,7 @@ pub const KEYS: [(&str, &str, &str); 15] = [
     ("rotate", "Поворот главного экрана", "0, 90, 180, 270"),
     ("output", "Куда идёт звук", "auto или имя карты из /proc/asound/cards"),
     ("lock", "Запирать экран после простоя, минут", "0 (никогда), 1, 5, 10, 30"),
+    ("language", "Язык надписей AgOS", "ru, kk, en"),
 ];
 
 /// Ключи, после смены которых может не быть картинки.
@@ -67,6 +69,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "rotate" => TURNS.contains(&value),
         "output" => value.len() < 16 && !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
         "lock" => LOCKS.iter().any(|l| l.0 == value),
+        "language" => lang::CODES.contains(&value),
         _ => false,
     }
 }
@@ -390,7 +393,16 @@ impl Setup {
     pub fn new() -> (Setup, Task<Message>) {
         let path = path();
         let setup = Setup { config: load(&path), path, open: false, facts: Facts::default(), pending: None, trouble: None, applied: vec![] };
+        setup.speak();
         (setup, read())
+    }
+
+    /// Накладывает выбранный язык надписей на всё, что уже на экране.
+    fn speak(&self) {
+        if lang::set(self.config.get("language").map_or("ru", String::as_str)) {
+            link::retranslate();
+        }
+        link::show("lang", json!({ "words": lang::words() }));
     }
 
     fn store(&mut self) {
@@ -417,6 +429,12 @@ impl Setup {
             "volume" | "mute" => {
                 let words: Vec<String> = if key == "volume" { vec!["playback".into(), format!("{value}%")] } else { vec![if value == "1" { "mute" } else { "unmute" }.into()] };
                 blocking(move || set_sound(&words.iter().map(String::as_str).collect::<Vec<_>>()), |ok| if ok { Message::Tick } else { Message::Failed("Регулятор громкости не найден") })
+            }
+            "language" => {
+                self.config.insert(key, value);
+                self.store();
+                self.speak();
+                read()
             }
             // Играют программы через `agos-speaker`, он читает файл настроек сам.
             "output" | "lock" => {
@@ -473,7 +491,11 @@ impl Setup {
             let now = chosen(key, "1");
             chips(name, vec![chip(key, "1", yes, now == "1"), chip(key, "0", no, now == "0")])
         };
-        let mut groups = vec![];
+        let language = chosen("language", "ru");
+        let names = [("ru", "Русский"), ("kk", "Қазақша"), ("en", "English")];
+        let mut groups = vec![json!({ "title": "Язык", "note": "Окна агентов и программ, ответы ИИ и голосовые команды пока на русском.", "rows": [
+            chips("Язык надписей", names.iter().map(|(id, name)| chip("language", id, name, language == *id)).collect()),
+        ] })];
         let mut screen = vec![];
         if let Some(now) = self.facts.brightness {
             screen.push(stepper("brightness", "Яркость", now, 5));
@@ -512,7 +534,7 @@ impl Setup {
                 chip("layouts", &next.join(","), name, layouts.contains(code))
             };
             let switch = [("alt_shift", "Alt+Shift"), ("ctrl_shift", "Ctrl+Shift"), ("caps", "Caps Lock")];
-            groups.push(json!({ "title": "Язык и клавиатура", "note": "Английская есть всегда. Надписи самой AgOS пока только на русском.", "rows": [
+            groups.push(json!({ "title": "Клавиатура", "note": "Английская есть всегда.", "rows": [
                 chips("Раскладки", vec![language("ru", "Русская"), language("kz", "Қазақша")]),
                 chips("Переключать", switch.iter().map(|(id, name)| chip("switch", id, name, chosen("switch", "alt_shift") == *id)).collect()),
             ] }));
@@ -649,10 +671,10 @@ mod tests {
 
     #[test]
     fn only_known_values_reach_commands() {
-        for (key, value) in [("scale", "1.5"), ("mode", "2560x1440@59.95"), ("layouts", "us,ru,kz"), ("zone", "America/Argentina/Salta"), ("volume", "0"), ("speed", "-0.4"), ("rotate", "270"), ("output", "NVidia"), ("lock", "10")] {
+        for (key, value) in [("scale", "1.5"), ("mode", "2560x1440@59.95"), ("layouts", "us,ru,kz"), ("zone", "America/Argentina/Salta"), ("volume", "0"), ("speed", "-0.4"), ("language", "kk"), ("rotate", "270"), ("output", "NVidia"), ("lock", "10")] {
             assert!(valid(key, value), "{key}={value}");
         }
-        for (key, value) in [("scale", "0"), ("mode", "1x1@1,disable"), ("layouts", "ru"), ("zone", "../etc/shadow"), ("zone", "Asia/../.."), ("zone", "-x/Y"), ("rotate", "45"), ("lock", "2"), ("output", "a b"), ("output", "$(x)"), ("brightness", "0"), ("второе", "1"), ("second", "off;reboot")] {
+        for (key, value) in [("scale", "0"), ("mode", "1x1@1,disable"), ("layouts", "ru"), ("zone", "../etc/shadow"), ("zone", "Asia/../.."), ("zone", "-x/Y"), ("rotate", "45"), ("language", "de"), ("lock", "2"), ("output", "a b"), ("output", "$(x)"), ("brightness", "0"), ("второе", "1"), ("second", "off;reboot")] {
             assert!(!valid(key, value), "{key}={value}");
         }
         assert_eq!(config("scale=2\nroot=1\nмусор\nmode=плохой\n"), Config::from([("scale".into(), "2".into())]));

@@ -5,8 +5,8 @@ Press {
     id: choice
     property string name
     property string key
-    property string on: "включён"
-    property string off: "выключен"
+    property string on: Core.t("включён")
+    property string off: Core.t("выключен")
     readonly property var now: (Core.home.settings || ({}))[key]
     visible: now === true || now === false
     look: "row"

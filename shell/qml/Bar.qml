@@ -56,12 +56,12 @@ PanelWindow {
             visible: window.bar.pilot !== null && window.bar.pilot !== undefined
             spacing: 6
             Small {
-                text: "ИИ в своём окне" + (window.bar.pilot ? ": " + window.bar.pilot : "")
+                text: window.bar.pilot ? Core.t("ИИ в своём окне: {}").replace("{}", window.bar.pilot) : Core.t("ИИ в своём окне")
                 color: Style.accent
                 font.weight: Font.Medium
             }
-            Press { padX: 12; padY: 4; size: Style.small; label: window.bar.looking ? "Скрыть" : "Смотреть"; onAct: Core.send("bar", "look") }
-            Press { padX: 12; padY: 4; size: Style.small; look: "danger"; label: "Стоп"; onAct: Core.send("bar", "stop") }
+            Press { padX: 12; padY: 4; size: Style.small; label: window.bar.looking ? Core.t("Скрыть") : Core.t("Смотреть"); onAct: Core.send("bar", "look") }
+            Press { padX: 12; padY: 4; size: Style.small; look: "danger"; label: Core.t("Стоп"); onAct: Core.send("bar", "stop") }
         }
         Press {
             Layout.fillHeight: true
@@ -78,7 +78,7 @@ PanelWindow {
                 Small {
                     anchors.verticalCenter: parent.verticalCenter
                     visible: !!text
-                    text: window.bar.crashed ? "Сбой: " + window.bar.crashed : window.bar.invite ? "Настройте ИИ" : ""
+                    text: window.bar.crashed ? Core.t("Сбой: {}").replace("{}", window.bar.crashed) : window.bar.invite ? Core.t("Настройте ИИ") : ""
                     color: window.bar.crashed ? Style.danger : Style.accent
                     font.weight: Font.Medium
                 }
@@ -103,7 +103,7 @@ PanelWindow {
             Layout.leftMargin: 6
             spacing: 14
             Icon { visible: !!window.bar.link; name: window.bar.link || "" }
-            Small { visible: !window.bar.link; text: "Нет сети" }
+            Small { visible: !window.bar.link; text: Core.t("Нет сети") }
             Small { visible: !!window.bar.battery; text: (window.bar.battery || {}).text || ""; color: (window.bar.battery || {}).low ? Style.danger : Style.text; font.features: ({ tnum: 1 }) }
             Words { text: window.bar.time || "--:--"; font { weight: Font.Medium; features: ({ tnum: 1 }) } }
         }

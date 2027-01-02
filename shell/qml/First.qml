@@ -30,11 +30,11 @@ Float {
             width: parent.width
             spacing: 10
 
-            Words { text: "Добро пожаловать в AgOS"; font { pixelSize: Style.big; weight: Font.Light } }
-            Small { Layout.fillWidth: true; text: "Всё уже настроено. Проверьте и нажмите «Готово» или Enter. Изменить можно потом." }
+            Words { text: Core.t("Добро пожаловать в AgOS"); font { pixelSize: Style.big; weight: Font.Light } }
+            Small { Layout.fillWidth: true; text: Core.t("Всё уже настроено. Проверьте и нажмите «Готово» или Enter. Изменить можно потом.") }
 
-            Words { Layout.topMargin: 6; text: "ИИ на этом компьютере"; font.weight: Font.DemiBold }
-            Small { Layout.fillWidth: true; visible: window.first.short === true; text: "Для модели в этом компьютере мало памяти." }
+            Words { Layout.topMargin: 6; text: Core.t("ИИ на этом компьютере"); font.weight: Font.DemiBold }
+            Small { Layout.fillWidth: true; visible: window.first.short === true; text: Core.t("Для модели в этом компьютере мало памяти.") }
             Repeater {
                 model: window.first.choices || []
                 Press {
@@ -55,21 +55,21 @@ Float {
                 }
             }
 
-            Words { Layout.topMargin: 6; text: "Голос"; font.weight: Font.DemiBold }
-            Small { Layout.fillWidth: true; text: "Нажмите правый Ctrl и скажите, что нужно. Речь распознаётся на компьютере." }
+            Words { Layout.topMargin: 6; text: Core.t("Голос"); font.weight: Font.DemiBold }
+            Small { Layout.fillWidth: true; text: Core.t("Нажмите правый Ctrl и скажите, что нужно. Речь распознаётся на компьютере.") }
             RowLayout {
                 spacing: 8
                 visible: window.first.voice === true || window.first.voice === false
-                Press { label: window.first.voice ? "Ответы вслух: да" : "Ответы вслух: нет"; onAct: Core.send("first", "voice") }
-                Press { visible: window.first.voice === true; ready: !window.first.speaking; label: "Послушать"; onAct: Core.send("first", "listen") }
+                Press { label: window.first.voice ? Core.t("Ответы вслух: да") : Core.t("Ответы вслух: нет"); onAct: Core.send("first", "voice") }
+                Press { visible: window.first.voice === true; ready: !window.first.speaking; label: Core.t("Послушать"); onAct: Core.send("first", "listen") }
             }
 
-            Words { Layout.topMargin: 6; text: "Интернет и облачный ИИ"; font.weight: Font.DemiBold }
-            Small { Layout.fillWidth: true; text: "Облачные ИИ (ChatGPT, Claude и другие) выключены, пока вы их не подключите." }
+            Words { Layout.topMargin: 6; text: Core.t("Интернет и облачный ИИ"); font.weight: Font.DemiBold }
+            Small { Layout.fillWidth: true; text: Core.t("Облачные ИИ (ChatGPT, Claude и другие) выключены, пока вы их не подключите.") }
             RowLayout {
                 spacing: 8
-                Press { visible: window.first.web === true || window.first.web === false; label: window.first.web ? "Поиск в интернете: да" : "Поиск в интернете: нет"; onAct: Core.send("first", "web") }
-                Press { label: "Подключить облачный ИИ"; ready: !window.first.busy; onAct: Core.send("first", "connect") }
+                Press { visible: window.first.web === true || window.first.web === false; label: window.first.web ? Core.t("Поиск в интернете: да") : Core.t("Поиск в интернете: нет"); onAct: Core.send("first", "web") }
+                Press { label: Core.t("Подключить облачный ИИ"); ready: !window.first.busy; onAct: Core.send("first", "connect") }
             }
 
             Small { Layout.fillWidth: true; visible: !!text; text: window.first.trouble || ""; color: Style.danger }
@@ -78,7 +78,7 @@ Float {
                 Layout.alignment: Qt.AlignRight
                 look: "accent"
                 ready: !window.first.busy
-                label: window.first.trouble ? "Всё равно дальше" : "Готово"
+                label: window.first.trouble ? Core.t("Всё равно дальше") : Core.t("Готово")
                 onAct: Core.send("first", "done")
             }
         }

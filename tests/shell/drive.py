@@ -365,6 +365,28 @@ def main():
     press("super+i")
     time.sleep(0.5)
 
+    # Поворот (ADR 0073): настоящий Hyprland берёт transform и без «Оставить» возвращает прямой экран.
+    turn = lambda: json.loads(ctl("-j monitors") or "[{}]")[0].get("transform")
+    program("agos-shell config rotate 180")
+    wait("экран повернулся", lambda: turn() == 2, 8)
+    wait("без «Оставить» поворот вернулся", lambda: turn() == 0, 25)
+    # Смена поворота открыла панель сама: Super+I её закрывает.
+    press("super+i")
+    # Язык надписей (ADR 0073): домашний экран и настройки на казахском и английском, потом снова русский.
+    for code in ("kk", "en"):
+        check(f"язык {code} принят", program(f"agos-shell config language {code}")[0] == 0)
+        time.sleep(6)
+        press("super")
+        time.sleep(1)
+        shot(f"24-home-{code}")
+        press("super+i")
+        time.sleep(1.5)
+        shot(f"25-settings-{code}")
+        press("super+i")
+        time.sleep(0.5)
+    program("agos-shell config language ru")
+    time.sleep(1)
+
     # Предложение починить Wi-Fi пишет agos-root (ADR 0042), здесь вместо него сам файл.
     before = asked()
     with open("/run/agos/trouble.json", "w") as f:
@@ -418,6 +440,12 @@ def main():
     time.sleep(2)
     if unlock():
         check("отметка о блокировке убрана", not os.path.exists(f"{RUN}/locked"))
+
+    # Автоблокировка (ADR 0073): никто ничего не трогает чуть больше минуты.
+    program("agos-shell config lock 1")
+    if wait("без дела экран запирается сам", locker, 90):
+        unlock()
+    program("agos-shell config lock 0")
 
     # Экран переживает падения, окна остаются.
     sh("pkill -x quickshell")

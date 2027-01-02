@@ -25,7 +25,7 @@ Float {
         Keys.onEscapePressed: Core.send("setup", "close")
 
         RowLayout {
-            Words { Layout.fillWidth: true; Layout.leftMargin: 4; text: "Настройки"; font.weight: Font.DemiBold }
+            Words { Layout.fillWidth: true; Layout.leftMargin: 4; text: Core.t("Настройки"); font.weight: Font.DemiBold }
             Press { look: "row"; implicitWidth: Style.touch; implicitHeight: Style.touch; onAct: Core.send("setup", "close"); Icon { anchors.centerIn: parent; name: "close"; size: 18; color: Style.muted } }
         }
         ColumnLayout {
@@ -34,8 +34,8 @@ Float {
             Words { Layout.fillWidth: true; Layout.leftMargin: 4; text: window.setup.confirm || ""; color: Style.accent }
             RowLayout {
                 spacing: 8
-                Press { look: "accent"; label: "Оставить"; onAct: Core.send("setup", "keep") }
-                Press { label: "Вернуть"; onAct: Core.send("setup", "back") }
+                Press { look: "accent"; label: Core.t("Оставить"); onAct: Core.send("setup", "keep") }
+                Press { label: Core.t("Вернуть"); onAct: Core.send("setup", "back") }
             }
         }
         Small { Layout.fillWidth: true; Layout.leftMargin: 4; visible: !!text; text: window.setup.trouble || ""; color: Style.danger }

@@ -24,13 +24,13 @@ Float {
         id: inside
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
         spacing: 12
-        Small { text: window.ring.late ? "Будильник пропущен: компьютер был выключен" : "Будильник"; color: Style.accent; font.weight: Font.Medium }
+        Small { text: window.ring.late ? Core.t("Будильник пропущен: компьютер был выключен") : Core.t("Будильник"); color: Style.accent; font.weight: Font.Medium }
         Words { text: window.ring.time || ""; font { pixelSize: 44; weight: Font.Light; features: ({ tnum: 1 }) } }
         Words { Layout.fillWidth: true; visible: !!text; text: window.ring.text || ""; maximumLineCount: 3; elide: Text.ElideRight }
         RowLayout {
             spacing: 8
-            Press { look: "accent"; label: window.ring.late ? "Понятно" : "Выключить"; onAct: Core.send("assist", "silence") }
-            Press { visible: !window.ring.late; label: "Через 10 минут"; onAct: Core.send("assist", "later") }
+            Press { look: "accent"; label: window.ring.late ? Core.t("Понятно") : Core.t("Выключить"); onAct: Core.send("assist", "silence") }
+            Press { visible: !window.ring.late; label: Core.t("Через 10 минут"); onAct: Core.send("assist", "later") }
         }
     }
 }

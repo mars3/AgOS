@@ -11,6 +11,12 @@ ShellRoot {
     property bool wrong: false
     property date now: new Date()
 
+    // Отдельный процесс без agos-shell, поэтому свои четыре надписи он переводит сам.
+    readonly property string lang: Quickshell.env("AGOS_LANG") || "ru"
+    function t(ru, kk, en) {
+        return lang === "kk" ? kk : lang === "en" ? en : ru;
+    }
+
     function check() {
         if (typed.length === 0 || pam.active)
             return;
@@ -58,7 +64,7 @@ ShellRoot {
                 }
                 Words {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: root.now.toLocaleDateString(Qt.locale("ru_RU"), "dddd, d MMMM")
+                    text: root.now.toLocaleDateString(Qt.locale(root.t("ru_RU", "kk_KZ", "en_US")), "dddd, d MMMM")
                     color: Style.muted
                     font.pixelSize: 20
                 }
@@ -75,7 +81,7 @@ ShellRoot {
                     Words {
                         anchors.centerIn: parent
                         visible: field.length === 0
-                        text: pam.active ? "Проверяю" : "Пароль"
+                        text: pam.active ? root.t("Проверяю", "Тексеріп жатырмын", "Checking") : root.t("Пароль", "Құпиясөз", "Password")
                         color: Style.muted
                     }
                     TextInput {
@@ -103,7 +109,7 @@ ShellRoot {
                 }
                 Small {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: root.wrong ? "Пароль не подошёл. Проверьте раскладку и Caps Lock." : "Тот же пароль, что при включении, английскими буквами"
+                    text: root.wrong ? root.t("Пароль не подошёл. Проверьте раскладку и Caps Lock.", "Құпиясөз сәйкес келмеді. Пернетақта тілі мен Caps Lock-ты тексеріңіз.", "Wrong password. Check the keyboard layout and Caps Lock.") : root.t("Тот же пароль, что при включении, английскими буквами", "Қосқандағы құпиясөз, ағылшын әріптерімен", "The same password as at startup, in English letters")
                     color: root.wrong ? Style.danger : Style.muted
                 }
             }

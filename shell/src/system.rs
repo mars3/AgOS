@@ -1,5 +1,6 @@
 //! Что система знает о себе. Только чтение /proc и /sys.
 
+use crate::lang;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -246,7 +247,8 @@ impl Clock {
     }
 
     pub fn date(self) -> String {
-        format!("{}, {} {}", DAYS[self.weekday as usize - 1], self.day, MONTHS[self.month as usize - 1])
+        // Дата составная, поэтому слова переводятся здесь, а не целой строкой в `link.rs`.
+        format!("{}, {} {}", lang::tr(DAYS[self.weekday as usize - 1]), self.day, lang::tr(MONTHS[self.month as usize - 1]))
     }
 }
 

@@ -19,7 +19,7 @@ ShellRoot {
     Fault { }
     First { }
     Pilot { }
-    // Автоблокировка (ADR 0072). Видео и звонки просят не считать это простоем.
+    // Автоблокировка (ADR 0073). Видео и звонки просят не считать это простоем.
     IdleMonitor {
         enabled: (Core.setup.idle || 0) > 0
         timeout: Core.setup.idle || 0

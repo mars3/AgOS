@@ -32,9 +32,9 @@ Float {
         RowLayout {
             Layout.topMargin: 8
             spacing: 8
-            Press { visible: window.fault.fix === true; look: "accent"; label: "Починить"; size: Style.small; padX: 16; padY: 11; onAct: Core.send("assist", "fix") }
-            Press { visible: window.fault.ask === true; look: window.fault.fix ? "glass" : "accent"; label: "Разобрать"; size: Style.small; padX: 16; padY: 11; onAct: Core.send("assist", "solve") }
-            Press { label: "Скрыть"; size: Style.small; padX: 16; padY: 11; onAct: Core.send("assist", "hide") }
+            Press { visible: window.fault.fix === true; look: "accent"; label: Core.t("Починить"); size: Style.small; padX: 16; padY: 11; onAct: Core.send("assist", "fix") }
+            Press { visible: window.fault.ask === true; look: window.fault.fix ? "glass" : "accent"; label: Core.t("Разобрать"); size: Style.small; padX: 16; padY: 11; onAct: Core.send("assist", "solve") }
+            Press { label: Core.t("Скрыть"); size: Style.small; padX: 16; padY: 11; onAct: Core.send("assist", "hide") }
         }
     }
 }

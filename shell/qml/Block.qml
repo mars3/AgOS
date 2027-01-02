@@ -36,7 +36,7 @@ Loader {
     Component {
         id: computer
         Card {
-            Words { text: "Компьютер"; font.weight: Font.DemiBold }
+            Words { text: Core.t("Компьютер"); font.weight: Font.DemiBold }
             Repeater {
                 model: block.home.facts || []
                 RowLayout {
