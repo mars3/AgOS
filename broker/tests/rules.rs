@@ -243,7 +243,7 @@ fn module_cannot_change_rights() {
 
 #[test]
 fn registry_decides_the_level() {
-    assert_eq!(TOOLS.len(), 96);
+    assert_eq!(TOOLS.len(), 99);
     for t in TOOLS {
         assert_eq!(TOOLS.iter().filter(|x| x.name == t.name).count(), 1, "{}", t.name);
     }
@@ -454,7 +454,7 @@ fn settings_are_undone_in_order() {
 #[test]
 fn own_agent_does_small_things_alone() {
     let own = || Facts { own: true, text: "x".into(), ..Default::default() };
-    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "window.edit", "app.close", "ui.look", "system.focus", "desk.open", "desk.press", "desk.close", "browser.open", "journal.undo", "disk.write", "disk.append", "disk.rename", "shell.run", "site.add"];
+    let small = ["audio.volume", "display.brightness", "calendar.create", "notes.create", "reminders.create", "alarm.set", "alarm.cancel", "window.press", "window.edit", "app.close", "ui.look", "system.focus", "desk.open", "desk.press", "desk.close", "browser.open", "journal.undo", "disk.write", "disk.append", "disk.rename", "shell.run", "kernel.read", "site.add"];
     assert_eq!(TOOLS.iter().filter(|t| t.small).map(|t| t.name).collect::<Vec<_>>(), small);
     assert!(TOOLS.iter().all(|t| !t.small || t.level == 1 && t.need == Need::Nothing));
     let mut b = broker();
@@ -504,7 +504,7 @@ fn rules_are_asked_every_time() {
 /// Решение Марса, ADR 0038: одно «да» на дело, следующее дело спрашивает заново.
 #[test]
 fn one_yes_covers_the_whole_task_and_nothing_else() {
-    let whole = ["disk.write_hidden", "disk.trash", "shell.change", "system.run", "system.repair", "system.doctor.services", "program.install", "program.remove", "site.remove"];
+    let whole = ["disk.write_hidden", "disk.trash", "shell.change", "system.run", "kernel.change", "kernel.build", "system.repair", "system.doctor.services", "program.install", "program.remove", "site.remove"];
     assert_eq!(TOOLS.iter().filter(|t| t.whole).map(|t| t.name).collect::<Vec<_>>(), whole);
     let mut b = broker();
     let of = |task| Facts { own: true, task, text: "x".into(), ..Default::default() };
@@ -679,4 +679,23 @@ fn sudo_is_asked_once_until_shutdown() {
     b.set_stopped(true).unwrap();
     b.set_stopped(false).unwrap();
     q(run(&mut b, true));
+}
+
+/// ADR 0073: ядро подчиняется тому же «да», что и root, а подключённый ИИ без него не читает даже журнал.
+#[test]
+fn one_key_press_opens_the_kernel_like_root() {
+    let mut b = broker();
+    let outside = || Facts { text: "x".into(), ..Default::default() };
+    let send = |b: &mut B, tool: &str| b.submit(Actor::Agent, bare(tool, "x"), outside(), NOW).unwrap();
+    q(send(&mut b, "kernel.read"));
+    let a = q(send(&mut b, "kernel.change"));
+    assert!(a.touch_only);
+    allowed(yes(&mut b, a.id));
+    for tool in ["kernel.read", "kernel.change", "kernel.build", "system.run"] {
+        allowed(send(&mut b, tool));
+    }
+    b.release(agos_broker::SUDO).unwrap();
+    for tool in ["kernel.read", "kernel.change", "kernel.build", "system.run"] {
+        q(send(&mut b, tool));
+    }
 }

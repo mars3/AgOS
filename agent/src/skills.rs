@@ -261,6 +261,12 @@ pub fn all(apps: &[App]) -> Vec<(&'static [&'static str], Value)> {
     offer(UNDO, f("undo_last_action", "Отменить последнее действие, вернуть как было", json!({})));
     offer(INFO, f("system_info", "Узнать оперативную память, место на диске, заряд батареи и время работы", json!({})));
     offer(NET, f("network_status", "Узнать, есть ли подключение к сети и к какой", json!({})));
+    // Те же три функции, что в `commands`: своей модели их показывают только по словам о ядре.
+    for name in ["read_kernel", "change_kernel", "build_kernel"] {
+        if let Some(c) = crate::commands::by_name(name) {
+            offer(KERNEL, c.function());
+        }
+    }
     offer(&["журнал", "journal"], f("read_journal", "Узнать, что ты делал на этом компьютере: список твоих действий за сегодня и раньше", json!({})));
     if !names.is_empty() {
         offer(OPEN, f("open_app", "Открыть приложение на этом компьютере", json!({"name": one_of("Название приложения", names.clone())})));
@@ -290,6 +296,7 @@ pub fn all(apps: &[App]) -> Vec<(&'static [&'static str], Value)> {
 }
 
 // Начала слов, с которыми просят о каждом деле.
+const KERNEL: &[&str] = &["ядр", "kernel", "dmesg", "sysctl", "модул"];
 const LOUD: &[&str] = &["громк", "громч", "погромч", "тиш", "тих", "потиш", "звук", "приглуш", "volume", "sound", "loud", "quiet", "mute"];
 const BRIGHT: &[&str] = &["ярк", "ярч", "поярч", "темн", "потемн", "светл", "посветл", "экран", "подсвет", "bright", "dim", "screen"];
 const NOTE: &[&str] = &["заметк", "запиш", "запис", "note"];
@@ -392,6 +399,9 @@ pub fn translate(call: &Call, question: &str) -> Option<(Ask, bool)> {
         "desk_type" => ("desk.type", arg("field").unwrap_or_default(), arg("text")?, true),
         "desk_close" => ("desk.close", String::new(), String::new(), true),
         "read_journal" => ("journal.read", String::new(), String::new(), true),
+        "read_kernel" => ("kernel.read", arg("what").unwrap_or_default(), String::new(), true),
+        "change_kernel" => ("kernel.change", arg("what")?, String::new(), true),
+        "build_kernel" => ("kernel.build", arg("step")?, String::new(), true),
         "read_interface" => ("ui.read", String::new(), String::new(), true),
         _ => ("ui.look", String::new(), restyle(&call.name, &args)?.to_string(), false),
     };

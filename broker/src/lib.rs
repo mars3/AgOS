@@ -197,6 +197,9 @@ enum Check {
     Deny { level: u8, why: String },
 }
 
+/// Инструменты, которые действуют от root по открытому sudo (ADR 0066, 0073).
+const ROOT: &[&str] = &["system.run", "kernel.change", "kernel.build"];
+
 /// Номер открытого sudo в списке `held`.
 pub const SUDO: u64 = u64::MAX;
 
@@ -396,7 +399,7 @@ impl<J: Journal> Broker<J> {
             self.agreed = Some((q.facts.task, now + TASK));
         }
         // Решение Марса, ADR 0066: после одного «да» клавишей команды от root идут без вопроса до выключения.
-        if q.request.tool == "system.run" && q.actor == Actor::Agent {
+        if ROOT.contains(&q.request.tool.as_str()) && q.actor == Actor::Agent {
             self.sudo = true;
         }
         // Пока вопрос ждал, могли смениться сцена, право или остаток суммы.
@@ -607,7 +610,8 @@ impl<J: Journal> Broker<J> {
         let alone = f.trusted && tool.name == "cli.run" && level == tool.level;
         let agreed = f.own && tool.whole && level == tool.level && self.agreed.is_some_and(|(task, until)| task == f.task && now < until);
         // Команды от root, открытые человеком до выключения (ADR 0066). Журнал остаётся.
-        let sudo = self.sudo && !self.locked && actor == Actor::Agent && tool.name == "system.run" && level == tool.level;
+        // Чтение ядра открывается тем же «да»: для подключённого ИИ это те же сведения, что и из root.
+        let sudo = self.sudo && !self.locked && actor == Actor::Agent && (ROOT.contains(&tool.name) || tool.name == "kernel.read") && level == tool.level;
         let free = sudo || agreed || level == 0 || actor == Actor::Agent && f.amount.is_none() && ((f.own || f.trusted) && small || alone);
         if free && why == Why::Change { Check::Allow { level, grants } } else { Check::Ask { level, why, grants } }
     }

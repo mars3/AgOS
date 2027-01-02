@@ -7,6 +7,7 @@
 use crate::command::{self, Shell, hidden, limit};
 use crate::disk::Disk;
 use crate::doctor::Doctor;
+use crate::kernel::{self, Change, Kernel, Look};
 use crate::peer::{self, User};
 use crate::tools::{Ask, Job, Reply};
 use crate::trouble::Logs;
@@ -23,14 +24,14 @@ type Res<T> = std::result::Result<T, String>;
 
 /// Всё, что умеет эта служба. Остальные просьбы брокер относит в `agos-tools`.
 pub fn ours(tool: &str) -> bool {
-    tool.starts_with("disk.") || tool.starts_with("shell.") || tool.starts_with("program.") || tool.starts_with("site.") || tool.starts_with("system.doctor.") || ["system.run", "log.read", "system.repair", "system.focus"].contains(&tool)
+    tool.starts_with("disk.") || tool.starts_with("shell.") || tool.starts_with("program.") || tool.starts_with("site.") || tool.starts_with("system.doctor.") || tool.starts_with("kernel.") || ["system.run", "log.read", "system.repair", "system.focus"].contains(&tool)
 }
 
 /// Сколько ждать дела. Скачать большую программу на медленной сети это минуты.
 pub fn patience(tool: &str) -> Duration {
     Duration::from_secs(match tool {
         "program.install" | "program.remove" => 3600,
-        "system.run" | "shell.change" => 600,
+        "system.run" | "shell.change" | "kernel.build" => 600,
         "system.repair" => 180,
         "system.doctor.services" => 150,
         "system.doctor.check" => 40,
@@ -50,7 +51,9 @@ pub struct Root {
     pub focus: PathBuf,
     /// Сайты как приложения (`agos-site`), запускается от человека.
     pub site: PathBuf,
-    /// Где доктор ищет систему: `/`, в тестах временная папка.
+    /// Сборка своего ядра (`agos-kernel`).
+    pub builder: PathBuf,
+    /// Где доктор и команды ядра ищут систему: `/`, в тестах временная папка.
     pub system: PathBuf,
     /// Кто такой человек. `None`: служба уже работает от него, так в тестах и в `--as-human`.
     pub human: Option<User>,
@@ -58,7 +61,7 @@ pub struct Root {
 
 impl Default for Root {
     fn default() -> Root {
-        Root { home: "/home/agos".into(), bwrap: "/usr/bin/bwrap".into(), program: "/usr/sbin/agos-program".into(), fix: "/usr/sbin/agos-fix".into(), focus: "/usr/libexec/agos-focus".into(), site: "/usr/bin/agos-site".into(), system: "/".into(), human: None }
+        Root { home: "/home/agos".into(), bwrap: "/usr/bin/bwrap".into(), program: "/usr/sbin/agos-program".into(), fix: "/usr/sbin/agos-fix".into(), focus: "/usr/libexec/agos-focus".into(), site: "/usr/bin/agos-site".into(), builder: "/usr/sbin/agos-kernel".into(), system: "/".into(), human: None }
     }
 }
 
@@ -79,6 +82,33 @@ impl Root {
 
     fn doctor(&self) -> Doctor {
         Doctor::at(&self.system, self.logs())
+    }
+
+    fn kernel(&self) -> Kernel {
+        Kernel { system: self.system.clone() }
+    }
+
+    fn look(&self, what: Look, gone: &dyn Fn() -> bool) -> Res<String> {
+        let kernel = self.kernel();
+        match what {
+            Look::Info => Ok(kernel.info()),
+            Look::Log(find) => Ok(Kernel::log(&Kernel::program("/bin/dmesg".as_ref(), &[])?, &find)),
+            Look::Param(name) => kernel.param(&name),
+            Look::Module(name) => Kernel::program("/sbin/modinfo".as_ref(), &[&name]),
+            Look::Build => {
+                let mut c = Command::new(&self.builder);
+                c.arg("status");
+                self.shell(c, false, "kernel.read", gone)
+            }
+        }
+    }
+
+    fn change_kernel(&self, what: Change) -> Res<String> {
+        match what {
+            Change::Set(name, value) => self.kernel().set(&name, &value),
+            Change::Load(m) => Kernel::program("/sbin/modprobe".as_ref(), &["--", &m]).map(|_| format!("Модуль {m} загружен")),
+            Change::Unload(m) => Kernel::program("/sbin/modprobe".as_ref(), &["-r", "--", &m]).map(|_| format!("Модуль {m} выгружен")),
+        }
     }
 
     fn disk(&self) -> Disk {
@@ -126,6 +156,24 @@ impl Root {
                     return Err("Непонятно, включить или выключить тишину".into());
                 }
                 ready(job.object.clone(), front.into(), "")
+            }
+            "kernel.read" => {
+                kernel::look(&job.object)?;
+                ready(job.object.trim().into(), String::new(), "")
+            }
+            "kernel.change" => {
+                let details = kernel::change(&job.object)?.details();
+                ready(job.object.trim().into(), String::new(), &details)
+            }
+            "kernel.build" => {
+                let details = match job.object.trim() {
+                    "start" => "Скачать исходники ядра и собрать своё. Это долго и занимает несколько гигабайт",
+                    "package" => "Собрать пакет для пробной установки своего ядра. Сама установка идёт потом, после вашей подписи",
+                    "stop" => "Остановить сборку ядра",
+                    "clean" => "Удалить исходники и сборку ядра",
+                    _ => return Err("Можно: start, package, stop, clean".into()),
+                };
+                ready(job.object.trim().into(), String::new(), details)
             }
             "system.doctor.check" => ready(String::new(), String::new(), ""),
             "system.doctor.sound" => {
@@ -207,6 +255,21 @@ impl Root {
             "site.remove" => {
                 self.site_command(&["remove", &job.object])?;
                 done("Приложение удалено".into())
+            }
+            "kernel.read" => done(self.look(kernel::look(&job.object)?, gone)?),
+            "kernel.change" => done(self.change_kernel(kernel::change(&job.object)?)?),
+            "kernel.build" => {
+                let word = job.object.trim();
+                if !["start", "package", "stop", "clean"].contains(&word) {
+                    return Err("Можно: start, package, stop, clean".into());
+                }
+                let mut c = Command::new(&self.builder);
+                c.arg(word);
+                let said = self.shell(c, false, "kernel.build", &|| false)?;
+                match said.strip_prefix("Код ошибки ") {
+                    Some(why) => Err(why.trim().to_string()),
+                    None => done(said.trim().to_string()),
+                }
             }
             "system.doctor.check" => done(self.doctor().check()),
             "system.doctor.sound" => done(self.doctor().unmute()?),
