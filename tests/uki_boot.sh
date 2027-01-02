@@ -78,7 +78,10 @@ mkdir -p "$ROOTFS/var/agos/etc-upper" "$ROOTFS/var/agos/etc-work" "$ROOTFS/var/a
 	"$ROOTFS/var/agos/update" "$ROOTFS/usr/share/agos" "$ROOTFS/etc/agos" "$ROOTFS/media/pkg"
 echo uki-test > "$ROOTFS/usr/share/agos/build-id"
 : > "$ROOTFS/usr/share/agos/models.sha256"
-echo 'ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100' > "$ROOTFS/etc/inittab"
+# /dev/stdin в настоящей системе заводит служба devfs, а agos-update через него
+# отдаёт openssl подписанный манифест.
+printf '%s\n' '::sysinit:/bin/ln -sfn /proc/self/fd /dev/fd' '::sysinit:/bin/ln -sfn /proc/self/fd/0 /dev/stdin' \
+	'ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100' > "$ROOTFS/etc/inittab"
 install -m 0755 "$UPDATE" "$ROOTFS/usr/sbin/agos-update"
 install -m 0644 "$KEYS/update.crt" "$ROOTFS/usr/share/agos/agos-update.crt"
 echo 'source=/media/pkg' > "$ROOTFS/etc/agos/update.conf"
