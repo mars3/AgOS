@@ -4,11 +4,12 @@
 #   agos-kernel status     что собрано и конец журнала
 #   agos-kernel start      скачать исходники и собрать своё ядро в стороне от остального
 #   agos-kernel stop       остановить сборку
-#   agos-kernel package    пакет для пробной установки: копия системы с новыми модулями, ядро, initramfs
+#   agos-kernel package    пакет для пробной установки: копия системы с новыми модулями и UKI с новым ядром
+#   agos-kernel install    поставить пакет во вторую копию на одну пробную загрузку
 #   agos-kernel clean      удалить исходники и сборку
 #
 # Работающую копию команда не трогает и на диск копий сама не пишет: пакет ставит
-# agos-update, после подписи человека.
+# agos-update try-local, без подписи и только на пробу (решение Марса, 2027-01-02).
 #
 # Что меняется в ядре: /var/agos/kernel/patches/*.patch и /var/agos/kernel/config
 # (строки CONFIG_…, поверх заводских настроек).
@@ -23,14 +24,15 @@ W=$UBUNTU/root/var/agos-kernel
 INSIDE=/var/agos-kernel
 BASE=${AGOS_BASE:-/run/agos-base}
 CONFIG=${AGOS_KERNEL_CONFIG:-/usr/share/agos/kernel/config}
-PACKAGE=${AGOS_PACKAGE:-/var/agos/update/package}
+PACKAGE=${AGOS_PACKAGE:-$S/package}
 RELEASE_FILE=${AGOS_RELEASE:-/etc/agos-release}
+UPDATE=${AGOS_UPDATE:-/usr/sbin/agos-update}
 SITE=${AGOS_KERNEL_SITE:-https://cdn.kernel.org/pub/linux/kernel}
 RUNNING=${AGOS_UNAME:-$(uname -r)}
 # Свой выпуск отличается этим хвостом: по нему его узнают и эта команда, и read_kernel.
 TAIL=-0-agos
 NEED_GB=${AGOS_KERNEL_GB:-10}
-TOOLS="build-essential flex bison bc libssl-dev libelf-dev xz-utils zstd kmod cpio perl python3 squashfs-tools"
+TOOLS="build-essential flex bison bc libssl-dev libelf-dev xz-utils zstd kmod cpio perl python3 squashfs-tools systemd-ukify"
 
 die() {
 	echo "$1"
@@ -170,10 +172,6 @@ package() {
 		die "Не видна копия системы. В безопасном режиме пакет не собирается"
 	version=$(sed -n 's/^VERSION=.*[ =]//p' "$RELEASE_FILE")
 	[ -n "$version" ] || die "Не читается версия AgOS"
-	if [ -e "$PACKAGE/manifest" ] && ! cmp -s "$PACKAGE/manifest" "$S/manifest"; then
-		die "В $PACKAGE лежит другой пакет обновления. Уберите его сами, если он не нужен"
-	fi
-
 	# Копия системы не меняется: новые модули ложатся слоем поверх неё.
 	drop_pack
 	mkdir -p "$W/pack/upper" "$W/pack/work" "$W/pack/merged" "$W/pack/out"
@@ -192,26 +190,47 @@ package() {
 		printf '%s\n' "$list" | grep -q "/$need\.ko" || grep -q "/$need\.ko" "$m/lib/modules/$release/modules.builtin" ||
 			die "В новом ядре нет $need: без него система не запустится"
 	done
-	cp "$m/boot/initramfs-agos" "$W/pack/out/initramfs-lts"
-	cp "$W/out/vmlinuz" "$W/pack/out/vmlinuz-lts"
+	cp "$m/boot/initramfs-agos" "$W/pack/initramfs"
+	cp "$W/out/vmlinuz" "$W/pack/vmlinuz"
+	cp "$m/usr/lib/systemd/boot/efi/linuxx64.efi.stub" "$W/pack/stub" || die "В системе нет заглушки EFI"
+	cp "$m/etc/os-release" "$W/pack/os-release" || die "Не читается os-release"
 	umount "$m/dev" "$m/proc" || die "Не отключаются /dev и /proc"
 	"$ENV" root mksquashfs "$INSIDE/pack/merged" "$INSIDE/pack/out/system.squashfs" \
 		-comp zstd -noappend -no-progress -quiet -wildcards -e 'boot/*' || die "Копия системы не собралась"
 	unmount_pack
+	# Командные строки те же, что в build/esp.sh: слот внутри UKI, по нему init находит копию.
+	for slot in a b; do
+		uki "agos-$slot" "agos.slot=$slot"
+		uki "agos-$slot-safe" "agos.slot=$slot agos.safe=1"
+	done
 
 	mkdir -p "$PACKAGE"
 	rm -f "${PACKAGE:?}/manifest" "${PACKAGE:?}/manifest.sig"
 	printf 'agos-update 1\nversion %s\n' "$version" > "$S/manifest"
-	for file in system.squashfs vmlinuz-lts initramfs-lts; do
+	for file in system.squashfs agos-a.efi agos-a-safe.efi agos-b.efi agos-b-safe.efi; do
 		mv -f "$W/pack/out/$file" "$PACKAGE/$file" || die "Не хватило места для пакета"
 		printf 'file %s %s %s\n' "$(sha256sum "$PACKAGE/$file" | cut -d ' ' -f 1)" "$(stat -c %s "$PACKAGE/$file")" "$file" >> "$S/manifest"
 	done
 	cp "$S/manifest" "$PACKAGE/manifest"
 	drop_pack
-	echo "Пакет с ядром $release собран: $PACKAGE."
-	echo "Теперь его подписываете вы, на своей машине: перенесите manifest и выполните"
-	echo "  openssl cms -sign -binary -in manifest -signer agos-update.crt -inkey agos-update.key -outform DER -out manifest.sig"
-	echo "manifest.sig положите рядом в $PACKAGE. Без вашей подписи пакет не встанет."
+	echo "Пакет с ядром $release собран: $PACKAGE. Дальше: agos-kernel install"
+}
+
+# uki ИМЯ "своя часть командной строки"
+uki() {
+	"$ENV" root ukify build --stub="$INSIDE/pack/stub" --linux="$INSIDE/pack/vmlinuz" --initrd="$INSIDE/pack/initramfs" \
+		--cmdline="$2 panic=10 console=ttyS0,115200 console=tty0" --os-release="@$INSIDE/pack/os-release" \
+		--uname="$release" --output="$INSIDE/pack/out/$1.efi" || die "Не собрался $1.efi"
+}
+
+install_trial() {
+	need_root install
+	stock
+	[ -f "$PACKAGE/manifest" ] || die "Пакета ещё нет: agos-kernel package"
+	"$UPDATE" try-local || die "Своё ядро не поставилось, причина выше. Работающая копия не тронута"
+	echo "Своё ядро во второй копии. Перезагрузите компьютер: оно запустится один раз."
+	echo "Не запустится или после него перезагрузиться: вернётся заводское. Оставить своё: agos-update keep."
+	echo "При включённом Secure Boot неподписанное ядро не загрузится."
 }
 
 clean() {
@@ -236,6 +255,7 @@ build)
 	;;
 stop) stop ;;
 package) package ;;
+install) install_trial ;;
 clean) clean ;;
 *) sed -n '2,/^export PATH/s/^# \{0,1\}//p' "$0" | sed '$d'; [ -z "$1" ] || [ "$1" = help ] ;;
 esac

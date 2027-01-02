@@ -168,10 +168,11 @@ impl Root {
             "kernel.build" => {
                 let details = match job.object.trim() {
                     "start" => "Скачать исходники ядра и собрать своё. Это долго и занимает несколько гигабайт",
-                    "package" => "Собрать пакет для пробной установки своего ядра. Сама установка идёт потом, после вашей подписи",
+                    "package" => "Собрать пакет для пробной установки своего ядра",
+                    "install" => "Записать своё ядро во вторую копию системы. Оно запустится на одну пробу, дальше вернётся заводское",
                     "stop" => "Остановить сборку ядра",
                     "clean" => "Удалить исходники и сборку ядра",
-                    _ => return Err("Можно: start, package, stop, clean".into()),
+                    _ => return Err("Можно: start, package, install, stop, clean".into()),
                 };
                 ready(job.object.trim().into(), String::new(), details)
             }
@@ -260,8 +261,8 @@ impl Root {
             "kernel.change" => done(self.change_kernel(kernel::change(&job.object)?)?),
             "kernel.build" => {
                 let word = job.object.trim();
-                if !["start", "package", "stop", "clean"].contains(&word) {
-                    return Err("Можно: start, package, stop, clean".into());
+                if !["start", "package", "install", "stop", "clean"].contains(&word) {
+                    return Err("Можно: start, package, install, stop, clean".into());
                 }
                 let mut c = Command::new(&self.builder);
                 c.arg(word);

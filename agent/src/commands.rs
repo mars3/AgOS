@@ -99,8 +99,8 @@ pub const COMMANDS: &[Command] = &[
         name: "build_kernel",
         tool: "kernel.build",
         words: ["ядро-собрать", "kernel-build"],
-        arg: Some(Arg { name: "step", about: "start (собрать своё ядро из patches и config в /var/agos/kernel), package (пакет для пробной установки), stop или clean", sample: "start" }),
-        about: "Собрать своё ядро Linux. Ставится только во вторую копию системы и только после подписи человека",
+        arg: Some(Arg { name: "step", about: "start (собрать своё ядро из patches и config в /var/agos/kernel), package (пакет для пробной установки), install (поставить во вторую копию на одну загрузку), stop или clean", sample: "start" }),
+        about: "Собрать своё ядро Linux. Ставится только во вторую копию системы, на одну пробную загрузку",
         help: "сборка своего ядра",
     },
     Command {

@@ -23,10 +23,10 @@ mkdir -p "$ROOTFS" "$T/state/patches" "$T/base" "$T/package"
 cp build/repositories "$WORK/"
 
 echo "kernel: пакеты"
-tool_sh "apk add --no-cache sfdisk squashfs-tools qemu-system-x86_64" || true
-tool_sh "apk info -e sfdisk squashfs-tools qemu-system-x86_64" >/dev/null
+tool_sh "apk add --no-cache sfdisk squashfs-tools qemu-system-x86_64 binutils" || true
+tool_sh "apk info -e sfdisk squashfs-tools qemu-system-x86_64 binutils" >/dev/null
 tool_sh "apk add --root /work/rootfs --initdb --keys-dir /etc/apk/keys --repositories-file /work/repositories \
-	alpine-base linux-lts mkinitfs cryptsetup btrfs-progs sfdisk kbd" || true
+	alpine-base linux-lts mkinitfs cryptsetup btrfs-progs sfdisk kbd systemd-efistub" || true
 for pkg in linux-lts mkinitfs cryptsetup; do
 	tool_sh "apk --root /work/rootfs info -e $pkg" >/dev/null || die "не встал пакет $pkg"
 done
@@ -82,7 +82,10 @@ awk -v d="$W/pack/" 'index($2, d) == 1 { exit 1 }' /proc/mounts || die "оста
 umount "$T/base"
 
 echo "kernel: загрузка своего ядра"
-cp "$T/package/system.squashfs" "$T/package/vmlinuz-lts" "$T/package/initramfs-lts" "$WORK/"
+cp "$T/package/system.squashfs" "$T/package/agos-a.efi" "$WORK/"
+# Ядро, initramfs и командная строка достаются из самого UKI: грузится то, что уедет на диск.
+tool_sh "cd /work && for s in linux initrd cmdline; do objcopy -O binary --only-section=.\$s agos-a.efi uki.\$s; done"
+grep -q "agos.slot=a " "$WORK/uki.cmdline" || die "в agos-a.efi нет agos.slot=a"
 [ "$(stat -c %s "$WORK/system.squashfs")" -le $((2048 << 20)) ] || die "проверочная система не помещается в раздел"
 truncate -s 3G "$WORK/disk.img"
 tool_sh "printf '%s\n' 'label: gpt' 'size=2GiB, type=linux, name=\"agos-a\"' 'size=16MiB, type=linux, name=\"agos-models\"' | sfdisk -q /work/disk.img"
@@ -91,7 +94,7 @@ log="$WORK/boot.log"
 : > "$log"
 in_tool /usr/bin/qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 2048 -no-reboot \
 	-display none -serial stdio -monitor none -pidfile /work/qemu.pid \
-	-kernel /work/vmlinuz-lts -initrd /work/initramfs-lts -append "agos.slot=a panic=10 console=ttyS0,115200" \
+	-kernel /work/uki.linux -initrd /work/uki.initrd -append "agos.slot=a panic=10 console=ttyS0,115200" \
 	-drive if=virtio,format=raw,file=/work/disk.img < /dev/null > "$log" 2>&1 &
 qemu=$!
 for _ in $(seq 180); do
