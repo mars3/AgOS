@@ -92,6 +92,12 @@ class Vm(m2_boot.Machine):
             self.keys(PASSWORD)
         self.expect("Запускаю", 120)
 
+    def slow(self, command: str) -> str:
+        """Как ok, но для записи копии системы: она идёт минутами."""
+        code, out = self.run(command, 300)
+        assert code == 0, f"«{command}» вернула {code}:\n{out}"
+        return out
+
     def login(self) -> None:
         self.expect("login:", 180)
         self.send("root\n")
@@ -172,7 +178,7 @@ def update_from_flash() -> None:
         vm.ok("touch /run/agos-boot-ok")  # в настоящей системе это делает agos-health
         vm.ok("mount -t squashfs -o ro /dev/vdb /media/pkg")
         print(vm.ok("agos-update check"), end="")
-        print(vm.ok("agos-update install", 300), end="")
+        print(vm.slow("agos-update install"), end="")
         vm.ok("sync")
     with Vm("после обновления грузится новая версия", disk) as vm:
         vm.to_system(first=False)
@@ -189,7 +195,7 @@ def trial_from_flash() -> None:
         vm.login()
         vm.ok("touch /run/agos-boot-ok")
         vm.ok("mount -t squashfs -o ro /dev/vdb /media/pkg")
-        print(vm.ok("agos-update try", 300), end="")
+        print(vm.slow("agos-update try"), end="")
         vm.ok("sync")
     for title, want in (("пробная загрузка новой версии", "agos.slot=b"), ("без keep возвращается прежняя", "agos.slot=a")):
         with Vm(title, disk) as vm:
