@@ -51,7 +51,7 @@ for part in 0 ctl -modeset -uvm; do [ -e /dev/nvidia$part ] || mknod -m 666 /dev
 cat > /tmp/session <<'S'
 cd; mkdir -p .local/share/agos-browser
 echo 'user_pref("devtools.console.stdout.chrome", true); user_pref("devtools.console.stdout.content", true);' > .local/share/agos-browser/user.js
-case $1 in old) drive=/tmp/drive-old ;; weak) drive=/tmp/drive-weak ;; *) drive=/tmp/drive ;; esac
+case $1 in old) drive=/tmp/drive-old ;; weak) drive=/tmp/drive-weak ;; theme) drive=/tmp/drive-theme ;; *) drive=/tmp/drive ;; esac
 export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/agos WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 XKB_DEFAULT_LAYOUT=us __GLX_VENDOR_LIBRARY_NAME=nvidia
 mkdir -p Документы; echo секрет > Документы/тайна.txt
 # В системе программам нельзя нажимать клавиши и снимать экран. Проверке это нужно,
@@ -152,28 +152,6 @@ shot c-again 10
 check "второй запуск сразу после закрытия" sh -c 'pkill -o firefox-esr; sleep 0.2; '"$b $site/soon"' > /dev/null 2>&1 & sleep 12; grep -q "GET /soon " /tmp/http.log'
 $b $site/; sleep 4
 check "выбор для сайта пережил перезапуск" is ffffff
-# Выбранная тема (ADR 0065): окно и собственные страницы. Обычные цвета сначала, чтобы было с чем сравнить.
-# Доля точек экрана ровно такого цвета больше $2 процентов.
-covers() { grim -t ppm - | python3 -c 'import sys
-d = sys.stdin.buffer.read().split(b"\n", 3)[3]
-c = bytes.fromhex(sys.argv[1])
-n = sum(d[i:i + 3] == c for i in range(0, len(d), 3)) * 100 / (len(d) // 3)
-print(f"цвет {sys.argv[1]}: {n:.1f}% экрана")
-sys.exit(n <= float(sys.argv[2]))' "$1" "$2"; }
-pkill -o firefox-esr; sleep 3
-$b about:preferences >> /tmp/browser.log 2>&1 &
-sleep 10; shot o-usual
-check "без темы полоса обычная" covers 0e0f15 1
-pkill -o firefox-esr; sleep 3
-mkdir -p "$HOME/.config/agos/theme"
-cp /repo/tests/data/look-ocean.css "$HOME/.config/agos/theme/browser.css"
-{ echo '@-moz-document url-prefix("about:"), url-prefix("chrome:") {'; cat /repo/tests/data/look-ocean.css; echo '}'; } > "$HOME/.config/agos/theme/browser-pages.css"
-$b about:preferences >> /tmp/browser.log 2>&1 &
-sleep 10; shot p-ocean
-check "полоса браузера взяла тему" covers 0f1b25 1
-check "страницы браузера взяли тему" covers 06121c 20
-rm -r "$HOME/.config/agos/theme"
-pkill -o firefox-esr; sleep 3
 echo "проверка дошла до конца"
 grep -v '^\[' /tmp/browser.log | grep -v 'channel error' | cut -c1-400 | head -60
 labwc --exit
@@ -191,7 +169,6 @@ wtype -s 100000 -k Shift_L &
 $b > /tmp/weak-browser.log 2>&1 &
 sleep 12
 timeout 20 $b "$site/motion.html#weak"; sleep 4
-grep -o "GET /motion-[^ ]*" /tmp/http.log
 check "слабому компьютеру движение выключено" grep -q 'GET /motion-weak-true-1 ' /tmp/http.log
 main=$(pgrep -o firefox-esr)
 check "и видеокарта не дана" [ -z "$(ls -d "/proc/$main/root/dev/dri" "/proc/$main/root/dev/nvidiactl" 2>/dev/null)" ]
@@ -217,16 +194,50 @@ pkill -o firefox-esr; sleep 3
 echo "проверка слабого компьютера дошла до конца"
 labwc --exit
 S
-chmod +x /tmp/drive /tmp/drive-old /tmp/drive-weak; chmod 777 /out /out/shots
+cat > /tmp/drive-theme <<'S'
+#!/bin/sh
+exec > /out/theme.log 2>&1
+shot() { sleep "${2:-2}"; grim "/out/shots/$1.png"; }
+check() { what=$1; shift; if "$@"; then echo "хорошо: $what"; else echo "ПЛОХО: $what"; fi; }
+b=/usr/bin/agos-browser
+wtype -s 100000 -k Shift_L &
+# Выбранная тема (ADR 0065): окно и собственные страницы. Обычные цвета сначала, чтобы было с чем сравнить.
+# Доля точек экрана ровно такого цвета больше $2 процентов.
+covers() { grim -t ppm - | python3 -c 'import sys
+d = sys.stdin.buffer.read().split(b"\n", 3)[3]
+c = bytes.fromhex(sys.argv[1])
+n = sum(d[i:i + 3] == c for i in range(0, len(d), 3)) * 100 / (len(d) // 3)
+print(f"цвет {sys.argv[1]}: {n:.1f}% экрана")
+sys.exit(n <= float(sys.argv[2]))' "$1" "$2"; }
+$b about:preferences >> /tmp/browser.log 2>&1 &
+sleep 10; shot o-usual
+check "без темы полоса обычная" covers 0e0f15 1
+pkill -o firefox-esr; sleep 3
+mkdir -p "$HOME/.config/agos/theme"
+cp /repo/tests/data/look-ocean.css "$HOME/.config/agos/theme/browser.css"
+{ echo '@-moz-document url-prefix("about:"), url-prefix("chrome:") {'; cat /repo/tests/data/look-ocean.css; echo '}'; } > "$HOME/.config/agos/theme/browser-pages.css"
+$b about:preferences >> /tmp/browser.log 2>&1 &
+sleep 10; shot p-ocean
+check "полоса браузера взяла тему" covers 0f1b25 1
+check "страницы браузера взяли тему" covers 06121c 20
+rm -r "$HOME/.config/agos/theme"
+pkill -o firefox-esr; sleep 3
+echo "проверка темы дошла до конца"
+labwc --exit
+S
+chmod +x /tmp/drive /tmp/drive-old /tmp/drive-weak /tmp/drive-theme; chmod 777 /out /out/shots
 su agos -s /bin/sh -c 'timeout 40 sh /tmp/session old' || true
 cp /tmp/new.ja $omni; cp /tmp/new.build /usr/share/agos/browser/build
-su agos -s /bin/sh -c 'timeout 440 sh /tmp/session new' || true
+su agos -s /bin/sh -c 'timeout 360 sh /tmp/session new' || true
 # Старый компьютер (ADR 0045).
 printf 'effects=less\ngpu=nvidia-old\n' > /run/agos/tier
 su agos -s /bin/sh -c 'timeout 150 sh /tmp/session weak' || true
 unlink /run/agos/tier
-cat /out/drive.log /out/weak.log; tail -5 /tmp/labwc.log
+# Последней, чтобы не менять профиль остальным проверкам.
+su agos -s /bin/sh -c 'timeout 120 sh /tmp/session theme' || true
+cat /out/drive.log /out/weak.log /out/theme.log; tail -5 /tmp/labwc.log
 grep -q "проверка слабого компьютера дошла до конца" /out/weak.log
 grep -q "проверка дошла до конца" /out/drive.log
+grep -q "проверка темы дошла до конца" /out/theme.log
 # Строка с «!» роняет проверку, только когда она последняя.
-! grep -q "ПЛОХО" /out/drive.log /out/weak.log
+! grep -q "ПЛОХО" /out/drive.log /out/weak.log /out/theme.log
