@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
+use serde_json::Value;
 use std::sync::{Mutex, OnceLock};
 use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, backend::ObjectId, event_created_child};
@@ -20,6 +21,64 @@ pub struct Window {
     pub active: bool,
     /// Закрывает собой и полосу.
     pub full: bool,
+    /// Развёрнуто на весь стол. Сообщает только запасной labwc.
+    pub max: bool,
+}
+
+/// Куда Hyprland убирает свёрнутые окна.
+const HIDDEN: &str = "special:min";
+
+/// Что человек делает с окном (кнопки на заголовке и меню окна).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Act {
+    Hide,
+    Max,
+    /// Плиткой или свободно.
+    Tile,
+    /// На другой монитор.
+    Screen,
+    Desktop(u8),
+}
+
+impl Act {
+    pub fn parse(word: &str) -> Option<Act> {
+        Some(match word {
+            "hide" => Act::Hide,
+            "max" => Act::Max,
+            "tile" => Act::Tile,
+            "screen" => Act::Screen,
+            n => Act::Desktop(n.parse().ok().filter(|n| (1..=9).contains(n))?),
+        })
+    }
+
+    fn dispatch(self) -> String {
+        match self {
+            Act::Hide => format!("movetoworkspacesilent {HIDDEN}"),
+            Act::Max => "fullscreen 1".into(),
+            Act::Tile => "togglefloating".into(),
+            Act::Screen => "movewindow mon:+1".into(),
+            Act::Desktop(n) => format!("movetoworkspace {n}"),
+        }
+    }
+}
+
+/// Окно в ответе `j/clients`: его адрес и свёрнуто ли оно. Из одинаковых берётся то, где были последним.
+fn client(clients: &str, app: &str, title: &str) -> Option<(String, bool)> {
+    let all: Vec<Value> = serde_json::from_str(clients).ok()?;
+    let ours = |c: &&Value| c["class"].as_str() == Some(app);
+    let recent = |c: &&Value| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX);
+    let best = all.iter().filter(ours).filter(|c| c["title"].as_str() == Some(title)).min_by_key(recent).or_else(|| all.iter().filter(ours).min_by_key(recent))?;
+    Some((best["address"].as_str()?.to_string(), best["workspace"]["name"].as_str() == Some(HIDDEN)))
+}
+
+/// Свёрнутое окно возвращается на стол, который сейчас перед человеком.
+fn restore(app: &str, title: &str) -> Option<String> {
+    let (address, hidden) = client(&ask("j/clients")?, app, title)?;
+    if hidden {
+        let desktop: Value = serde_json::from_str(&ask("j/activeworkspace")?).ok()?;
+        ask(&format!("dispatch movetoworkspacesilent {},address:{address}", desktop["id"].as_i64()?))?;
+    }
+    Some(address)
 }
 
 struct Entry {
@@ -88,9 +147,42 @@ pub fn watch(tell: impl Fn(Vec<Window>) + Send + 'static) {
     });
 }
 
-/// Показывает окно поверх остальных. `false`: такого окна нет.
+/// Показывает окно поверх остальных, свёрнутое разворачивает. `false`: такого окна нет.
 pub fn show(wanted: impl Fn(&Window) -> bool) -> bool {
-    act(wanted, |e, seat| e.handle.activate(seat))
+    if let Some(found) = list().into_iter().find(|w| wanted(w)) {
+        restore(&found.app, &found.title);
+    }
+    act(wanted, |e, seat| {
+        e.handle.unset_minimized();
+        e.handle.activate(seat)
+    })
+}
+
+/// Действие с одним окном, `id == None`: с тем, что перед человеком.
+pub fn manage(id: Option<ObjectId>, what: Act) -> bool {
+    let Some(window) = list().into_iter().find(|w| id.as_ref().map_or(w.active, |id| w.id == *id)) else { return false };
+    if hyprland_runs() {
+        if id.is_some() {
+            // Свёрнутое сначала вернуть, потом сделать окно текущим: не всякое действие принимает адрес.
+            let Some(address) = restore(&window.app, &window.title) else { return false };
+            if ask(&format!("dispatch focuswindow address:{address}")).is_none() {
+                return false;
+            }
+        }
+        return ask(&format!("dispatch {}", what.dispatch())).is_some_and(|a| done(&a));
+    }
+    // Запасной labwc: один рабочий стол, перенос на другой монитор делают клавиши из rc.xml.
+    act(
+        |w| w.id == window.id,
+        |e, seat| match what {
+            Act::Hide => e.handle.set_minimized(),
+            Act::Max => {
+                e.handle.activate(seat);
+                if e.window.max { e.handle.unset_maximized() } else { e.handle.set_maximized() }
+            }
+            Act::Tile | Act::Screen | Act::Desktop(_) => {}
+        },
+    )
 }
 
 pub fn close(wanted: impl Fn(&Window) -> bool) -> bool {
@@ -140,16 +232,27 @@ fn done(answer: &str) -> bool {
     matches!(answer.trim(), "ok" | "Previous workspace doesn't exist")
 }
 
-/// Просьба к Hyprland. `None`: композитор другой.
-fn hyprland(ask: &str) -> Option<bool> {
+pub fn hyprland_runs() -> bool {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+}
+
+/// Ответ Hyprland. `None`: композитор другой или молчит.
+pub fn ask(question: &str) -> Option<String> {
     let place = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr").join(std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?);
     let mut answer = String::new();
-    let asked = UnixStream::connect(place.join(".socket.sock")).and_then(|mut s| {
-        s.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
-        s.write_all(ask.as_bytes())?;
-        s.read_to_string(&mut answer)
-    });
-    Some(asked.is_ok() && done(&answer))
+    UnixStream::connect(place.join(".socket.sock"))
+        .and_then(|mut s| {
+            s.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+            s.write_all(question.as_bytes())?;
+            s.read_to_string(&mut answer)
+        })
+        .ok()?;
+    Some(answer)
+}
+
+/// Просьба к Hyprland. `None`: композитор другой.
+fn hyprland(question: &str) -> Option<bool> {
+    hyprland_runs().then(|| ask(question).is_some_and(|a| done(&a)))
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Watch {
@@ -170,7 +273,7 @@ impl Dispatch<WlSeat, ()> for Watch {
 impl Dispatch<Manager, ()> for Watch {
     fn event(_: &mut Self, _: &Manager, event: manager::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if let manager::Event::Toplevel { toplevel } = event {
-            let window = Window { id: toplevel.id(), app: String::new(), title: String::new(), active: false, full: false };
+            let window = Window { id: toplevel.id(), app: String::new(), title: String::new(), active: false, full: false, max: false };
             desk().entries.push(Entry { window, child: false, fresh: true, handle: toplevel });
         }
     }
@@ -191,6 +294,7 @@ impl Dispatch<Handle, ()> for Watch {
                 let is = |one: handle::State| state.chunks_exact(4).any(|s| u32::from_ne_bytes(s.try_into().expect("четыре байта")) == one as u32);
                 entry.window.active = is(handle::State::Activated);
                 entry.window.full = is(handle::State::Fullscreen);
+                entry.window.max = is(handle::State::Maximized);
             }
             handle::Event::Closed => {
                 desk.entries.remove(at).handle.destroy();
@@ -215,5 +319,32 @@ impl Dispatch<Handle, ()> for Watch {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_is_found_by_program_and_title() {
+        let clients = r#"[
+            {"address":"0x1","class":"foot","title":"один","focusHistoryID":2,"workspace":{"name":"1"}},
+            {"address":"0x2","class":"foot","title":"два","focusHistoryID":1,"workspace":{"name":"special:min"}},
+            {"address":"0x3","class":"mpv","title":"один","focusHistoryID":0,"workspace":{"name":"2"}}
+        ]"#;
+        assert_eq!(client(clients, "foot", "один"), Some(("0x1".into(), false)));
+        assert_eq!(client(clients, "foot", "два"), Some(("0x2".into(), true)));
+        assert_eq!(client(clients, "foot", "новое имя"), Some(("0x2".into(), true)));
+        assert_eq!(client(clients, "xeyes", ""), None);
+        assert_eq!(client("не ответ", "foot", ""), None);
+    }
+
+    #[test]
+    fn words_of_window_actions() {
+        assert_eq!(Act::parse("hide"), Some(Act::Hide));
+        assert_eq!(Act::parse("3"), Some(Act::Desktop(3)));
+        assert_eq!(Act::parse("0"), None);
+        assert_eq!(Act::parse("exec"), None);
     }
 }

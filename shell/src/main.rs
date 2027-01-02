@@ -47,7 +47,7 @@ fn main() {
             eprintln!("agos-shell config: такой настройки или значения нет. Список: agos-shell config");
             false
         }
-        Some("config" | "settings" | "look" | "lock" | "talk" | "home" | "close" | "next" | "agents" | "main" | "raise" | "open" | "new") => control::tell(&words.join(" ")),
+        Some("config" | "settings" | "look" | "lock" | "talk" | "home" | "close" | "next" | "agents" | "main" | "raise" | "open" | "new" | "window") => control::tell(&words.join(" ")),
         Some(name) => {
             eprintln!("agos-shell: не знаю «{name}»");
             std::process::exit(2);
@@ -105,6 +105,8 @@ fn screen() {
             "look" => looks::restyle(arg).map_err(|e| eprintln!("agos-shell look: {e}")).is_ok(),
             "open" => desk::launch(arg, None).is_ok(),
             "new" => desk::another(arg),
+            "window" if arg == "menu" => to_bar.send(bar::Message::Menu(None)).is_ok(),
+            "window" => windows::Act::parse(arg).is_some_and(|what| windows::manage(None, what)),
             _ => false,
         }
     });

@@ -32,6 +32,10 @@ pub enum Message {
     Look,
     Shot(Option<String>),
     StopPilot,
+    /// Открыть меню окна: того, что названо, или того, что перед человеком.
+    Menu(Option<ObjectId>),
+    CloseMenu,
+    Manage(windows::Act),
 }
 
 pub struct Bar {
@@ -50,6 +54,10 @@ pub struct Bar {
     /// Стол агента: что на нём открыто.
     pilot: Option<String>,
     looking: bool,
+    /// Окно, меню которого открыто.
+    menu: Option<ObjectId>,
+    /// Подключено ли больше одного монитора.
+    screens: bool,
     /// Снимок стола и его номер: файл один и тот же, а рисованию нужен новый адрес.
     shot: Option<(String, u64)>,
 }
@@ -65,7 +73,7 @@ fn key(w: &Window) -> String {
 
 impl Bar {
     pub fn new(strip: Sender<assist::Message>, panel: Sender<panel::Message>) -> (Bar, Task<Message>) {
-        let bar = Bar { strip, panel, ticks: 0, listed: apps::changed(), apps: apps::load(), windows: vec![], now: (None, None), link: None, crashed: None, invite: false, pilot: None, looking: false, shot: None };
+        let bar = Bar { strip, panel, ticks: 0, listed: apps::changed(), apps: apps::load(), windows: vec![], now: (None, None), link: None, crashed: None, invite: false, pilot: None, looking: false, menu: None, screens: false, shot: None };
         (bar, Task::batch([now(), blocking(net::link, Message::Link)]))
     }
 
@@ -105,6 +113,9 @@ impl Part for Bar {
             "stop" => Message::StopPilot,
             "show" => Message::Show(window()?),
             "close" => Message::Close(window()?),
+            "menu" => Message::Menu(Some(window()?)),
+            "dismiss" => Message::CloseMenu,
+            "manage" => Message::Manage(windows::Act::parse(arg.as_str()?)?),
             _ => return None,
         })
     }
@@ -128,7 +139,24 @@ impl Part for Bar {
             }
             Message::Now(n) => self.now = n,
             Message::Link(l) => self.link = l,
-            Message::Windows(w) => self.windows = w,
+            Message::Windows(w) => {
+                self.windows = w;
+                if !self.windows.iter().any(|w| Some(&w.id) == self.menu.as_ref()) {
+                    self.menu = None;
+                }
+            }
+            Message::Menu(id) => {
+                let id = id.or_else(|| windows::front().map(|w| w.id));
+                // Второй раз по тому же окну меню закрывает.
+                self.menu = id.filter(|id| self.menu.as_ref() != Some(id));
+                self.screens = windows::ask("j/monitors").and_then(|a| serde_json::from_str::<Vec<Value>>(&a).ok()).is_some_and(|m| m.len() > 1);
+            }
+            Message::CloseMenu => self.menu = None,
+            Message::Manage(what) => {
+                if let Some(id) = self.menu.take() {
+                    windows::manage(Some(id), what);
+                }
+            }
             Message::Home => return Task::new(|_| _ = windows::home()),
             Message::Talk => drop(self.strip.send(assist::Message::Call)),
             Message::Agents => drop(self.panel.send(panel::Message::Toggle)),
@@ -160,6 +188,13 @@ impl Part for Bar {
             "invite": self.invite,
             "pilot": self.pilot,
             "looking": self.looking,
+            "menu": self.windows.iter().find(|w| Some(&w.id) == self.menu.as_ref()).map(|w| json!({
+                "id": key(w),
+                "name": shorten(if w.title.is_empty() { &w.app } else { &w.title }),
+                // В запасном labwc рабочий стол один и плитки нет.
+                "desktops": windows::hyprland_runs(),
+                "screens": self.screens,
+            })),
             "shot": self.shot.as_ref().map(|(at, n)| format!("file://{at}?{n}")),
         })
     }

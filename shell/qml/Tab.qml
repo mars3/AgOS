@@ -8,7 +8,7 @@ Press {
     height: Style.touch
     implicitWidth: row.implicitWidth + 14
     selected: tab.active === true
-    onAct: mouse => Core.send("bar", mouse.button === Qt.MiddleButton ? "close" : "show", tab.id)
+    onAct: mouse => Core.send("bar", mouse.button === Qt.MiddleButton ? "close" : mouse.button === Qt.RightButton ? "menu" : "show", tab.id)
 
     Rectangle {
         anchors.bottom: parent.bottom
