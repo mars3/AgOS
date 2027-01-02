@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 mod install;
 pub use install::{Slot, Target, install, keep, partitions, previous, verify_menu};
 
-pub const FILES: [&str; 3] = ["system.squashfs", "vmlinuz-lts", "initramfs-lts"];
+pub const FILES: [&str; 5] = ["system.squashfs", "agos-a.efi", "agos-a-safe.efi", "agos-b.efi", "agos-b-safe.efi"];
 const MANIFEST: &str = "manifest";
 const SIGNATURE: &str = "manifest.sig";
 const SMALL: u64 = 64 * 1024;

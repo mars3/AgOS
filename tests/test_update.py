@@ -38,17 +38,17 @@ class Update(unittest.TestCase):
         with image.open("r+b") as handle:
             handle.seek(bundle.slot_start(image, "agos-a"))
             handle.write(system)
-        boot = self.top / "boot"
-        boot.mkdir()
-        for name in bundle.NAMES[1:]:
-            (boot / name).write_text(name)
+        tree = self.top / "esp-tree"
+        for name, source in bundle.UKIS.items():
+            (tree / source).parent.mkdir(parents=True, exist_ok=True)
+            (tree / source).write_text(name)
         package = self.top / "update"
-        bundle.bundle(image, boot, "0.8", package)
+        bundle.bundle(image, tree, "0.8", package)
         self.assertEqual((package / "system.squashfs").read_bytes(), bytes(system) + bytes(8192 - 5000))
         lines = (package / "manifest").read_text().splitlines()
         self.assertEqual(lines[:2], ["agos-update 1", "version 0.8"])
         self.assertEqual([line.split()[2:] for line in lines[2:]],
-                         [["8192", "system.squashfs"], ["11", "vmlinuz-lts"], ["13", "initramfs-lts"]])
+                         [["8192", "system.squashfs"], *[[str(len(name)), name] for name in bundle.UKIS]])
 
     def test_migrations_run_once_in_order_and_stop_on_error(self) -> None:
         scripts, done, log = self.top / "m", self.top / "done", self.top / "log"

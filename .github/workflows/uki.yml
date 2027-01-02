@@ -3,15 +3,20 @@ name: UKI и быстрые тесты
 # Образ здесь не собирается.
 on:
   push:
-    branches: [main]
+    # Ветка здесь, пока у неё нет PR: PR запускает сборку образа.
+    branches: [main, claude/project-thread-6geeb1]
     paths: &paths
       - image/**
+      - update/**
+      - build/bundle.py
+      - build/secureboot.sh
       - build/esp.sh
       - build/common.sh
       - broker/**
       - control/**
       - agent/**
-      - tests/uki_boot.sh
+      - tests/uki_boot.*
+      - tests/m2_boot.py
       - tests/overlay_*.py
       - tests/acceptance/**
       - .github/workflows/uki.yml
@@ -44,4 +49,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo chmod 666 /dev/kvm
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf python3-virt-firmware sbsigntool mtools
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path update/Cargo.toml
       - run: sudo tests/uki_boot.sh

@@ -1,9 +1,12 @@
 #!/bin/bash
-# UKI грузится через systemd-boot (ADR 0050). Полный образ не нужен и не собирается:
-# берутся ядро и настоящие image/init, build/esp.sh и список features из build/image.sh. В образ UKI пока не идёт (ADR 0063),
-# а системой служит голый Alpine. Проверяется, что в UKI нет видеокарт, что он
-# укладывается в предел и что с ним init доходит до вопроса о пароле и до
-# безопасного режима. Нужны root, /dev/kvm и сеть.
+# UKI грузится через systemd-boot (ADR 0050, 0072). Полный образ не нужен и не собирается:
+# берутся ядро и настоящие image/init, build/esp.sh, build/secureboot.sh, agos-update и
+# список features из build/image.sh, а системой служит голый Alpine. Здесь собираются
+# диски, загрузки в QEMU ведёт tests/uki_boot.py.
+#
+# Нужны root, /dev/kvm и сеть, на самой машине qemu-system-x86, ovmf, virt-fw-vars,
+# sbsigntool, mtools, openssl и agos-update, собранный под musl:
+#   cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path update/Cargo.toml
 set -euo pipefail
 
 AGOS_ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,6 +17,11 @@ cd "$AGOS_ROOT"
 . build/esp.sh
 
 [ -e /dev/kvm ] || die "нет /dev/kvm"
+UPDATE="$AGOS_ROOT/update/target/x86_64-unknown-linux-musl/release/agos-update"
+[ -x "$UPDATE" ] || die "нет agos-update под musl, команда в начале файла"
+for tool in qemu-system-x86_64 virt-fw-vars sbsign mcopy openssl; do
+	command -v "$tool" >/dev/null || die "нет программы $tool"
+done
 TOOL="$AGOS_ROOT/.build/alpine"
 WORK="$TOOL/work"
 ROOTFS="$WORK/rootfs"
@@ -25,11 +33,11 @@ mkdir -p "$ROOTFS"
 cp build/repositories build/gpt.sfdisk "$WORK/"
 
 echo "uki: пакеты"
-tool_sh "apk add --no-cache sfdisk dosfstools squashfs-tools mtools qemu-system-x86_64 ovmf" || true
-tool_sh "apk info -e sfdisk dosfstools squashfs-tools mtools qemu-system-x86_64 ovmf" >/dev/null
+tool_sh "apk add --no-cache sfdisk dosfstools squashfs-tools mtools" || true
+tool_sh "apk info -e sfdisk dosfstools squashfs-tools mtools" >/dev/null
 tool_sh "apk add --root /work/rootfs --initdb --keys-dir /etc/apk/keys --repositories-file /work/repositories \
-	alpine-base linux-lts mkinitfs cryptsetup btrfs-progs sfdisk kbd systemd-boot systemd-efistub" || true
-for pkg in linux-lts mkinitfs cryptsetup systemd-boot systemd-efistub; do
+	alpine-base linux-lts mkinitfs cryptsetup btrfs-progs sfdisk kbd systemd-boot systemd-efistub openssl" || true
+for pkg in linux-lts mkinitfs cryptsetup systemd-boot systemd-efistub openssl; do
 	tool_sh "apk --root /work/rootfs info -e $pkg" >/dev/null || die "не встал пакет $pkg"
 done
 # Строка для packages.lock: заглушка попадает в образ, поэтому версия закрепляется.
@@ -56,13 +64,37 @@ tool_sh "zcat /work/rootfs/boot/initramfs-lts | cpio -t" > "$WORK/initramfs.txt"
 check_initramfs "$WORK/initramfs.txt"
 ls -l "$ROOTFS/boot/vmlinuz-lts" "$ROOTFS/boot/initramfs-lts"
 
-echo "uki: ESP и диск"
+echo "uki: тестовые ключи"
+# Только для этого прогона: ключ Secure Boot и ключ обновлений человек делает сам.
+KEYS=$(mktemp -d)
+trap 'rm -rf "$KEYS"' EXIT
+for name in db update; do
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=AgOS test $name, do not trust/" \
+		-keyout "$KEYS/$name.key" -out "$KEYS/$name.crt" 2>/dev/null
+done
+
+# То из настоящей системы, на что смотрят image/init и agos-update.
+mkdir -p "$ROOTFS/var/agos/etc-upper" "$ROOTFS/var/agos/etc-work" "$ROOTFS/var/agos/models" \
+	"$ROOTFS/var/agos/update" "$ROOTFS/usr/share/agos" "$ROOTFS/etc/agos" "$ROOTFS/media/pkg"
+echo uki-test > "$ROOTFS/usr/share/agos/build-id"
+: > "$ROOTFS/usr/share/agos/models.sha256"
+echo 'ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100' > "$ROOTFS/etc/inittab"
+install -m 0755 "$UPDATE" "$ROOTFS/usr/sbin/agos-update"
+install -m 0644 "$KEYS/update.crt" "$ROOTFS/usr/share/agos/agos-update.crt"
+echo 'source=/media/pkg' > "$ROOTFS/etc/agos/update.conf"
+chmod 0644 "$ROOTFS/etc/agos/update.conf"
+echo 'VERSION=0.8' > "$ROOTFS/etc/agos-release"
+grep -E 'CONFIG_(SECURITY_LOCKDOWN_LSM|LOCK_DOWN_[A-Z_]+|MODULE_SIG[A-Z_]*)[= ]' "$ROOTFS"/boot/config-* | sed 's/^/uki: ядро: /' || true
+
+echo "uki: ESP и диски"
 truncate -s $((512 << 20)) "$WORK/esp.img"
 tool_sh "mkfs.vfat -F 32 -n ESP /work/esp.img"
 make_esp_tree esp-tree
-for pair in "agos-a/agos.efi agos.slot=a" "agos-b/agos.efi agos.slot=b" "agos-b/safe.efi agos.safe=1"; do
+for pair in "agos-a/agos.efi agos.slot=a" "agos-b/agos.efi agos.slot=b" \
+	"agos-a/safe.efi agos.safe=1" "agos-b/safe.efi agos.safe=1"; do
 	read -r file want <<< "$pair"
-	tool_sh "apk info -e binutils >/dev/null && objcopy -O binary --only-section=.cmdline /work/esp-tree/$file /work/cmdline"
+	tool_sh "apk info -e binutils >/dev/null || apk add --no-cache binutils" >/dev/null
+	tool_sh "objcopy -O binary --only-section=.cmdline /work/esp-tree/$file /work/cmdline"
 	grep -q "$want" "$WORK/cmdline" || die "в $file нет $want"
 done
 tool_sh "cd /work/esp-tree && mcopy -s -i /work/esp.img EFI loader agos-a agos-b ::/"
@@ -79,37 +111,33 @@ part "$WORK/esp.img" 1
 part "$WORK/system.img" 513
 part "$WORK/system.img" 1025
 
-# boot <файл вывода> <строка, которой ждать>
-boot() {
-	log="$WORK/$1"
-	: > "$log"
-	rm -f "$WORK/qemu.pid"
-	cp "$TOOL/usr/share/OVMF/OVMF_VARS.fd" "$WORK/vars.fd"
-	in_tool /usr/bin/qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 2048 -no-reboot \
-		-display none -serial stdio -monitor none -pidfile /work/qemu.pid \
-		-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
-		-drive if=pflash,format=raw,file=/work/vars.fd \
-		-drive if=virtio,format=raw,file=/work/disk.img < /dev/null > "$log" 2>&1 &
-	qemu=$!
-	for _ in $(seq 120); do
-		grep -qF "$2" "$log" && break
-		kill -0 "$qemu" 2>/dev/null || break
-		sleep 1
-	done
-	# $qemu это оболочка вокруг in_tool. Сам QEMU держит диск, гасим его по его номеру.
-	[ ! -s "$WORK/qemu.pid" ] || kill "$(cat "$WORK/qemu.pid")" 2>/dev/null || true
-	rm -f "$WORK/qemu.pid"
-	wait "$qemu" 2>/dev/null || true
-	grep -qF "$2" "$log" || { tail -n 40 "$log"; die "не дождались «$2»"; }
-	echo "uki: есть «$2»"
-}
+# UKI, который не доходит до init: вместо initramfs мусор, ядро паникует.
+head -c 65536 /dev/urandom > "$WORK/broken-initramfs"
+tool_sh "efi-mkuki -c 'agos.slot=a panic=10 console=ttyS0,115200' -r /work/rootfs/etc/os-release \
+	-S /work/rootfs/usr/lib/systemd/boot/efi/linuxx64.efi.stub -o /work/broken.efi \
+	/work/rootfs/boot/vmlinuz-lts /work/broken-initramfs"
 
-echo "uki: обычная загрузка"
-boot normal.log "Новый пароль:"
+echo "uki: пакет обновления"
+# Новая версия отличается словом в командной строке: по нему видно, что загрузилась она.
+make_esp_tree new-tree agos.test=new
+PKG="$WORK/package"
+mkdir -p "$PKG"
+cp "$WORK/system.img" "$PKG/system.squashfs"
+cp "$WORK/new-tree/agos-a/agos.efi" "$PKG/agos-a.efi"
+cp "$WORK/new-tree/agos-a/safe.efi" "$PKG/agos-a-safe.efi"
+cp "$WORK/new-tree/agos-b/agos.efi" "$PKG/agos-b.efi"
+cp "$WORK/new-tree/agos-b/safe.efi" "$PKG/agos-b-safe.efi"
+python3 -B -c 'import pathlib, sys
+sys.path.insert(0, "build")
+import bundle
+bundle.write_manifest(pathlib.Path(sys.argv[1]), "0.9")' "$PKG"
+build/secureboot.sh package "$PKG" "$KEYS/db.key" "$KEYS/db.crt"
+openssl cms -sign -binary -in "$PKG/manifest" -signer "$KEYS/update.crt" -inkey "$KEYS/update.key" \
+	-outform DER -out "$PKG/manifest.sig"
+tool_sh "mksquashfs /work/package /work/package.img -noappend -no-progress -quiet -all-root -noD"
 
-echo "uki: попытки кончились, остаётся безопасный режим"
-for slot in a b; do
-	tool_sh "mren -i /work/disk.img@@1M ::/loader/entries/agos-$slot+1.conf ::/loader/entries/agos-$slot+0-1.conf"
-done
-boot safe.log "Безопасный режим"
-echo "uki: всё сошлось"
+echo "uki: подписанный диск"
+cp --sparse=always "$WORK/disk.img" "$WORK/signed.img"
+build/secureboot.sh image "$WORK/signed.img" "$KEYS/db.key" "$KEYS/db.crt"
+
+python3 tests/uki_boot.py "$WORK" "$KEYS/db.crt"

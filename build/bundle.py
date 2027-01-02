@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Пакет обновления из собранного образа (ADR 0048). Ключей не создаёт и не читает.
 
-`make bundle` кладёт в build/out/update манифест, копию системы, ядро и
-initramfs. Подписывает человек на своей машине, `make sign` проверяет подпись.
+`make bundle` кладёт в build/out/update манифест, копию системы и UKI обеих копий.
+Подписывает человек на своей машине, `make sign` проверяет подпись.
 """
 
 from __future__ import annotations
@@ -18,7 +18,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SECTOR = 512
-NAMES = ("system.squashfs", "vmlinuz-lts", "initramfs-lts")
+# Имя в пакете и откуда оно берётся в дереве ESP из build/esp.sh.
+UKIS = {
+    "agos-a.efi": "agos-a/agos.efi",
+    "agos-a-safe.efi": "agos-a/safe.efi",
+    "agos-b.efi": "agos-b/agos.efi",
+    "agos-b-safe.efi": "agos-b/safe.efi",
+}
+NAMES = ("system.squashfs", *UKIS)
 
 
 def fail(message: str) -> None:
@@ -70,12 +77,17 @@ def manifest(package: Path, version: str) -> str:
     return text
 
 
-def bundle(image: Path, boot: Path, version: str, package: Path) -> None:
+def bundle(image: Path, tree: Path, version: str, package: Path) -> None:
     shutil.rmtree(package, ignore_errors=True)
     package.mkdir(parents=True)
     copy_system(image, package / "system.squashfs")
-    for name in NAMES[1:]:
-        shutil.copyfile(boot / name, package / name)
+    for name, source in UKIS.items():
+        shutil.copyfile(tree / source, package / name)
+    write_manifest(package, version)
+
+
+def write_manifest(package: Path, version: str) -> None:
+    (package / "manifest.sig").unlink(missing_ok=True)
     (package / "manifest").write_text(manifest(package, version), encoding="utf-8")
 
 
@@ -111,15 +123,22 @@ def sign(package: Path, anchor: Path) -> None:
 def main() -> None:
     args = argparse.ArgumentParser()
     args.add_argument("--sign", action="store_true")
+    args.add_argument("--manifest", type=Path, help="заново посчитать манифест готового пакета")
+    chosen = args.parse_args()
     package = ROOT / "build/out/update"
-    if args.parse_args().sign:
+    if chosen.sign:
         sign(package, ROOT / "keys/agos-update.crt")
         return
+    if chosen.manifest:
+        # UKI подписали для Secure Boot: суммы другие, прежняя подпись манифеста недействительна.
+        lines = (chosen.manifest / "manifest").read_text(encoding="utf-8").splitlines()
+        write_manifest(chosen.manifest, lines[1].removeprefix("version "))
+        return
     image = ROOT / "build/out/agos.img"
-    boot = ROOT / ".build/alpine/work/rootfs/boot"
-    if not image.is_file() or not boot.is_dir():
+    tree = ROOT / ".build/alpine/work/esp-tree"
+    if not image.is_file() or not tree.is_dir():
         fail("нет собранного образа: сначала make image")
-    bundle(image, boot, image_version(), package)
+    bundle(image, tree, image_version(), package)
     print(f"Пакет без подписи: {package}")
 
 
