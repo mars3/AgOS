@@ -43,6 +43,8 @@ install -m 0644 "$here/chrome/userChrome.css" "$here/chrome/tokens.css" "$share/
 # @import внутри @-moz-document невозможен, а чужим сайтам наш стиль не нужен.
 {
 	echo '/* Собран browser/install.sh. Только для собственных страниц браузера. */'
+	# Выбранная тема: @import стоит раньше правил, а перебивает их своим !important.
+	echo '@import url("file:///run/agos/look-pages.css");'
 	echo '@-moz-document url-prefix("about:"), url-prefix("chrome:") {'
 	cat "$here/../style/agos.css" "$here/chrome/tokens.css" "$here/chrome/about.css"
 	echo '}'

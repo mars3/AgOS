@@ -133,6 +133,8 @@ web() {
 		$gpu --dev-bind-try /dev/snd /dev/snd \
 		--dev-bind-try /dev/video0 /dev/video0 --dev-bind-try /dev/video1 /dev/video1 \
 		--ro-bind-try /run/NetworkManager/resolv.conf /run/NetworkManager/resolv.conf \
+		--ro-bind-try "$home/.config/agos/theme/browser.css" /run/agos/look.css \
+		--ro-bind-try "$home/.config/agos/theme/browser-pages.css" /run/agos/look-pages.css \
 		--dir "$run" --bind "$run/$display" "$run/$display" --bind "$run/$name" "$run/$name" \
 		--bind "$profile" "$profile" --bind "$downloads" "$downloads" \
 		--tmpfs "$home/.config" --ro-bind "$share/config/user-dirs.dirs" "$home/.config/user-dirs.dirs" \

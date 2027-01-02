@@ -21,7 +21,6 @@ pub const MUTED: Color = rgb(0xB4B7C6);
 pub const ACCENT: Color = rgb(0xF5CB96);
 pub const RED: Color = rgb(0xF28B96);
 const INK: Color = rgb(0x1A1408);
-const LINE: Color = Color { a: 0.13, ..Color::WHITE };
 
 pub const LIGHT: Font = weight(font::Weight::Light);
 pub const REGULAR: Font = weight(font::Weight::Normal);
@@ -43,6 +42,8 @@ const BUTTON: f32 = 26.0;
 /// Высота полосы и наименьшая высота всего, что нажимают.
 pub const TOUCH: f32 = 44.0;
 pub const ICON: f32 = 20.0;
+
+pub mod paint;
 
 macro_rules! icons {
     ($($name:literal)*) => {
@@ -69,23 +70,23 @@ pub fn app_icon<'a, M: 'a>(app: &crate::apps::App, size: f32, color: Color) -> E
 }
 
 pub fn title<'a, M: 'a>(s: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    text(s).size(BODY).font(BOLD).color(TEXT).into()
+    text(s).size(BODY).font(paint::bold()).color(paint::text()).into()
 }
 
 pub fn body<'a, M: 'a>(s: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    text(s).size(BODY).font(REGULAR).color(TEXT).into()
+    text(s).size(BODY).font(paint::regular()).color(paint::text()).into()
 }
 
 pub fn small<'a, M: 'a>(s: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    text(s).size(SMALL).font(REGULAR).color(MUTED).into()
+    text(s).size(SMALL).font(paint::regular()).color(paint::muted()).into()
 }
 
 pub fn card<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> container::Container<'a, M> {
     container(content).padding(22).width(Length::Fill).style(|_| container::Style {
         background: Some(Background::Gradient(
-            gradient::Linear::new(iced::Radians(2.6)).add_stop(0.0, Color { a: 0.13, ..Color::WHITE }).add_stop(1.0, Color { a: 0.06, ..Color::WHITE }).into(),
+            gradient::Linear::new(iced::Radians(2.6)).add_stop(0.0, paint::veil(0.13)).add_stop(1.0, paint::veil(0.06)).into(),
         )),
-        border: border::rounded(CARD).width(1).color(LINE),
+        border: border::rounded(paint::card()).width(1).color(paint::line()),
         ..container::Style::default()
     })
 }
@@ -96,7 +97,7 @@ pub fn fact<'a, M: 'a>(name: &'a str, value: impl text::IntoFragment<'a>) -> Ele
 }
 
 pub fn divider<'a, M: 'a>() -> Element<'a, M> {
-    container(text("")).width(Length::Fill).height(1).style(|_| container::Style { background: Some(LINE.into()), ..container::Style::default() }).into()
+    container(text("")).width(Length::Fill).height(1).style(|_| container::Style { background: Some(paint::line().into()), ..container::Style::default() }).into()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -113,19 +114,19 @@ pub enum Look {
 
 pub fn press<'a, M: Clone + 'a>(content: impl Into<Element<'a, M>>, look: Look, msg: Option<M>) -> button::Button<'a, M> {
     let (padding, radius) = match look {
-        Look::Row { .. } => (Padding::from([11, 14]), FIELD),
-        Look::Tile => (Padding::from([18, 20]), CARD),
-        _ => (Padding::from([13, 24]), BUTTON),
+        Look::Row { .. } => (Padding::from([11, 14]), paint::field()),
+        Look::Tile => (Padding::from([18, 20]), paint::card()),
+        _ => (Padding::from([13, 24]), paint::button()),
     };
     button(content).padding(padding).on_press_maybe(msg).style(move |_: &Theme, status| {
         let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let fade = if status == button::Status::Disabled { 0.45 } else { 1.0 };
         let white = |a: f32| Color { a, ..Color::WHITE };
         let (bg, fg, line) = match look {
-            Look::Accent => (Color { a: if hover { 1.0 } else { 0.92 } * fade, ..ACCENT }, INK, Color::TRANSPARENT),
-            Look::Danger => (Color { a: if hover { 1.0 } else { 0.92 } * fade, ..RED }, INK, Color::TRANSPARENT),
-            Look::Glass | Look::Tile => (white(if hover { 0.16 } else { 0.08 } * fade), TEXT, LINE),
-            Look::Row { selected } => (white(if selected { 0.12 } else if hover { 0.08 } else { 0.0 }), TEXT, Color::TRANSPARENT),
+            Look::Accent => (Color { a: if hover { 1.0 } else { 0.92 } * fade, ..paint::accent() }, paint::ink(), Color::TRANSPARENT),
+            Look::Danger => (Color { a: if hover { 1.0 } else { 0.92 } * fade, ..paint::red() }, paint::ink(), Color::TRANSPARENT),
+            Look::Glass | Look::Tile => (white(if hover { 0.16 } else { 0.08 } * fade), paint::text(), paint::line()),
+            Look::Row { selected } => (white(if selected { 0.12 } else if hover { 0.08 } else { 0.0 }), paint::text(), Color::TRANSPARENT),
         };
         button::Style {
             background: Some(bg.into()),
@@ -143,30 +144,30 @@ pub fn thin() -> iced::widget::scrollable::Direction {
 
 /// Кнопка, которую держат. Обычная срабатывает только после отпускания.
 pub fn hold<'a, M: 'a>(s: &'a str, on: bool) -> Element<'a, M> {
-    container(text(s).size(BODY).font(MEDIUM).color(INK))
+    container(text(s).size(BODY).font(paint::medium()).color(paint::ink()))
         .center_x(124)
         .padding([13, 0])
         .style(move |_| container::Style {
-            background: Some(ACCENT.into()),
-            border: border::rounded(BUTTON).width(if on { 4 } else { 0 }).color(TEXT),
+            background: Some(paint::accent().into()),
+            border: border::rounded(paint::button()).width(if on { 4 } else { 0 }).color(paint::text()),
             ..container::Style::default()
         })
         .into()
 }
 
 pub fn label<'a, M: 'a>(s: &'a str) -> Element<'a, M> {
-    text(s).size(BODY).font(MEDIUM).into()
+    text(s).size(BODY).font(paint::medium()).into()
 }
 
 pub fn input_style(_: &Theme, status: iced::widget::text_input::Status) -> iced::widget::text_input::Style {
     let focused = matches!(status, iced::widget::text_input::Status::Focused { .. });
     iced::widget::text_input::Style {
-        background: Color { a: 0.28, ..Color::BLACK }.into(),
-        border: border::rounded(FIELD).width(1).color(if focused { ACCENT } else { LINE }),
-        icon: MUTED,
-        placeholder: MUTED,
-        value: TEXT,
-        selection: Color { a: 0.35, ..ACCENT },
+        background: paint::shade().into(),
+        border: border::rounded(paint::field()).width(1).color(if focused { paint::accent() } else { paint::line() }),
+        icon: paint::muted(),
+        placeholder: paint::muted(),
+        value: paint::text(),
+        selection: Color { a: 0.35, ..paint::accent() },
     }
 }
 
@@ -181,14 +182,14 @@ impl<M> canvas::Program<M> for Ring {
         let mut f = canvas::Frame::new(renderer, bounds.size());
         let c = f.center();
         let r = bounds.width.min(bounds.height) / 2.0 - 4.0;
-        f.stroke(&canvas::Path::circle(c, r), canvas::Stroke::default().with_width(5.0).with_color(Color { a: 0.12, ..Color::WHITE }));
+        f.stroke(&canvas::Path::circle(c, r), canvas::Stroke::default().with_width(5.0).with_color(paint::veil(0.12)));
         let share = self.share.clamp(0.0, 1.0);
         if share > 0.004 {
             let from = -std::f32::consts::FRAC_PI_2;
             let arc = canvas::Path::new(|p| {
                 p.arc(canvas::path::Arc { center: c, radius: r, start_angle: iced::Radians(from), end_angle: iced::Radians(from + share * std::f32::consts::TAU) })
             });
-            let color = if share > 0.9 { RED } else { ACCENT };
+            let color = if share > 0.9 { paint::red() } else { paint::accent() };
             f.stroke(&arc, canvas::Stroke::default().with_width(5.0).with_color(color).with_line_cap(canvas::LineCap::Round));
         }
         vec![f.into_geometry()]
@@ -196,7 +197,7 @@ impl<M> canvas::Program<M> for Ring {
 }
 
 pub fn ring<'a, M: 'a>(name: &'a str, share: f32, note: String) -> Element<'a, M> {
-    let percent = text(format!("{:.0}%", share.clamp(0.0, 1.0) * 100.0)).size(BIG).font(LIGHT).color(TEXT);
+    let percent = text(format!("{:.0}%", share.clamp(0.0, 1.0) * 100.0)).size(BIG).font(paint::light()).color(paint::text());
     let dial = iced::widget::stack![Canvas::new(Ring { share }).width(116).height(116), container(percent).center(116)];
     card(column![title(name), dial, small(note)].spacing(14).align_x(Alignment::Center).width(Length::Fill)).into()
 }
@@ -213,7 +214,7 @@ impl<M> canvas::Program<M> for Bars {
             let h = 5.0 + 3.5 * i as f32;
             let on = self.0 > [0, 30, 55, 75][i as usize];
             let bar = canvas::Path::rounded_rectangle(Point::new(i as f32 * 5.5, bounds.height - h), iced::Size::new(3.5, h), 1.5.into());
-            f.fill(&bar, Color { a: if on { 1.0 } else { 0.25 }, ..TEXT });
+            f.fill(&bar, Color { a: if on { 1.0 } else { 0.25 }, ..paint::text() });
         }
         vec![f.into_geometry()]
     }
@@ -231,14 +232,14 @@ impl<M> canvas::Program<M> for Lock {
     fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut f = canvas::Frame::new(renderer, bounds.size());
         f.translate(Vector::new(1.0, 1.0));
-        f.fill(&canvas::Path::rounded_rectangle(Point::new(0.0, 6.0), iced::Size::new(12.0, 8.5), 2.0.into()), MUTED);
+        f.fill(&canvas::Path::rounded_rectangle(Point::new(0.0, 6.0), iced::Size::new(12.0, 8.5), 2.0.into()), paint::muted());
         let bow = canvas::Path::new(|p| {
             p.move_to(Point::new(3.0, 6.5));
             p.line_to(Point::new(3.0, 4.0));
             p.bezier_curve_to(Point::new(3.0, 0.0), Point::new(9.0, 0.0), Point::new(9.0, 4.0));
             p.line_to(Point::new(9.0, 6.5));
         });
-        f.stroke(&bow, canvas::Stroke::default().with_width(1.6).with_color(MUTED));
+        f.stroke(&bow, canvas::Stroke::default().with_width(1.6).with_color(paint::muted()));
         vec![f.into_geometry()]
     }
 }
@@ -248,7 +249,7 @@ pub fn lock<'a, M: 'a>() -> Element<'a, M> {
 }
 
 pub fn theme() -> Theme {
-    Theme::custom("AgOS", iced::theme::Palette { background: BG, text: TEXT, primary: ACCENT, success: ACCENT, warning: ACCENT, danger: RED })
+    Theme::custom("AgOS", iced::theme::Palette { background: paint::bg(), text: paint::text(), primary: paint::accent(), success: paint::accent(), warning: paint::accent(), danger: paint::red() })
 }
 
 pub const FONTS: [&[u8]; 4] = [
@@ -276,7 +277,7 @@ mod tests {
             let hex = u32::from_str_radix(css(name).trim_start_matches('#'), 16).unwrap();
             assert_eq!(rgb(hex), color, "{name}");
         }
-        assert_eq!(css("glass-line"), format!("rgba(255, 255, 255, {})", LINE.a));
+        assert_eq!(css("glass-line"), format!("rgba(255, 255, 255, {})", paint::line().a));
     }
 
     #[test]

@@ -1,0 +1,15 @@
+:root {
+  --agos-surface-hover: #28323b !important;
+  --agos-surface-selected: #353f47 !important;
+  --agos-field: #0d1923 !important;
+  --agos-line: #2c363f !important;
+  --agos-accent-hover: #96d7f1 !important;
+  --agos-on-accent: #14120c !important;
+  --agos-danger: #f28b96 !important;
+  --agos-bg: #06121c !important;
+  --agos-bar: #0f1b25 !important;
+  --agos-surface: #19242d !important;
+  --agos-text: #f1f1f6 !important;
+  --agos-muted: #c2c4ca !important;
+  --agos-accent: #7fd1f0 !important;
+}

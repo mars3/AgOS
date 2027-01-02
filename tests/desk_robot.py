@@ -19,5 +19,7 @@ for line in s.makefile(encoding="utf-8"):
         "active": opened,
         "find": f"{opened}#1\t{'press' if rest[:1] == ['найти'] else 'go'}\t{rest[0] if rest else ''}",
         "field": f"{opened}#2\t{rest[0] if rest else ''}",
+        # Вид экрана всегда обычный: проверке нужна только заплатка, её печатает строка выше.
+        "look_now": "{}",
     }.get(word, "")
     s.sendall(f"ok\t{answer}\n".encode())

@@ -11,7 +11,8 @@ mod talk;
 use agos_shell::agents::{self, Show};
 use agos_shell::code::{self, Account};
 use agos_shell::windows;
-use agos_shell::ui::{self, ACCENT, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, card, divider, icon, label, press, small, title};
+use agos_shell::ui::{self, BIG, BODY, Look, SMALL, card, divider, icon, label, press, small, title};
+use agos_shell::ui::paint;
 use connect::Connect;
 use local::Local;
 use rules::Rules;
@@ -60,6 +61,7 @@ enum Message {
     Choose(String, bool),
     AskRemove(Option<String>),
     Remove(String),
+    Look,
     Line(String),
     Send,
     Heard { talk: usize, round: usize, answer: usize, piece: Piece },
@@ -162,6 +164,9 @@ impl App {
             self.redraw = !self.redraw;
         }
         match message {
+            Message::Look => {
+                paint::refresh();
+            }
             Message::Agents(Ok(Reply::Agents(all))) => {
                 // Только что подключённого сразу и спрашиваем.
                 if self.connect.take().is_some() {
@@ -367,7 +372,7 @@ impl App {
             _ => column![self.page(), self.input()].into(),
         };
         // Незаметная смена фона и есть просьба перерисовать окно целиком.
-        let under = Color { b: if self.redraw { ui::BG.b } else { ui::BG.b + 0.004 }, ..ui::BG };
+        let under = Color { b: if self.redraw { paint::bg().b } else { paint::bg().b + 0.004 }, ..paint::bg() };
         container(row![self.side(), main]).width(Length::Fill).height(Length::Fill).style(move |_| container::background(under)).into()
     }
 
@@ -383,16 +388,16 @@ impl App {
             list = list.push(self.account(a));
         }
         if let Some(why) = &self.trouble {
-            list = list.push(container(text(why).size(SMALL).color(RED)).padding(8));
+            list = list.push(container(text(why).size(SMALL).color(paint::red())).padding(8));
         }
         let more = self.connect.is_none();
         // Пока никто не подключён, это главная кнопка.
         let first = self.agents.is_empty() && self.accounts.is_empty();
-        let add = row![icon("plus", 20.0, if first { ui::BG } else { TEXT }), label("Подключить ИИ")].spacing(10).align_y(Alignment::Center);
-        let tools = row![icon("cable", 20.0, TEXT), label("Серверы MCP")].spacing(10).align_y(Alignment::Center);
-        let shared = row![icon("document", 20.0, TEXT), label("Правила и навыки")].spacing(10).align_y(Alignment::Center);
-        let model = row![icon("download", 20.0, TEXT), label("Локальная модель")].spacing(10).align_y(Alignment::Center);
-        let fresh = row![icon("reload", 20.0, TEXT), label("Новый разговор")].spacing(10).align_y(Alignment::Center);
+        let add = row![icon("plus", 20.0, if first { paint::bg() } else { paint::text() }), label("Подключить ИИ")].spacing(10).align_y(Alignment::Center);
+        let tools = row![icon("cable", 20.0, paint::text()), label("Серверы MCP")].spacing(10).align_y(Alignment::Center);
+        let shared = row![icon("document", 20.0, paint::text()), label("Правила и навыки")].spacing(10).align_y(Alignment::Center);
+        let model = row![icon("download", 20.0, paint::text()), label("Локальная модель")].spacing(10).align_y(Alignment::Center);
+        let fresh = row![icon("reload", 20.0, paint::text()), label("Новый разговор")].spacing(10).align_y(Alignment::Center);
         let side = column![
             scrollable(container(list).padding(iced::Padding::ZERO.right(12))).direction(thin()).height(Length::Fill),
             press(add, if first { Look::Accent } else { Look::Glass }, more.then_some(Message::Connect)).width(Length::Fill),
@@ -405,14 +410,14 @@ impl App {
             .padding(14)
             .width(312)
             .height(Length::Fill)
-            .style(|_| container::Style { background: Some(ui::BAR.into()), border: border::width(1).color(ui::EDGE), ..container::Style::default() })
+            .style(|_| container::Style { background: Some(paint::bar().into()), border: border::width(1).color(paint::edge()), ..container::Style::default() })
             .into()
     }
 
     fn bot(&self, bot: Bot) -> Element<'_, Message> {
         if self.removing.as_ref() == Some(&bot.id) {
             let sure = column![
-                text(format!("Отключить «{}»?", bot.name)).size(BODY).font(ui::MEDIUM),
+                text(format!("Отключить «{}»?", bot.name)).size(BODY).font(paint::medium()),
                 row![
                     press(label("Отключить"), Look::Danger, Some(Message::Remove(bot.id))).padding([10, 16]),
                     press(label("Нет"), Look::Glass, Some(Message::AskRemove(None))).padding([10, 16]),
@@ -424,14 +429,14 @@ impl App {
         let on = self.chosen.contains(&bot.id);
         let mark = checkbox(on).size(20).style(mark);
         let (id, own) = (bot.id.clone(), bot.is_own());
-        let words = column![text(bot.name).size(BODY).font(ui::MEDIUM).color(TEXT), text(bot.note).size(SMALL).color(MUTED).wrapping(text::Wrapping::None)].spacing(2);
+        let words = column![text(bot.name).size(BODY).font(paint::medium()).color(paint::text()), text(bot.note).size(SMALL).color(paint::muted()).wrapping(text::Wrapping::None)].spacing(2);
         let choose = press(row![mark, container(words).width(Length::Fill).clip(true)].spacing(12).align_y(Alignment::Center), Look::Row { selected: on }, Some(Message::Choose(bot.id, !on)))
             .width(Length::Fill);
         let main = self.main == id;
-        let star = press(icon("star", 18.0, if main { ACCENT } else { MUTED }), Look::Row { selected: false }, Some(Message::Main(id.clone()))).padding([13, 8]);
+        let star = press(icon("star", 18.0, if main { paint::accent() } else { paint::muted() }), Look::Row { selected: false }, Some(Message::Main(id.clone()))).padding([13, 8]);
         let mut line = row![choose, star].align_y(Alignment::Center);
         if !own {
-            line = line.push(press(icon("trash", 18.0, MUTED), Look::Row { selected: false }, Some(Message::AskRemove(Some(id)))).padding([13, 8]));
+            line = line.push(press(icon("trash", 18.0, paint::muted()), Look::Row { selected: false }, Some(Message::AskRemove(Some(id)))).padding([13, 8]));
         }
         line.into()
     }
@@ -440,7 +445,7 @@ impl App {
         let id = a.id();
         if self.removing.as_ref() == Some(&id) {
             let sure = column![
-                text(format!("Удалить «{}»? Вход и история этого аккаунта сотрутся с компьютера.", a.title())).size(BODY).font(ui::MEDIUM),
+                text(format!("Удалить «{}»? Вход и история этого аккаунта сотрутся с компьютера.", a.title())).size(BODY).font(paint::medium()),
                 row![
                     press(label("Удалить"), Look::Danger, Some(Message::RemoveAccount(a.clone()))).padding([10, 16]),
                     press(label("Нет"), Look::Glass, Some(Message::AskRemove(None))).padding([10, 16]),
@@ -449,11 +454,11 @@ impl App {
             ];
             return container(sure.spacing(10)).padding(12).into();
         }
-        let words = column![text(a.kind.name).size(BODY).font(ui::MEDIUM).color(TEXT), text(&a.name).size(SMALL).color(MUTED).wrapping(text::Wrapping::None)].spacing(2);
+        let words = column![text(a.kind.name).size(BODY).font(paint::medium()).color(paint::text()), text(&a.name).size(SMALL).color(paint::muted()).wrapping(text::Wrapping::None)].spacing(2);
         let open = press(container(words).width(Length::Fill).clip(true), Look::Row { selected: false }, Some(Message::Open(a.clone()))).width(Length::Fill);
         let main = self.main == id;
-        let star = press(icon("star", 18.0, if main { ACCENT } else { MUTED }), Look::Row { selected: false }, Some(Message::Main(id.clone()))).padding([13, 8]);
-        let trash = press(icon("trash", 18.0, MUTED), Look::Row { selected: false }, Some(Message::AskRemove(Some(id)))).padding([13, 8]);
+        let star = press(icon("star", 18.0, if main { paint::accent() } else { paint::muted() }), Look::Row { selected: false }, Some(Message::Main(id.clone()))).padding([13, 8]);
+        let trash = press(icon("trash", 18.0, paint::muted()), Look::Row { selected: false }, Some(Message::AskRemove(Some(id)))).padding([13, 8]);
         row![open, star, trash].align_y(Alignment::Center).into()
     }
 
@@ -464,7 +469,7 @@ impl App {
             } else {
                 "Отметьте слева, кого спросить. Ответы появятся рядом, их можно сравнить."
             };
-            let words = column![text("Один вопрос, несколько ответов").size(BIG).font(LIGHT).color(TEXT), text(hint).size(BODY).color(MUTED).center()];
+            let words = column![text("Один вопрос, несколько ответов").size(BIG).font(paint::light()).color(paint::text()), text(hint).size(BODY).color(paint::muted()).center()];
             return container(words.spacing(14).align_x(Alignment::Center).max_width(520)).center(Length::Fill).into();
         }
         let rounds = self.rounds.iter().enumerate().map(|(i, r)| self.round(i, r));
@@ -474,7 +479,7 @@ impl App {
 
     fn round<'a>(&'a self, i: usize, round: &'a Round) -> Element<'a, Message> {
         let shown: Vec<_> = round.answers.iter().enumerate().filter(|(_, a)| !a.hidden).collect();
-        let mut head = row![container(text(&round.question).size(BODY).font(ui::BOLD).color(TEXT)).width(Length::Fill)].spacing(12).align_y(Alignment::Center);
+        let mut head = row![container(text(&round.question).size(BODY).font(paint::bold()).color(paint::text())).width(Length::Fill)].spacing(12).align_y(Alignment::Center);
         let hidden = round.answers.len() - shown.len();
         if hidden > 0 {
             head = head.push(press(text(format!("Показать скрытые: {hidden}")).size(SMALL), Look::Glass, Some(Message::ShowAll(i))).padding([10, 16]));
@@ -499,29 +504,29 @@ impl App {
             .on_submit(Message::Send)
             .padding([14, 16])
             .size(BODY)
-            .font(ui::REGULAR)
+            .font(paint::regular())
             .style(ui::input_style);
         let button = if self.running() { press(label("Стоп"), Look::Glass, Some(Message::Stop)) } else { press(label("Спросить"), Look::Accent, self.ready().then_some(Message::Send)) };
         let asked = self.asked();
         let out: Vec<_> = asked.iter().filter(|b| !b.is_own()).map(|b| b.name.as_str()).collect();
         let note = if self.line.trim().chars().count() > talk::MAX_QUESTION {
-            text(format!("Вопрос слишком длинный, предел {} знаков", talk::MAX_QUESTION)).color(RED)
+            text(format!("Вопрос слишком длинный, предел {} знаков", talk::MAX_QUESTION)).color(paint::red())
         } else if asked.is_empty() {
-            text("Отметьте слева, кого спросить").color(ACCENT)
+            text("Отметьте слева, кого спросить").color(paint::accent())
         } else if out.is_empty() {
-            text("Вопрос не покинет этот компьютер").color(MUTED)
+            text("Вопрос не покинет этот компьютер").color(paint::muted())
         } else {
             let more = match asked.len() {
                 1 if agents::rules::trusted() => ". Мелкие дела и команды в своей папке сделает сам",
                 1 => ". Может попросить о действии или команде, решать вам",
                 _ => "",
             };
-            text(format!("Вопрос и прошлые ответы уйдут в интернет: {}{more}", out.join(", "))).color(MUTED)
+            text(format!("Вопрос и прошлые ответы уйдут в интернет: {}{more}", out.join(", "))).color(paint::muted())
         };
         let mut input = column![].spacing(8);
         if let Some(facts) = &self.attached {
-            let off = press(icon("close", 18.0, MUTED), Look::Row { selected: false }, Some(Message::Detach)).padding(12);
-            let words = column![text("Уйдёт вместе с вопросом").size(SMALL).font(ui::MEDIUM).color(ACCENT), text(facts).size(SMALL).color(MUTED)].spacing(6);
+            let off = press(icon("close", 18.0, paint::muted()), Look::Row { selected: false }, Some(Message::Detach)).padding(12);
+            let words = column![text("Уйдёт вместе с вопросом").size(SMALL).font(paint::medium()).color(paint::accent()), text(facts).size(SMALL).color(paint::muted())].spacing(6);
             input = input.push(card(row![container(words).width(Length::Fill), off]).padding([12, 16]));
         }
         let input = input.push(row![field, button].spacing(12).align_y(Alignment::Center)).push(note.size(SMALL));
@@ -530,31 +535,31 @@ impl App {
 }
 
 fn answer<'a>(i: usize, j: usize, a: &'a talk::Answer) -> Element<'a, Message> {
-    let star = if a.best { ACCENT } else { MUTED };
+    let star = if a.best { paint::accent() } else { paint::muted() };
     let state = if a.running() { "отвечает" } else if a.best { "лучший" } else { "" };
-    let mut head = row![container(title(&a.bot.name)).clip(true), Space::new().width(Length::Fill), text(state).size(SMALL).color(ACCENT)].spacing(4).align_y(Alignment::Center);
+    let mut head = row![container(title(&a.bot.name)).clip(true), Space::new().width(Length::Fill), text(state).size(SMALL).color(paint::accent())].spacing(4).align_y(Alignment::Center);
     let all = a.said.all();
     if !a.running() {
         head = head.push(tool("star", star, Message::Best(i, j)));
         if !all.is_empty() {
-            head = head.push(tool("copy", MUTED, Message::Copy(all)));
+            head = head.push(tool("copy", paint::muted(), Message::Copy(all)));
         }
     }
-    head = head.push(tool("close", MUTED, Message::Hide(i, j)));
+    head = head.push(tool("close", paint::muted(), Message::Hide(i, j)));
     let mut words = column![].spacing(10);
     for (ours, part) in a.said.parts.iter().filter(|(_, t)| !t.trim().is_empty()) {
         // Слова самой AgOS отличаются цветом: агент не может выдать за них свои.
-        words = words.push(text(part.trim()).size(BODY).color(if *ours { ACCENT } else { TEXT }));
+        words = words.push(text(part.trim()).size(BODY).color(if *ours { paint::accent() } else { paint::text() }));
     }
     if let Some(why) = &a.said.error {
-        words = words.push(text(why).size(SMALL).color(RED));
+        words = words.push(text(why).size(SMALL).color(paint::red()));
     } else if a.said.parts.is_empty() {
         words = words.push(small(if a.running() { "Думает…" } else { "Пустой ответ" }));
     }
     let best = a.best;
     let card = card(column![head, words].spacing(12)).padding([14, 18]);
     let card = if best {
-        card.style(|_| container::Style { background: Some(Color { a: 0.1, ..Color::WHITE }.into()), border: border::rounded(24).width(1.5).color(ACCENT), ..container::Style::default() })
+        card.style(|_| container::Style { background: Some(paint::veil(0.1).into()), border: border::rounded(paint::card()).width(1.5).color(paint::accent()), ..container::Style::default() })
     } else {
         card
     };
@@ -569,9 +574,9 @@ fn tool<'a>(name: &str, color: Color, message: Message) -> Element<'a, Message> 
 pub fn mark(_: &iced::Theme, status: checkbox::Status) -> checkbox::Style {
     let on = matches!(status, checkbox::Status::Active { is_checked: true } | checkbox::Status::Hovered { is_checked: true } | checkbox::Status::Disabled { is_checked: true });
     checkbox::Style {
-        background: if on { ACCENT } else { Color::TRANSPARENT }.into(),
-        icon_color: ui::BG,
-        border: border::rounded(6).width(1.5).color(if on { ACCENT } else { MUTED }),
+        background: if on { paint::accent() } else { Color::TRANSPARENT }.into(),
+        icon_color: paint::bg(),
+        border: border::rounded(6).width(1.5).color(if on { paint::accent() } else { paint::muted() }),
         text_color: None,
     }
 }
@@ -609,11 +614,14 @@ fn main() -> iced::Result {
             let outside = Subscription::run(outside).map(Message::Show);
             // Скачивание идёт в службе, страница только спрашивает, как дела.
             let tick = time::every(Duration::from_secs(1)).map(|_| Message::Choosing(local::Message::Tick));
-            if app.local.is_some() { Subscription::batch([outside, tick]) } else { outside }
+            // Вид могли сменить, пока окно открыто.
+            let look = time::every(Duration::from_secs(2)).map(|_| Message::Look);
+            if app.local.is_some() { Subscription::batch([outside, look, tick]) } else { Subscription::batch([outside, look]) }
         })
         .title("Агенты")
         .theme(|_: &App| ui::theme())
-        .default_font(ui::REGULAR)
+        .default_font(paint::regular())
+        .scale_factor(|_| paint::scale())
         .window(window::Settings { size: Size::new(1280.0, 756.0), maximized: true, decorations: false, platform_specific: platform, ..window::Settings::default() });
     ui::FONTS.into_iter().fold(app, |app, font| app.font(font)).run()
 }

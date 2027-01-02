@@ -3,7 +3,8 @@
 use crate::{blocking, thin};
 use agos_shell::learn;
 use agos_shell::local::{self, Ask, BUILT_IN, NONE, Model, View, gb};
-use agos_shell::ui::{self, ACCENT, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, icon, label, press, small, title};
+use agos_shell::ui::{BIG, BODY, Look, SMALL, icon, label, press, small, title};
+use agos_shell::ui::paint;
 use iced::widget::{column, container, progress_bar, row, scrollable, text};
 use iced::{Alignment, Color, Element, Length, Padding, Task, border};
 
@@ -115,11 +116,11 @@ impl Local {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let back = press(icon("back", 20.0, TEXT), Look::Row { selected: false }, Some(Message::Back)).padding(12);
-        let head = row![back, text("Локальная модель").size(BIG).font(LIGHT).color(TEXT)].spacing(10).align_y(Alignment::Center);
+        let back = press(icon("back", 20.0, paint::text()), Look::Row { selected: false }, Some(Message::Back)).padding(12);
+        let head = row![back, text("Локальная модель").size(BIG).font(paint::light()).color(paint::text())].spacing(10).align_y(Alignment::Center);
         let mut page = column![head, small("Эта модель отвечает прямо на компьютере. Ей не нужен интернет, и ваши вопросы никуда не уходят.")].spacing(16);
         if let Some(why) = &self.trouble {
-            page = page.push(text(why).size(BODY).color(RED));
+            page = page.push(text(why).size(BODY).color(paint::red()));
         }
         let Some(now) = &self.now else { return page.padding(24).into() };
         page = page.push(self.summary(now));
@@ -149,10 +150,10 @@ impl Local {
             None => format!("Этому компьютеру лучше всего подходит встроенная {BUILT_IN}"),
         };
         let by = if now.running.gpu.is_empty() { "Считает процессор".into() } else { format!("Считает видеокарта {}", now.running.gpu) };
-        let mut card = column![text(words).size(BODY).font(ui::MEDIUM).color(TEXT), has, small(by)].spacing(6);
+        let mut card = column![text(words).size(BODY).font(paint::medium()).color(paint::text()), has, small(by)].spacing(6);
         if let Some(m) = best.filter(|m| m.id != now.choice && now.loading.is_none()) {
             let button = if now.ready.contains(&m.id) { "Включить".into() } else { format!("Скачать и включить, {}", gb(m.size_bytes)) };
-            card = card.push(container(press(text(button).size(BODY).font(ui::MEDIUM), Look::Accent, Some(Message::Do(Ask::Get { id: m.id.clone() })))).padding(Padding::ZERO.top(8)));
+            card = card.push(container(press(text(button).size(BODY).font(paint::medium()), Look::Accent, Some(Message::Do(Ask::Get { id: m.id.clone() })))).padding(Padding::ZERO.top(8)));
             if now.memory.contains(&m.id) && !now.ready.contains(&m.id) {
                 card = card.push(small(IN_MEMORY));
             }
@@ -162,7 +163,7 @@ impl Local {
 
     /// Чему модель выучилась у человека и как это вернуть назад.
     fn school<'a>(&self, s: &'a learn::View) -> Element<'a, Message> {
-        let mut head = row![container(column![text(learn::headline(s)).size(BODY).font(ui::MEDIUM).color(TEXT), small(learn::details(s))].spacing(4)).width(Length::Fill)].spacing(12).align_y(Alignment::Center);
+        let mut head = row![container(column![text(learn::headline(s)).size(BODY).font(paint::medium()).color(paint::text()), small(learn::details(s))].spacing(4)).width(Length::Fill)].spacing(12).align_y(Alignment::Center);
         if s.learned_at > 0 && !s.exam {
             head = head.push(button(if s.on { "Выключить" } else { "Включить" }, Some(Message::Learn(learn::Ask::On(!s.on)))));
         }
@@ -171,7 +172,7 @@ impl Local {
             card = card.push(small(line));
         }
         if !s.trouble.is_empty() {
-            card = card.push(text(&s.trouble).size(SMALL).color(RED));
+            card = card.push(text(&s.trouble).size(SMALL).color(paint::red()));
         }
         let mut buttons = row![].spacing(8);
         if s.exam {
@@ -195,7 +196,7 @@ impl Local {
         // Человек видит ровно то, на чём модель будет учиться, и убирает лишнее.
         if self.listed {
             for p in &s.pairs {
-                let words = column![text(&p.ask).size(BODY).color(TEXT), small(if p.check { format!("{}\nТолько для проверки", p.answer) } else { p.answer.clone() })].spacing(2);
+                let words = column![text(&p.ask).size(BODY).color(paint::text()), small(if p.check { format!("{}\nТолько для проверки", p.answer) } else { p.answer.clone() })].spacing(2);
                 card = card.push(row![container(words).width(Length::Fill), button("Убрать", Some(Message::Learn(learn::Ask::Skip(p.id))))].spacing(12).align_y(Alignment::Center));
             }
         }
@@ -205,26 +206,26 @@ impl Local {
 
     fn built_in<'a>(&self, now: &'a View) -> Element<'a, Message> {
         let on = now.choice.is_empty();
-        let words = column![text(BUILT_IN).size(BODY).font(ui::MEDIUM).color(TEXT), small("Есть в самой AgOS. Быстрая, для простых просьб")].spacing(2);
+        let words = column![text(BUILT_IN).size(BODY).font(paint::medium()).color(paint::text()), small("Есть в самой AgOS. Быстрая, для простых просьб")].spacing(2);
         let right: Element<_> = if on { state(now, "") } else { button("Включить", Some(Message::Do(Ask::Use { id: String::new() }))) };
         framed(row![container(words).width(Length::Fill), right].spacing(12).align_y(Alignment::Center).into(), on)
     }
 
     fn off<'a>(&self, now: &'a View) -> Element<'a, Message> {
         let on = now.choice == NONE;
-        let words = column![text("Без модели").size(BODY).font(ui::MEDIUM).color(TEXT), small("Свой ИИ не отвечает и не занимает память. Быстрые команды работают")].spacing(2);
+        let words = column![text("Без модели").size(BODY).font(paint::medium()).color(paint::text()), small("Свой ИИ не отвечает и не занимает память. Быстрые команды работают")].spacing(2);
         let right: Element<_> = if on { small("Выбрано").into() } else { button("Выключить", Some(Message::Do(Ask::Use { id: NONE.into() }))) };
         framed(row![container(words).width(Length::Fill), right].spacing(12).align_y(Alignment::Center).into(), on)
     }
 
     fn model<'a>(&self, now: &'a View, m: &'a Model) -> Element<'a, Message> {
         let (on, in_memory) = (now.choice == m.id, now.memory.contains(&m.id));
-        let words = column![text(&m.name).size(BODY).font(ui::MEDIUM).color(TEXT), small(format!("{}. Файл {}{}", m.about, gb(m.size_bytes), if in_memory { ", только в памяти до выключения" } else { "" })), small(room(now, m))].spacing(2);
+        let words = column![text(&m.name).size(BODY).font(paint::medium()).color(paint::text()), small(format!("{}. Файл {}{}", m.about, gb(m.size_bytes), if in_memory { ", только в памяти до выключения" } else { "" })), small(room(now, m))].spacing(2);
         let id = || m.id.clone();
         let loading = now.loading.as_ref().filter(|l| l.id == m.id);
         let (ready, fits) = (now.ready.contains(&m.id), now.computer.fits(m));
         if self.removing.as_deref() == Some(&m.id) {
-            let sure = text(format!("Удалить {} с компьютера?", m.name)).size(BODY).font(ui::MEDIUM);
+            let sure = text(format!("Удалить {} с компьютера?", m.name)).size(BODY).font(paint::medium());
             let yes = press(label("Удалить"), Look::Danger, Some(Message::Do(Ask::Remove { id: id() }))).padding([10, 16]);
             return framed(row![container(sure).width(Length::Fill), yes, button("Нет", Some(Message::Sure(None)))].spacing(8).align_y(Alignment::Center).into(), on);
         }
@@ -241,7 +242,7 @@ impl Local {
             right = right.push(button(if ready { "Включить" } else { "Скачать" }, now.loading.is_none().then(|| Message::Do(Ask::Get { id: id() }))));
         }
         if ready {
-            right = right.push(press(icon("trash", 18.0, MUTED), Look::Row { selected: false }, Some(Message::Sure(Some(id())))).padding([13, 8]));
+            right = right.push(press(icon("trash", 18.0, paint::muted()), Look::Row { selected: false }, Some(Message::Sure(Some(id())))).padding([13, 8]));
         }
         let mut card = column![row![container(words).width(Length::Fill), right].spacing(12).align_y(Alignment::Center)].spacing(10);
         if let Some(l) = loading {
@@ -265,7 +266,7 @@ fn bar<'a>(percent: f32) -> Element<'a, Message> {
     progress_bar(0.0..=100.0, percent)
         .girth(6)
         .length(Length::Fill)
-        .style(|_| progress_bar::Style { background: Color { a: 0.12, ..Color::WHITE }.into(), bar: ACCENT.into(), border: border::rounded(3) })
+        .style(|_| progress_bar::Style { background: paint::veil(0.12).into(), bar: paint::accent().into(), border: border::rounded(3) })
         .into()
 }
 
@@ -277,20 +278,20 @@ fn button<'a>(words: &'a str, m: Option<Message>) -> Element<'a, Message> {
 fn state<'a>(now: &View, id: &str) -> Element<'a, Message> {
     let r = &now.running;
     let (words, color) = match () {
-        () if r.choice != id || r.name.is_empty() => ("Загружается".into(), MUTED),
-        () if r.fell => ("Не запустилась, отвечает встроенная".into(), RED),
-        () if r.speed > 0.0 => (format!("Включена, {:.0} токенов в секунду", r.speed), ACCENT),
-        () if id.is_empty() => ("Включена".into(), ACCENT),
-        () => ("Загружается".into(), MUTED),
+        () if r.choice != id || r.name.is_empty() => ("Загружается".into(), paint::muted()),
+        () if r.fell => ("Не запустилась, отвечает встроенная".into(), paint::red()),
+        () if r.speed > 0.0 => (format!("Включена, {:.0} токенов в секунду", r.speed), paint::accent()),
+        () if id.is_empty() => ("Включена".into(), paint::accent()),
+        () => ("Загружается".into(), paint::muted()),
     };
     text(words).size(SMALL).color(color).into()
 }
 
 fn framed<'a>(inside: Element<'a, Message>, bright: bool) -> Element<'a, Message> {
-    let edge = if bright { Color { a: 0.5, ..ACCENT } } else { ui::EDGE };
+    let edge = if bright { Color { a: 0.5, ..paint::accent() } } else { paint::edge() };
     container(inside)
         .padding(16)
         .width(Length::Fill)
-        .style(move |_| container::Style { background: Some(Color { a: 0.05, ..Color::WHITE }.into()), border: border::rounded(14).width(1).color(edge), ..container::Style::default() })
+        .style(move |_| container::Style { background: Some(paint::veil(0.05).into()), border: border::rounded(paint::field()).width(1).color(edge), ..container::Style::default() })
         .into()
 }

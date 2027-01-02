@@ -15,4 +15,8 @@ fi
 # Тема приходит с системой и обновляется вместе с ней.
 rm -rf "$config/rustyfiles/themes/AgOS"
 cp -r "$share/theme" "$config/rustyfiles/themes/AgOS"
+# Выбранная тема: сначала её замены, остальные имена берут обычные значения.
+if [ -s "$config/agos/theme/files.sed" ]; then
+	sed -f "$config/agos/theme/files.sed" -f "$share/theme.sed" "$share/theme.in" | sed '/^#/d' > "$config/rustyfiles/themes/AgOS/theme.toml"
+fi
 exec /usr/libexec/agos/rustyfiles "$@"

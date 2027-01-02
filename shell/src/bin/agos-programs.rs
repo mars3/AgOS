@@ -4,7 +4,8 @@
 //! что и все программы человека (`/run/agos/mcp.sock`): вопрос появится на экране доверия.
 //! Ход установки пишет сам `agos-program`, окно можно закрыть.
 
-use agos_shell::ui::{self, ACCENT, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, icon, label, press, small, title};
+use agos_shell::ui::{self, BIG, BODY, Look, SMALL, icon, label, press, small, title};
+use agos_shell::ui::paint;
 use agos_shell::windows;
 use iced::widget::{column, container, operation, progress_bar, row, scrollable, text, text_input};
 use iced::{Alignment, Color, Element, Length, Padding, Size, Task, border, time, window};
@@ -189,7 +190,10 @@ impl App {
                 self.trouble = said.err();
                 return self.relist();
             }
-            Message::Tick => return blocking(|| Work::read(&std::fs::read_to_string(std::env::var("AGOS_STATE").unwrap_or_else(|_| STATE.into())).unwrap_or_default())).map(Message::Work),
+            Message::Tick => {
+                paint::refresh();
+                return blocking(|| Work::read(&std::fs::read_to_string(std::env::var("AGOS_STATE").unwrap_or_else(|_| STATE.into())).unwrap_or_default())).map(Message::Work);
+            }
             Message::Work(work) => {
                 let ended = self.work.running() && !work.running();
                 self.work = work;
@@ -215,12 +219,12 @@ impl App {
             .padding([12, 16])
             .size(BODY)
             .style(ui::input_style);
-        let mut page = column![text("Программы").size(BIG).font(LIGHT).color(TEXT), field].spacing(16);
+        let mut page = column![text("Программы").size(BIG).font(paint::light()).color(paint::text()), field].spacing(16);
         if let Some(card) = self.progress() {
             page = page.push(card);
         }
         if let Some(why) = &self.trouble {
-            page = page.push(text(why).size(BODY).color(RED));
+            page = page.push(text(why).size(BODY).color(paint::red()));
         }
         let mut lists = column![].spacing(16);
         match &self.found {
@@ -249,15 +253,15 @@ impl App {
         let words = match self.work.what.as_str() {
             "add" => format!("Ставлю {}", self.work.names),
             "del" => format!("Удаляю {}", self.work.names),
-            "failed" if self.asking.is_none() && self.trouble.is_none() => return Some(text(&self.work.words).size(BODY).color(RED).into()),
+            "failed" if self.asking.is_none() && self.trouble.is_none() => return Some(text(&self.work.words).size(BODY).color(paint::red()).into()),
             _ => return None,
         };
         let bar = progress_bar(0.0..=100.0, self.work.percent).girth(6).length(Length::Fill).style(|_| progress_bar::Style {
-            background: Color { a: 0.12, ..Color::WHITE }.into(),
-            bar: ACCENT.into(),
+            background: paint::veil(0.12).into(),
+            bar: paint::accent().into(),
             border: border::rounded(3),
         });
-        Some(framed(column![text(words).size(BODY).font(ui::MEDIUM).color(TEXT), bar, small("Окно можно закрыть, установка продолжится")].spacing(10).into()))
+        Some(framed(column![text(words).size(BODY).font(paint::medium()).color(paint::text()), bar, small("Окно можно закрыть, установка продолжится")].spacing(10).into()))
     }
 
     fn list<'a>(&'a self, all: impl IntoIterator<Item = &'a Program>) -> Element<'a, Message> {
@@ -265,17 +269,17 @@ impl App {
     }
 
     fn program<'a>(&'a self, p: &'a Program) -> Element<'a, Message> {
-        let mut name = row![text(&p.title).size(BODY).font(ui::MEDIUM).color(TEXT)].spacing(8).align_y(Alignment::Center);
+        let mut name = row![text(&p.title).size(BODY).font(paint::medium()).color(paint::text())].spacing(8).align_y(Alignment::Center);
         if p.title != p.name {
             name = name.push(small(&p.name));
         }
         let words = column![name, small(&p.about)].spacing(2);
         let busy = self.asking.is_some() || self.work.running();
-        let state = |s: &'a str| text(s).size(SMALL).color(MUTED).into();
+        let state = |s: &'a str| text(s).size(SMALL).color(paint::muted()).into();
         let right: Element<_> = match p.has {
-            _ if self.asking.as_deref() == Some(&p.name) => text("Ждёт вашего разрешения").size(SMALL).color(ACCENT).into(),
+            _ if self.asking.as_deref() == Some(&p.name) => text("Ждёт вашего разрешения").size(SMALL).color(paint::accent()).into(),
             Has::System => state("Есть в AgOS"),
-            Has::Mine => press(row![icon("trash", 18.0, MUTED), label("Удалить")].spacing(8), Look::Glass, (!busy).then(|| Message::Do("remove_program", p.name.clone()))).padding([10, 16]).into(),
+            Has::Mine => press(row![icon("trash", 18.0, paint::muted()), label("Удалить")].spacing(8), Look::Glass, (!busy).then(|| Message::Do("remove_program", p.name.clone()))).padding([10, 16]).into(),
             Has::No => press(label("Поставить"), Look::Glass, (!busy).then(|| Message::Do("install_program", p.name.clone()))).padding([10, 16]).into(),
         };
         framed(row![container(words).width(Length::Fill), right].spacing(12).align_y(Alignment::Center).into())
@@ -286,7 +290,7 @@ fn framed<'a>(inside: Element<'a, Message>) -> Element<'a, Message> {
     container(inside)
         .padding(16)
         .width(Length::Fill)
-        .style(|_| container::Style { background: Some(Color { a: 0.05, ..Color::WHITE }.into()), border: border::rounded(14).width(1).color(ui::EDGE), ..container::Style::default() })
+        .style(|_| container::Style { background: Some(paint::veil(0.05).into()), border: border::rounded(paint::field()).width(1).color(paint::edge()), ..container::Style::default() })
         .into()
 }
 
@@ -299,7 +303,8 @@ fn main() -> iced::Result {
         .subscription(|_: &App| time::every(Duration::from_millis(700)).map(|_| Message::Tick))
         .title("Программы")
         .theme(|_: &App| ui::theme())
-        .default_font(ui::REGULAR)
+        .default_font(paint::regular())
+        .scale_factor(|_| paint::scale())
         .window(window::Settings { size: Size::new(1280.0, 756.0), maximized: true, decorations: false, platform_specific: platform, ..window::Settings::default() });
     ui::FONTS.into_iter().fold(app, |app, font| app.font(font)).run()
 }

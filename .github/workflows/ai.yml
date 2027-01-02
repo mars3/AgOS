@@ -26,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: web, если менялся только поиск; router, если только ступень 2
+        description: web, если менялся только поиск; router, если только ступень 2; look, если только вид экрана
         default: ""
 
 permissions:

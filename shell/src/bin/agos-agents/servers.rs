@@ -2,7 +2,8 @@
 
 use crate::talk::cloud::{Ask, MAX_NAME, MAX_SERVERS, Reply, Server};
 use crate::{manage, thin};
-use agos_shell::ui::{self, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, card, icon, label, press, small};
+use agos_shell::ui::{self, BIG, BODY, Look, SMALL, card, icon, label, press, small};
+use agos_shell::ui::paint;
 use iced::widget::{Space, column, container, operation, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
@@ -98,21 +99,21 @@ impl Servers {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let back = press(icon("back", 20.0, TEXT), Look::Row { selected: false }, Some(Message::Back)).padding(12);
-        let head = row![back, text("Серверы MCP").size(BIG).font(LIGHT).color(TEXT)].spacing(10).align_y(Alignment::Center);
+        let back = press(icon("back", 20.0, paint::text()), Look::Row { selected: false }, Some(Message::Back)).padding(12);
+        let head = row![back, text("Серверы MCP").size(BIG).font(paint::light()).color(paint::text())].spacing(10).align_y(Alignment::Center);
         let note = small("Сервер даёт агентам новые инструменты: поиск, задачи, документы. Каждое обращение вы увидите целиком и разрешите сами. Имена и описания инструментов уходят агенту вместе с вопросом, если вы спрашиваете его одного.");
         let mut page = column![head, note].spacing(18);
         for s in &self.all {
             page = page.push(self.server(s));
         }
         if let Some(why) = &self.error {
-            page = page.push(text(why).size(BODY).color(RED));
+            page = page.push(text(why).size(BODY).color(paint::red()));
         }
         if self.busy {
             page = page.push(small("Спрашиваю службу, это несколько секунд…"));
         }
         if self.all.len() < MAX_SERVERS {
-            let field = |hint, value| text_input(hint, value).padding([14, 16]).size(BODY).font(ui::REGULAR).style(ui::input_style);
+            let field = |hint, value| text_input(hint, value).padding([14, 16]).size(BODY).font(paint::regular()).style(ui::input_style);
             let form = column![
                 field("https://mcp.example.com/mcp", &self.url).id(FIRST).on_input(Message::Url).on_submit(Message::Add),
                 field("Имя, по желанию", &self.name).on_input(Message::Name).on_submit(Message::Add),
@@ -128,16 +129,16 @@ impl Servers {
 
     fn server<'a>(&'a self, s: &'a Server) -> Element<'a, Message> {
         let words = column![
-            text(&s.name).size(BODY).font(ui::BOLD).color(TEXT),
-            text(&s.url).size(SMALL).color(MUTED).wrapping(text::Wrapping::None),
-            text(format!("{}: {}", count(s.tools.len()), s.tools.join(", "))).size(SMALL).color(MUTED).wrapping(text::Wrapping::None),
+            text(&s.name).size(BODY).font(paint::bold()).color(paint::text()),
+            text(&s.url).size(SMALL).color(paint::muted()).wrapping(text::Wrapping::None),
+            text(format!("{}: {}", count(s.tools.len()), s.tools.join(", "))).size(SMALL).color(paint::muted()).wrapping(text::Wrapping::None),
         ];
         let mut line = row![container(words.spacing(4)).width(Length::Fill).clip(true), Space::new().width(8)].align_y(Alignment::Center).spacing(8);
         if self.removing.as_ref() == Some(&s.id) {
             line = line.push(press(label("Отключить"), Look::Danger, Some(Message::Remove(s.id.clone()))).padding([10, 16]));
             line = line.push(press(label("Нет"), Look::Glass, Some(Message::AskRemove(None))).padding([10, 16]));
         } else {
-            line = line.push(press(icon("trash", 18.0, MUTED), Look::Row { selected: false }, Some(Message::AskRemove(Some(s.id.clone())))).padding(13));
+            line = line.push(press(icon("trash", 18.0, paint::muted()), Look::Row { selected: false }, Some(Message::AskRemove(Some(s.id.clone())))).padding(13));
         }
         card(line).padding([14, 18]).into()
     }

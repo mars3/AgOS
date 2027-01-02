@@ -1,6 +1,8 @@
 /* Окно браузера в стиле AgOS. Числа и цвета: /usr/share/agos/style/agos.css */
 @import url("file:///usr/share/agos/style/agos.css");
 @import url("tokens.css");
+/* Выбранная тема (ADR 0065), её подкладывает agos-browser. Нет файла: вид обычный. */
+@import url("file:///run/agos/look.css");
 
 :root {
   --toolbox-background-color: var(--agos-bar) !important;

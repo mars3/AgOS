@@ -3,7 +3,8 @@
 use crate::talk::cloud::{Agent, Ask, MAX_NAME, Reply};
 use crate::talk::vendors::{self, VENDORS};
 use crate::{manage, thin};
-use agos_shell::ui::{self, ACCENT, BIG, BODY, LIGHT, Look, MUTED, RED, SMALL, TEXT, icon, label, press, small, title};
+use agos_shell::ui::{self, BIG, BODY, Look, SMALL, icon, label, press, small, title};
+use agos_shell::ui::paint;
 use agos_shell::code::{self, Account, KINDS, Kind};
 use iced::widget::{Space, column, container, operation, row, scrollable, text, text_input};
 use iced::{Alignment, Color, Element, Length, Task, border};
@@ -105,7 +106,7 @@ fn usual(link: &str, models: &[String]) -> Option<String> {
 }
 
 fn field<'a>(hint: &'a str, value: &'a str) -> text_input::TextInput<'a, Message> {
-    text_input(hint, value).padding([14, 16]).size(BODY).font(ui::REGULAR).style(ui::input_style)
+    text_input(hint, value).padding([14, 16]).size(BODY).font(paint::regular()).style(ui::input_style)
 }
 
 impl Connect {
@@ -199,11 +200,11 @@ impl Connect {
             Step::Key(None) => ("Другой сервис".into(), self.key(None)),
             Step::Model { link, models, picked } => (format!("Модель {}", service(link)), self.models(link, models, picked.as_deref())),
         };
-        let back = press(icon("back", 20.0, TEXT), Look::Row { selected: false }, Some(Message::Back)).padding(12);
-        let head = row![back, text(name).size(BIG).font(LIGHT).color(TEXT)].spacing(10).align_y(Alignment::Center);
+        let back = press(icon("back", 20.0, paint::text()), Look::Row { selected: false }, Some(Message::Back)).padding(12);
+        let head = row![back, text(name).size(BIG).font(paint::light()).color(paint::text())].spacing(10).align_y(Alignment::Center);
         let mut page = column![head].spacing(20);
         if let Some(why) = &self.error {
-            page = page.push(text(why).size(BODY).color(RED));
+            page = page.push(text(why).size(BODY).color(paint::red()));
         }
         if self.busy {
             page = page.push(small("Спрашиваю сервис, это несколько секунд…"));
@@ -213,7 +214,7 @@ impl Connect {
 
     fn vendors<'a>(&'a self, agents: &'a [Agent]) -> Element<'a, Message> {
         let tile = |name: &'a str, note: &'a str, message| {
-            let words = column![text(name).size(BODY).font(ui::BOLD).color(TEXT), text(note).size(SMALL).color(MUTED)].spacing(4);
+            let words = column![text(name).size(BODY).font(paint::bold()).color(paint::text()), text(note).size(SMALL).color(paint::muted())].spacing(4);
             press(words, Look::Tile, Some(message)).width(Length::Fill)
         };
         let has = |link: &str| agents.iter().any(|a| a.link() == link);
@@ -245,7 +246,7 @@ impl Connect {
         let mut form = column![].spacing(14);
         match vendor.and_then(vendors::find) {
             Some(v) => {
-                let open = row![icon("browser", 20.0, TEXT), label("Открыть страницу с ключом")].spacing(10).align_y(Alignment::Center);
+                let open = row![icon("browser", 20.0, paint::text()), label("Открыть страницу с ключом")].spacing(10).align_y(Alignment::Center);
                 form = form.push(small("1. Создайте ключ на сайте сервиса и скопируйте его.")).push(press(open, Look::Glass, Some(Message::Keys(v.keys)))).push(small("2. Вставьте ключ сюда."));
             }
             None => {
@@ -297,11 +298,11 @@ fn program<'a>(kind: &'static Kind, have: Option<&Account>) -> Element<'a, Messa
         Some(a) => row![button("Открыть", Look::Accent, Message::Open(a.clone())), button("Ещё аккаунт", Look::Glass, Message::Account(kind))],
         None => row![button(if code::installed(kind) { "Войти" } else { "Установить и войти" }, Look::Accent, Message::Account(kind))],
     };
-    let words = column![text(kind.name).size(BIG).font(LIGHT).color(TEXT), small(format!("Для подписки {}", kind.plans))].spacing(4);
+    let words = column![text(kind.name).size(BIG).font(paint::light()).color(paint::text()), small(format!("Для подписки {}", kind.plans))].spacing(4);
     container(column![words, buttons.spacing(8)].spacing(16))
         .padding(18)
         .width(Length::Fill)
-        .style(|_| container::Style { background: Some(Color { a: 0.05, ..Color::WHITE }.into()), border: border::rounded(14).width(1).color(Color { a: 0.5, ..ACCENT }), ..container::Style::default() })
+        .style(|_| container::Style { background: Some(paint::veil(0.05).into()), border: border::rounded(paint::field()).width(1).color(Color { a: 0.5, ..paint::accent() }), ..container::Style::default() })
         .into()
 }
 

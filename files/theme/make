@@ -8,7 +8,9 @@ rm -rf "$out"
 mkdir -p "$out"
 sed -n 's/^ *--agos-\([a-z-]*\): *"\{0,1\}\([^";]*\)"\{0,1\};.*/s|@\1@|\2|g/p' "$style/agos.css" > "$out/.sed"
 sed -f "$out/.sed" "$here/theme.toml" | sed '/^#/d' > "$out/theme.toml"
-rm "$out/.sed"
+# Заготовка и обычные замены остаются рядом: по ним agos-files перекрашивает тему (ADR 0065).
+cp "$here/theme.toml" "$out.in"
+mv "$out/.sed" "$out.sed"
 if grep -n '@' "$out/theme.toml"; then
 	echo "в agos.css нет этих переменных" >&2
 	exit 1

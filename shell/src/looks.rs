@@ -228,6 +228,25 @@ fn windows(look: &Value) {
     }
 }
 
+/// Тот же вид для окон, которые рисует не QML: браузер и «Файлы» читают эти файлы при открытии.
+fn for_programs(look: &Value) {
+    let dir = folder().join("theme");
+    for (name, body) in [("browser.css", look::browser_css(look)), ("browser-pages.css", look::pages_css(look)), ("files.sed", look::files_sed(look))] {
+        let path = dir.join(name);
+        if std::fs::read_to_string(&path).unwrap_or_default() == body {
+            continue;
+        }
+        let done = if body.is_empty() {
+            std::fs::remove_file(&path)
+        } else {
+            std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, body))
+        };
+        if let Err(e) = done {
+            eprintln!("{}: {e}", path.display());
+        }
+    }
+}
+
 /// Отдаёт вид в QML. Уходит только изменившееся, поэтому звать можно часто.
 pub fn publish() {
     let look = current();
@@ -237,6 +256,7 @@ pub fn publish() {
     let widgets: Vec<Value> = look::widgets(&look).iter().map(|w| shown(w, now, shift, &all)).collect();
     let colors = look["colors"].as_object().cloned().unwrap_or_default();
     windows(&look);
+    for_programs(&look);
     link::show(
         "look",
         json!({

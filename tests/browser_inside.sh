@@ -152,6 +152,27 @@ shot c-again 10
 check "второй запуск сразу после закрытия" sh -c 'pkill -o firefox-esr; sleep 0.2; '"$b $site/soon"' > /dev/null 2>&1 & sleep 12; grep -q "GET /soon " /tmp/http.log'
 $b $site/; sleep 4
 check "выбор для сайта пережил перезапуск" is ffffff
+# Выбранная тема (ADR 0065): окно и собственные страницы. Обычные цвета сначала, чтобы было с чем сравнить.
+# Доля точек экрана ровно такого цвета больше $2 процентов.
+covers() { grim -t ppm - | python3 -c 'import sys
+d = sys.stdin.buffer.read().split(b"\n", 3)[3]
+c = bytes.fromhex(sys.argv[1])
+n = sum(d[i:i + 3] == c for i in range(0, len(d), 3)) * 100 / (len(d) // 3)
+print(f"цвет {sys.argv[1]}: {n:.1f}% экрана")
+sys.exit(n <= float(sys.argv[2]))' "$1" "$2"; }
+pkill -o firefox-esr; sleep 3
+$b about:preferences >> /tmp/browser.log 2>&1 &
+sleep 10; shot o-usual
+check "без темы полоса обычная" covers 0e0f15 1
+pkill -o firefox-esr; sleep 3
+mkdir -p "$HOME/.config/agos/theme"
+cp /repo/tests/data/look-ocean.css "$HOME/.config/agos/theme/browser.css"
+{ echo '@-moz-document url-prefix("about:"), url-prefix("chrome:") {'; cat /repo/tests/data/look-ocean.css; echo '}'; } > "$HOME/.config/agos/theme/browser-pages.css"
+$b about:preferences >> /tmp/browser.log 2>&1 &
+sleep 10; shot p-ocean
+check "полоса браузера взяла тему" covers 0f1b25 1
+check "страницы браузера взяли тему" covers 06121c 20
+rm -r "$HOME/.config/agos/theme"
 echo "проверка дошла до конца"
 grep -v '^\[' /tmp/browser.log | grep -v 'channel error' | cut -c1-400 | head -60
 labwc --exit
@@ -197,7 +218,7 @@ S
 chmod +x /tmp/drive /tmp/drive-old /tmp/drive-weak; chmod 777 /out /out/shots
 su agos -s /bin/sh -c 'timeout 40 sh /tmp/session old' || true
 cp /tmp/new.ja $omni; cp /tmp/new.build /usr/share/agos/browser/build
-su agos -s /bin/sh -c 'timeout 360 sh /tmp/session new' || true
+su agos -s /bin/sh -c 'timeout 440 sh /tmp/session new' || true
 # Старый компьютер (ADR 0045).
 printf 'effects=less\ngpu=nvidia-old\n' > /run/agos/tier
 su agos -s /bin/sh -c 'timeout 150 sh /tmp/session weak' || true

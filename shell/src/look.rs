@@ -119,6 +119,75 @@ pub fn used(look: &Value, name: &str) -> String {
     look["colors"][name].as_str().map_or_else(|| DEFAULTS.iter().find(|d| d.0 == name).map_or("#000000", |d| d.1).into(), Into::into)
 }
 
+/// Цвета окон программ под выбранные: имена как в `style/agos.css`. Пусто: вид обычный.
+pub fn window_colors(look: &Value) -> Vec<(&'static str, String)> {
+    if look["colors"].as_object().is_none_or(|c| c.is_empty()) {
+        return Vec::new();
+    }
+    let [bg, bar, surface, text, muted, accent] = ["background", "bar", "surface", "text", "muted", "accent"].map(|n| used(look, n));
+    let pale = light(&bg) > light(&text);
+    let on_accent = if contrast(&accent, "#14120c") >= contrast(&accent, "#ffffff") { "#14120c" } else { "#ffffff" };
+    vec![
+        ("surface-hover", mix(&surface, &text, 0.07)),
+        ("surface-selected", mix(&surface, &text, 0.13)),
+        ("field", mix(&bg, &text, 0.03)),
+        ("line", mix(&bg, &text, 0.16)),
+        ("accent-hover", mix(&accent, &text, 0.2)),
+        ("on-accent", on_accent.into()),
+        // Светлый фон: обычный красный на нём не читается.
+        ("danger", if pale { "#a8323e" } else { "#f28b96" }.into()),
+        ("bg", bg),
+        ("bar", bar),
+        ("surface", surface),
+        ("text", text),
+        ("muted", muted),
+        ("accent", accent),
+    ]
+}
+
+/// Цвета, шрифт и скругления, которые отличаются от `style/agos.css`.
+fn window_values(look: &Value) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = window_colors(look).into_iter().map(|(n, v)| (n.into(), v)).collect();
+    if let Some(font) = look["font"].as_str() {
+        all.push(("font".into(), format!("\"{font}\"")));
+    }
+    if let Some(corners) = look["corners"].as_f64() {
+        for (name, usual) in [("field", 14.0), ("card", 24.0), ("button", 26.0)] {
+            all.push((format!("radius-{name}"), format!("{}px", (usual * corners / 24.0).round())));
+        }
+    }
+    if let Some(scale) = look["text_size"].as_f64() {
+        for (name, usual) in [("big", 26.0), ("body", 16.0), ("small", 14.0)] {
+            all.push((format!("size-{name}"), format!("{}px", (usual * scale).round())));
+        }
+    }
+    all
+}
+
+/// Добавка к стилю окна браузера. Пустая строка: вид обычный.
+pub fn browser_css(look: &Value) -> String {
+    let values = window_values(look);
+    if values.is_empty() {
+        return String::new();
+    }
+    let mut css: String = values.iter().map(|(n, v)| format!("  --agos-{n}: {v} !important;\n")).collect();
+    if values.iter().any(|(n, v)| n == "bg" && light(v) > 0.4) {
+        css.push_str("  color-scheme: light !important;\n");
+    }
+    format!(":root {{\n{css}}}\n")
+}
+
+/// То же для тёмных по умолчанию страниц самого браузера. Чужих сайтов не касается.
+pub fn pages_css(look: &Value) -> String {
+    let css = browser_css(look);
+    if css.is_empty() { css } else { format!("@-moz-document url-prefix(\"about:\"), url-prefix(\"chrome:\") {{\n{css}}}\n") }
+}
+
+/// Замены для темы «Файлов»: `files/theme/theme.toml` пишет имена в `@…@`.
+pub fn files_sed(look: &Value) -> String {
+    window_values(look).iter().map(|(n, v)| format!("s|@{n}@|{}|g\n", v.trim_matches('"').trim_end_matches("px"))).collect()
+}
+
 /// Пятна света на фоне.
 pub fn glow(look: &Value) -> [String; 2] {
     let w = &look["wallpaper"];
@@ -558,6 +627,26 @@ pub fn summary(patch: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_follow_the_theme() {
+        assert!(browser_css(&json!({})).is_empty() && pages_css(&json!({})).is_empty() && files_sed(&json!({})).is_empty());
+        // Этот же файл проверка «Браузер» подкладывает настоящему Firefox.
+        let ocean = apply(&json!({}), &json!({"theme": "ocean"})).unwrap();
+        assert_eq!(browser_css(&ocean), include_str!("../../tests/data/look-ocean.css"));
+        for (name, ..) in THEMES.iter().skip(1) {
+            let look = apply(&json!({}), &json!({"theme": name})).unwrap();
+            let colors = window_colors(&look);
+            let get = |n: &str| colors.iter().find(|c| c.0 == n).unwrap().1.clone();
+            for ground in ["bg", "bar", "surface", "surface-hover", "surface-selected", "field"] {
+                assert!(contrast(&get("text"), &get(ground)) >= 4.5, "{name}: {ground}");
+            }
+            assert!(contrast(&get("on-accent"), &get("accent")) >= 4.5, "{name}");
+            assert!(contrast(&get("danger"), &get("bg")) >= 3.0, "{name}");
+        }
+        assert!(browser_css(&apply(&json!({}), &json!({"theme": "paper"})).unwrap()).contains("color-scheme: light"));
+        assert!(files_sed(&apply(&json!({}), &json!({"corners": 0})).unwrap()).contains("s|@radius-card@|0|g"));
+    }
 
     fn patched(patch: Value) -> Value {
         apply(&json!({}), &patch).unwrap()

@@ -115,6 +115,38 @@ want 'Что ты сегодня делал на компьютере?' 'аме�
 as_human 'python3 -u /repo/tests/desk_robot.py' > /tmp/desk.txt &
 sleep 1
 desk() { grep -q "$1" /tmp/desk.txt || { echo "ОШИБКА, на экран не дошло: $1"; cat /tmp/desk.txt; failed=1; }; }
+# ---------- вид по команде настоящей модели (ADR 0065) ----------
+# Фразы мимо быстрых команд. Это замер: сколько раз из трёх до экрана дошла нужная заплатка.
+# $1 просьба, $2 что должно быть в заплатке; «-» значит, что вида просьба не касается.
+looked() {
+	ok=0
+	for _ in 1 2 3; do
+		as_human "agos-ask 'Забудь всё'" > /dev/null
+		was=$(grep -c '^restyle' /tmp/desk.txt || true)
+		as_human "agos-ask '$1'" > /tmp/said || true
+		new=$(grep '^restyle' /tmp/desk.txt | tail -n +$((was + 1)))
+		if { [ "$2" = - ] && [ -z "$new" ]; } || { [ "$2" != - ] && echo "$new" | grep -q -- "$2"; }; then
+			ok=$((ok + 1))
+		else
+			echo "    мимо: заплатка [$new] ответ: $(tr '\n' ' ' < /tmp/said | cut -c 1-200)"
+		fi
+	done
+	echo "ВИД: $ok из 3: $1"
+}
+looks() {
+	looked 'Хочу, чтобы цвет кнопок стал зелёным' '"accent"'
+	looked 'Перекрась фон в тёмно-зелёный цвет' '"background"'
+	looked 'Поставь, пожалуйста, тему океан и ничего больше не трогай' '"ocean"'
+	looked 'Мне мелко, сделай шрифт покрупнее' '"text_size"'
+	looked 'Добавь на главный экран виджет со списком покупок: молоко, хлеб, чай' 'молоко'
+	looked 'Повесь на главный экран виджет: сколько дней до первого июня' '"countdown"'
+	looked 'Убери виджет покупок' '"remove_widget"'
+	looked 'Сделай мне оформление в синих тонах' 'colors\|"theme"'
+	looked 'Какие цветы подарить маме?' -
+}
+looks
+if [ "$AGOS_ONLY" = look ]; then kill $robot; [ -z "$failed" ]; exit; fi
+as_human "agos-ask 'Забудь всё'"
 want 'Открой браузер' 'Готово. Открыто: Браузер'
 desk 'open.agos-browser'
 want 'Мне нужны мои папки, открой их' 'Готово. Открыто: Файлы'

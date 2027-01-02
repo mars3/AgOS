@@ -399,6 +399,23 @@ def main():
     check("обычный вид вернулся", restyle({"reset": True}) and open(look).read().strip() == "{}")
     shot("23-look-reset")
 
+    # Та же тема в окнах программ (ADR 0065): «Агенты», «Программы» и файлы для браузера и «Файлов».
+    theme = "/home/agos/.config/agos/theme"
+    check("у обычного вида добавок нет", not os.path.exists(f"{theme}/browser.css"))
+    check("светлая тема принята для окон", restyle({"theme": "paper"}))
+    check("браузер и «Файлы» получили цвета", "--agos-bg: #f" in open(f"{theme}/browser.css").read() and "s|@bg@|#f" in open(f"{theme}/files.sed").read())
+    for name, picture in (("agos-agents", "24-agents-paper"), ("agos-programs", "25-programs-paper")):
+        program(f"{name} > /tmp/{name}.log 2>&1 &")
+        time.sleep(6)
+        shot(picture)
+        if name == "agos-programs":
+            # Тема меняется, пока окно открыто.
+            restyle({"theme": "ocean"})
+            shot("26-programs-ocean")
+        sh(f"pkill -x {name}")
+        time.sleep(1)
+    check("обычный вид убирает добавки", restyle({"reset": True}) and not os.path.exists(f"{theme}/browser.css"))
+
     # Блокировка (ADR 0051). В образе пароль человеку задаёт image/init.
     sh("echo agos:parol | chpasswd")
     press("super+l")
