@@ -9,7 +9,7 @@ Card {
     Behavior on share { NumberAnimation { duration: Style.slide * 2; easing.type: Easing.OutCubic } }
     spacing: 14
 
-    Words { Layout.alignment: Qt.AlignHCenter; text: card.ring.id || ""; font.weight: Font.DemiBold }
+    Words { Layout.alignment: Qt.AlignHCenter; text: Core.t(card.ring.id || ""); font.weight: Font.DemiBold }
     Item {
         Layout.alignment: Qt.AlignHCenter
         implicitWidth: 116
