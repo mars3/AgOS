@@ -344,7 +344,19 @@ pub fn widgets(look: &Value) -> &[Value] {
 fn find_widget(look: &Value, said: &str) -> Option<usize> {
     let said = said.trim().to_lowercase().replace('ё', "е");
     let same = |v: &Value| v.as_str().is_some_and(|s| s.to_lowercase().replace('ё', "е") == said);
-    widgets(look).iter().position(|w| same(&w["id"])).or_else(|| widgets(look).iter().position(|w| same(&w["title"])))
+    let exact = widgets(look).iter().position(|w| same(&w["id"])).or_else(|| widgets(look).iter().position(|w| same(&w["title"])));
+    exact.or_else(|| {
+        // «Убери виджет покупок» это «Покупки»: сравниваются начала слов, и подходить должен один.
+        let stems = |s: &str| -> Vec<String> {
+            s.to_lowercase().replace('ё', "е").split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 4 && !["виджет", "виджета", "список", "списка", "списком"].contains(w)).map(|w| w.chars().take(5).collect()).collect()
+        };
+        let wanted = stems(&said);
+        let mut found = widgets(look).iter().enumerate().filter(|(_, w)| {
+            let title = stems(w["title"].as_str().unwrap_or(""));
+            !wanted.is_empty() && wanted.iter().all(|s| title.iter().any(|t| t == s))
+        });
+        found.next().filter(|_| found.next().is_none()).map(|(i, _)| i)
+    })
 }
 
 /// Блоки по колонкам: как задано, иначе как обычно. Виджеты без места встают в конец своей колонки.
@@ -627,6 +639,15 @@ pub fn summary(patch: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_widget_is_found_by_the_word_a_person_says() {
+        let look = patched(json!({"widget": [{"kind": "note", "title": "Список покупок", "text": "молоко"}, {"kind": "note", "title": "До отпуска", "text": "скоро"}]}));
+        for said in ["покупок", "Покупки", "виджет покупок"] {
+            assert_eq!(find_widget(&look, said), Some(0), "{said}");
+        }
+        assert_eq!((find_widget(&look, "отпуск"), find_widget(&look, "погода"), find_widget(&look, "список")), (Some(1), None, None));
+    }
 
     #[test]
     fn windows_follow_the_theme() {

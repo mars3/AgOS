@@ -173,6 +173,7 @@ sleep 10; shot p-ocean
 check "полоса браузера взяла тему" covers 0f1b25 1
 check "страницы браузера взяли тему" covers 06121c 20
 rm -r "$HOME/.config/agos/theme"
+pkill -o firefox-esr; sleep 3
 echo "проверка дошла до конца"
 grep -v '^\[' /tmp/browser.log | grep -v 'channel error' | cut -c1-400 | head -60
 labwc --exit
@@ -190,6 +191,7 @@ wtype -s 100000 -k Shift_L &
 $b > /tmp/weak-browser.log 2>&1 &
 sleep 12
 timeout 20 $b "$site/motion.html#weak"; sleep 4
+grep -o "GET /motion-[^ ]*" /tmp/http.log
 check "слабому компьютеру движение выключено" grep -q 'GET /motion-weak-true-1 ' /tmp/http.log
 main=$(pgrep -o firefox-esr)
 check "и видеокарта не дана" [ -z "$(ls -d "/proc/$main/root/dev/dri" "/proc/$main/root/dev/nvidiactl" 2>/dev/null)" ]
