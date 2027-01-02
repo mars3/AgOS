@@ -220,7 +220,10 @@ mkdir -p "$HOME/.config/agos/theme"
 cp /repo/tests/data/look-ocean.css "$HOME/.config/agos/theme/browser.css"
 { echo '@-moz-document url-prefix("about:"), url-prefix("chrome:") {'; cat /repo/tests/data/look-ocean.css; echo '}'; } > "$HOME/.config/agos/theme/browser-pages.css"
 $b about:preferences >> /tmp/browser.log 2>&1 &
-sleep 10; shot p-ocean
+# Повторный запуск после закрытия бывает долгим: ждём окно, а не считаем секунды.
+for _ in $(seq 30); do sleep 3; covers 0f1b25 1 > /dev/null && break; done
+shot p-ocean
+tail -n 15 "$HOME/.local/state/agos/browser.log"; pgrep -a firefox-esr | head -3 | cut -c 1-200
 check "полоса браузера взяла тему" covers 0f1b25 1
 check "страницы браузера взяли тему" covers 06121c 20
 rm -r "$HOME/.config/agos/theme"
@@ -237,7 +240,7 @@ printf 'effects=less\ngpu=nvidia-old\n' > /run/agos/tier
 su agos -s /bin/sh -c 'timeout 150 sh /tmp/session weak' || true
 unlink /run/agos/tier
 # Последней, чтобы не менять профиль остальным проверкам.
-su agos -s /bin/sh -c 'timeout 120 sh /tmp/session theme' || true
+su agos -s /bin/sh -c 'timeout 200 sh /tmp/session theme' || true
 cat /out/drive.log /out/weak.log /out/theme.log; tail -5 /tmp/labwc.log
 grep -q "проверка слабого компьютера дошла до конца" /out/weak.log
 grep -q "проверка дошла до конца" /out/drive.log
