@@ -747,3 +747,22 @@ fn request_without_a_question_says_nothing_more() {
     asked.recv().unwrap();
     assert!(asked.recv_timeout(Duration::from_millis(500)).is_err());
 }
+
+/// Отчёт с ноутбука: «выполнено», а файла нет (ADR 0069).
+#[test]
+fn a_false_done_is_named_by_the_system() {
+    let ask = "ask\nПрочитай задание.md и ответь в ответ-2.md: выполни uname -r и запиши вывод";
+    // Модель читает задание и пишет «выполнено», ничего не записав и не запустив.
+    let b = script("false-done", vec![calls(&[("read_file", r#"{"path":"задание.md"}"#)]), words("Выполнено.")]);
+    let asked = doer(&b, |a| match a["tool"].as_str().unwrap() {
+        "disk.find" => done("Файлов с таким названием нет"),
+        _ => done("выполни uname -r"),
+    });
+    let text = b.call(ask).1;
+    assert!(text.contains("Выполнено.") && text.contains("Проверка AgOS:"), "{text}");
+    assert!(text.contains("не создано") && text.contains("команда не запускалась") && text.contains("«ответ-2.md» на диске нет"), "{text}");
+    assert!(names(&sent(&b)).contains(&"run_command".to_string()), "команду есть чем выполнить");
+    drop(asked);
+    // Такое дело примером для обучения не становится.
+    assert!(!fs::read_to_string(b.dir.join("talks.jsonl")).unwrap_or_default().contains("Выполнено"));
+}

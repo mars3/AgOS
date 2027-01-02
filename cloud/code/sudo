@@ -1,0 +1,9 @@
+#!/bin/sh
+# `sudo` у Claude Code и Codex в AgOS (ADR 0066): команду выполняет служба прав и пишет в журнал.
+# Один аргумент это строка для sh, несколько остаются отдельными словами.
+while case "${1-}" in -n | -E | -H | --) true ;; *) false ;; esac; do shift; done
+[ $# -gt 0 ] || { echo "sudo: нужна команда" >&2; exit 2; }
+[ $# -gt 1 ] || exec /usr/bin/agos sudo "$1"
+line=
+for word; do line="$line '$(printf %s "$word" | sed "s/'/'\\\\''/g")'"; done
+exec /usr/bin/agos sudo "$line"

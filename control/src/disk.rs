@@ -16,6 +16,8 @@ type Res<T> = Result<T, String>;
 
 const MAX_READ: usize = 12_000;
 const MAX_LIST: usize = 100;
+/// Ответ `disk.find`, когда ничего нет. По нему `agos-agent` проверяет «готово».
+pub const NONE: &str = "Файлов с таким названием нет";
 const MAX_FOUND: usize = 30;
 /// Столько имён смотрим при поиске: на медленной флешке это несколько секунд.
 const MAX_SEEN: usize = 100_000;
@@ -342,7 +344,7 @@ impl Disk {
         }
         found.sort_by(|a, b| b.cmp(a));
         if found.is_empty() {
-            return "Файлов с таким названием нет".into();
+            return NONE.into();
         }
         let more = if found.len() > MAX_FOUND { format!("\n… и ещё {}", found.len() - MAX_FOUND) } else { String::new() };
         found.iter().take(MAX_FOUND).map(|f| self.show(&f.1)).collect::<Vec<_>>().join("\n") + &more

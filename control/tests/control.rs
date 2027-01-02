@@ -384,14 +384,12 @@ fn own_agent_reaches_everything_with_one_yes_for_a_task() {
     let Reply::Done { said, undoable: true } = b.agent(of(1, "disk.write", "дела.txt", "секрет")).join().unwrap() else { panic!() };
     assert_eq!(said, "Создан файл ~/ИИ/дела.txt");
     assert!(matches!(b.agent(of(1, "disk.read", "дела.txt", "")).join().unwrap(), Reply::Done { said, .. } if said.contains("секрет")));
-    let first = b.agent(of(1, "system.run", "", "echo ядро"));
+    let first = b.agent(of(1, "program.install", "mpv", ""));
     let card = h.card();
-    assert_eq!((card.text.as_str(), card.reversible), ("echo ядро", false));
     assert!(card.details.contains("остальные системные шаги этой просьбы"));
     // Пока человек думает и пока дело идёт, ничего лишнего не случилось.
     h.say(card.id, true);
-    assert!(matches!(first.join().unwrap(), Reply::Done { said, .. } if said == "ядро\n"));
-    assert!(matches!(b.agent(of(1, "program.install", "mpv", "")).join().unwrap(), Reply::Done { said, .. } if said == "add mpv"));
+    assert!(matches!(first.join().unwrap(), Reply::Done { said, .. } if said == "add mpv"));
     assert!(matches!(b.agent(of(1, "disk.trash", "дела.txt", "")).join().unwrap(), Reply::Done { undoable: true, .. }));
     assert!(!home.join("ИИ/дела.txt").exists());
     // Отменить корзину: тот же путь, что у всех дел.
@@ -401,13 +399,21 @@ fn own_agent_reaches_everything_with_one_yes_for_a_task() {
     assert!(matches!(undo.join().unwrap(), Reply::Done { .. }));
     assert!(home.join("ИИ/дела.txt").exists());
     // Следующая просьба спрашивает заново, и «нет» ничего не меняет.
-    let next = b.agent(of(2, "system.run", "", "touch x"));
+    // Команда от root спрашивает один раз после запуска, дальше идёт сразу (ADR 0066).
+    let root = b.agent(of(2, "system.run", "", "echo ядро"));
+    let card = h.card();
+    assert_eq!((card.text.as_str(), card.reversible), ("echo ядро", false));
+    assert!(card.details.contains("до выключения"));
+    h.say(card.id, true);
+    assert!(matches!(root.join().unwrap(), Reply::Done { said, .. } if said == "ядро\n"));
+    assert!(matches!(b.agent(of(3, "system.run", "", "echo снова")).join().unwrap(), Reply::Done { said, .. } if said == "снова\n"));
+    let next = b.agent(of(4, "program.remove", "mpv", ""));
     let card = h.card();
     h.say(card.id, false);
     assert!(matches!(next.join().unwrap(), Reply::Denied(_)));
-    assert!(!home.join("ИИ/x").exists());
-    // Внешнему агенту руки не даны, кроме установки, и та с вопросом.
-    for tool in ["disk.read", "disk.write", "shell.run", "system.run"] {
+    // Внешнему агенту из рук даны команда от root и установка, та с вопросом.
+    assert!(matches!(b.agent(outside("system.run", "", "echo чужой")).join().unwrap(), Reply::Done { said, .. } if said == "чужой\n"));
+    for tool in ["disk.read", "disk.write", "shell.run"] {
         assert!(matches!(b.agent(outside(tool, "дела.txt", "x")).join().unwrap(), Reply::Denied(_)), "{tool}");
     }
     let work = b.agent(outside("program.install", "mpv", ""));
@@ -508,9 +514,9 @@ fn standing_right_is_shown_revoked_by_touch_and_ends_with_the_task() {
     let l = UnixListener::bind(b.dir.join("root.sock")).unwrap();
     let hands = Root { home: b.dir.join("home"), program: "/bin/echo".into(), ..Root::default() };
     thread::spawn(move || root::serve(hands, &l, peer::me().uid));
-    let of = |task: u64, tool: &str, text: &str| Ask { task, ..ask(tool, "", text) };
+    let of = |task: u64, tool: &str, object: &str| Ask { task, ..ask(tool, object, "") };
     let mut h = b.human();
-    let first = b.agent(of(1, "system.run", "echo раз"));
+    let first = b.agent(of(1, "program.install", "mpv"));
     let id = h.card().id;
     h.say(id, true);
     let held = h.held();
@@ -519,7 +525,7 @@ fn standing_right_is_shown_revoked_by_touch_and_ends_with_the_task() {
     h.revoke(0);
     assert!(h.held().is_empty());
     // После отзыва тот же шаг той же просьбы снова спрашивает.
-    let again = b.agent(of(1, "system.run", "echo два"));
+    let again = b.agent(of(1, "program.install", "mpv"));
     let id = h.card().id;
     h.say(id, true);
     assert_eq!(h.held().len(), 1);

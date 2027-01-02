@@ -42,6 +42,7 @@ install -D -m 0644 -t "$ROOTFS/usr/share/applications" cloud/desktop/agos-agents
 # Claude Code и Codex в образ не входят (ADR 0031): их ставит человек, а это только окно и песочница.
 install -m 0755 "$TOOL/shell/target/release/agos-code" "$ROOTFS/usr/bin/agos-code"
 install -D -m 0755 cloud/code/xdg-open "$ROOTFS/usr/libexec/agos/code/xdg-open"
+install -D -m 0755 cloud/code/sudo "$ROOTFS/usr/libexec/agos/full/sudo"
 install -D -m 0644 cloud/code/managed-settings.json "$ROOTFS/etc/claude-code/managed-settings.json"
 install -D -m 0644 cloud/code/requirements.toml "$ROOTFS/etc/codex/requirements.toml"
 install -D -m 0644 cloud/code/foot.ini "$ROOTFS/usr/share/agos/foot.ini"

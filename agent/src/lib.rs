@@ -33,6 +33,7 @@ pub mod rules;
 pub mod service;
 pub mod settings;
 pub mod skills;
+pub mod verify;
 pub mod tier;
 pub mod wire;
 

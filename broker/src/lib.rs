@@ -197,6 +197,9 @@ enum Check {
     Deny { level: u8, why: String },
 }
 
+/// Номер открытого sudo в списке `held`.
+pub const SUDO: u64 = u64::MAX;
+
 pub struct Broker<J: Journal> {
     pub journal: J,
     open: BTreeSet<String>,
@@ -208,6 +211,8 @@ pub struct Broker<J: Journal> {
     stopped: bool,
     /// Просьба, на системные дела которой человек уже сказал «да», и до какого времени это действует.
     agreed: Option<(u64, u64)>,
+    /// Человек открыл ИИ команды от root. Живёт в памяти службы: после выключения спросят снова (ADR 0066).
+    sudo: bool,
     /// Экран заблокирован: вопросов не задаём, отвечать на них некому.
     locked: bool,
     last_id: u64,
@@ -289,6 +294,7 @@ impl<J: Journal> Broker<J> {
             scene: String::new(),
             stopped: false,
             agreed: None,
+            sudo: false,
             locked: false,
             last_id: 0,
         }
@@ -389,6 +395,10 @@ impl<J: Journal> Broker<J> {
         if q.facts.own && q.facts.task != 0 && registry::find(&q.request.tool).is_some_and(|t| t.whole) {
             self.agreed = Some((q.facts.task, now + TASK));
         }
+        // Решение Марса, ADR 0066: после одного «да» клавишей команды от root идут без вопроса до выключения.
+        if q.request.tool == "system.run" && q.actor == Actor::Agent {
+            self.sudo = true;
+        }
         // Пока вопрос ждал, могли смениться сцена, право или остаток суммы.
         match self.check(q.actor, &q.request, &q.facts, now) {
             Check::Deny { level, why } => self.deny(q.actor, &q.request, level, why),
@@ -456,11 +466,18 @@ impl<J: Journal> Broker<J> {
             let what: Vec<&str> = g.right.tools.iter().filter_map(|t| registry::find(t)).map(|t| t.what).collect();
             (g.id, format!("Дело «{}»: {} в {o}", g.right.case, what.join(", ").to_lowercase()))
         });
-        one.into_iter().chain(grants).collect()
+        let sudo = self.sudo.then(|| (SUDO, "Команды от root без вопроса, до выключения".to_string()));
+        one.into_iter().chain(sudo).chain(grants).collect()
     }
 
     /// Человек забирает то, что показал `held`.
     pub fn release(&mut self, id: u64) -> Res<()> {
+        if id == SUDO {
+            if !std::mem::take(&mut self.sudo) {
+                return Err(Error::Refused("Такого права нет"));
+            }
+            return self.note("permissions.revoke", "", 1, "Команды от root без вопроса отозваны").map(|_| ());
+        }
         if id != 0 {
             return self.revoke(id);
         }
@@ -510,6 +527,7 @@ impl<J: Journal> Broker<J> {
         }
         self.stopped = true;
         self.agreed = None;
+        self.sudo = false;
         self.pending.clear();
         self.note("agent.stop", "", 1, "ИИ остановлен").map(|_| ())
     }
@@ -588,7 +606,9 @@ impl<J: Journal> Broker<J> {
         // Команда агента заперта в папке «Агенты», без сети и файлов человека.
         let alone = f.trusted && tool.name == "cli.run" && level == tool.level;
         let agreed = f.own && tool.whole && level == tool.level && self.agreed.is_some_and(|(task, until)| task == f.task && now < until);
-        let free = agreed || level == 0 || actor == Actor::Agent && f.amount.is_none() && ((f.own || f.trusted) && small || alone);
+        // Команды от root, открытые человеком до выключения (ADR 0066). Журнал остаётся.
+        let sudo = self.sudo && !self.locked && actor == Actor::Agent && tool.name == "system.run" && level == tool.level;
+        let free = sudo || agreed || level == 0 || actor == Actor::Agent && f.amount.is_none() && ((f.own || f.trusted) && small || alone);
         if free && why == Why::Change { Check::Allow { level, grants } } else { Check::Ask { level, why, grants } }
     }
 

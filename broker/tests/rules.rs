@@ -489,7 +489,7 @@ fn rules_are_asked_every_time() {
     let mut b = broker();
     let own = || Facts { own: true, task: 7, text: "x".into(), ..Default::default() };
     let mut send = |b: &mut B, tool: &str| b.submit(Actor::Agent, bare(tool, "x"), own(), NOW).unwrap();
-    let a = q(send(&mut b, "system.run"));
+    let a = q(send(&mut b, "program.install"));
     allowed(yes(&mut b, a.id));
     for t in ["disk.write_rules", "disk.trash_rules"] {
         let a = q(send(&mut b, t));
@@ -509,7 +509,7 @@ fn one_yes_covers_the_whole_task_and_nothing_else() {
     let mut b = broker();
     let of = |task| Facts { own: true, task, text: "x".into(), ..Default::default() };
     let mut send = |b: &mut B, tool: &str, f: Facts, now| b.submit(Actor::Agent, bare(tool, "x"), f, now).unwrap();
-    let a = q(send(&mut b, "system.run", of(7), NOW));
+    let a = q(send(&mut b, "program.install", of(7), NOW));
     assert!(a.touch_only);
     allowed(yes(&mut b, a.id));
     for t in whole {
@@ -528,14 +528,14 @@ fn one_yes_covers_the_whole_task_and_nothing_else() {
     let mut b = broker();
     let a = q(send(&mut b, "network.connect", of(7), NOW));
     allowed(yes(&mut b, a.id));
-    let a = q(send(&mut b, "system.run", of(7), NOW));
+    let a = q(send(&mut b, "program.install", of(7), NOW));
     // «Нет» тоже ничего не открывает.
     assert!(denied(b.resolve(a.id, false, Input::Touch, NOW).unwrap()));
-    let a = q(send(&mut b, "system.run", of(7), NOW));
+    let a = q(send(&mut b, "program.install", of(7), NOW));
     allowed(yes(&mut b, a.id));
     b.set_stopped(true).unwrap();
     b.set_stopped(false).unwrap();
-    q(send(&mut b, "system.run", of(7), NOW));
+    q(send(&mut b, "program.install", of(7), NOW));
 }
 
 #[test]
@@ -595,28 +595,28 @@ fn doctor_looks_freely_and_mends_after_yes() {
 fn lock_cancels_requests_and_refuses_new_ones_until_unlock() {
     let mut b = broker();
     let of = |task| Facts { own: true, task, text: "x".into(), ..Default::default() };
-    let old = q(b.submit(Actor::Agent, bare("system.run", "x"), of(7), NOW).unwrap());
+    let old = q(b.submit(Actor::Agent, bare("program.install", "x"), of(7), NOW).unwrap());
     b.set_locked(true).unwrap();
     assert!(b.questions().next().is_none());
     assert_eq!(b.journal.log.last().unwrap().note, "Экран заблокирован");
     // Пока заблокирован, новый вопрос не появляется, и постоянное право тоже.
-    assert_eq!(b.submit(Actor::Agent, bare("system.run", "x"), of(8), NOW).unwrap(), Decision::Denied { reason: "Экран заблокирован. Спросите после разблокировки".into() });
+    assert_eq!(b.submit(Actor::Agent, bare("program.install", "x"), of(8), NOW).unwrap(), Decision::Denied { reason: "Экран заблокирован. Спросите после разблокировки".into() });
     assert!(denied(b.request_right(Actor::Agent, folder(&["files.read"]), "читать".into()).unwrap()));
     b.set_locked(false).unwrap();
     assert_eq!(b.resolve(old.id, true, Input::Touch, NOW), Err(Error::NoQuestion));
     // Нужен свежий запрос.
-    q(b.submit(Actor::Agent, bare("system.run", "x"), of(7), NOW).unwrap());
+    q(b.submit(Actor::Agent, bare("program.install", "x"), of(7), NOW).unwrap());
 }
 
 #[test]
 fn lock_also_ends_the_one_yes() {
     let mut b = broker();
     let of = Facts { own: true, task: 7, text: "x".into(), ..Default::default() };
-    let a = q(b.submit(Actor::Agent, bare("system.run", "x"), of.clone(), NOW).unwrap());
+    let a = q(b.submit(Actor::Agent, bare("program.install", "x"), of.clone(), NOW).unwrap());
     allowed(yes(&mut b, a.id));
     b.set_locked(true).unwrap();
     b.set_locked(false).unwrap();
-    q(b.submit(Actor::Agent, bare("system.run", "x"), of, NOW).unwrap());
+    q(b.submit(Actor::Agent, bare("program.install", "x"), of, NOW).unwrap());
 }
 
 /// Пункт 12: всё, что действует без нового вопроса, видно и отзывается.
@@ -626,7 +626,7 @@ fn every_standing_right_is_listed_and_can_be_taken_back() {
     assert!(b.held(NOW).is_empty());
     b.grant(Right { expires: Some(NOW + 100), ..folder(&["files.read"]) }).unwrap();
     let of = Facts { own: true, task: 7, text: "x".into(), ..Default::default() };
-    let a = q(b.submit(Actor::Agent, bare("system.run", "x"), of.clone(), NOW).unwrap());
+    let a = q(b.submit(Actor::Agent, bare("program.install", "x"), of.clone(), NOW).unwrap());
     allowed(yes(&mut b, a.id));
     let all = b.held(NOW);
     assert_eq!(all.len(), 2, "{all:?}");
@@ -637,7 +637,7 @@ fn every_standing_right_is_listed_and_can_be_taken_back() {
     b.release(all[1].0).unwrap();
     b.release(0).unwrap();
     assert!(b.held(NOW).is_empty());
-    q(b.submit(Actor::Agent, bare("system.run", "x"), of, NOW).unwrap());
+    q(b.submit(Actor::Agent, bare("program.install", "x"), of, NOW).unwrap());
     assert!(b.release(0).is_err());
 }
 
@@ -645,10 +645,38 @@ fn every_standing_right_is_listed_and_can_be_taken_back() {
 fn finished_task_takes_its_yes_along() {
     let mut b = broker();
     let of = Facts { own: true, task: 7, text: "x".into(), ..Default::default() };
-    let a = q(b.submit(Actor::Agent, bare("system.run", "x"), of, NOW).unwrap());
+    let a = q(b.submit(Actor::Agent, bare("program.install", "x"), of, NOW).unwrap());
     allowed(yes(&mut b, a.id));
     b.finish(8);
     assert_eq!(b.held(NOW).len(), 1);
     b.finish(7);
     assert!(b.held(NOW).is_empty());
+}
+
+/// Решение Марса, ADR 0066: один раз после запуска «да» клавишей, дальше команды от root без вопроса.
+#[test]
+fn sudo_is_asked_once_until_shutdown() {
+    let mut b = broker();
+    let of = |own| Facts { own, text: "x".into(), ..Default::default() };
+    let run = |b: &mut B, own| b.submit(Actor::Agent, bare("system.run", "x"), of(own), NOW).unwrap();
+    let a = q(run(&mut b, false));
+    assert!(a.touch_only);
+    assert!(denied(b.resolve(a.id, false, Input::Touch, NOW).unwrap()));
+    let a = q(run(&mut b, false));
+    assert_eq!(b.resolve(a.id, true, Input::Voice, NOW), Err(Error::NeedsTouch));
+    allowed(yes(&mut b, a.id));
+    allowed(run(&mut b, false));
+    allowed(run(&mut b, true));
+    b.set_locked(true).unwrap();
+    assert!(denied(run(&mut b, true)));
+    b.set_locked(false).unwrap();
+    allowed(run(&mut b, true));
+    // Отзыв и кнопка «стоп» закрывают снова.
+    assert_eq!(b.held(NOW)[0].0, agos_broker::SUDO);
+    b.release(agos_broker::SUDO).unwrap();
+    let a = q(run(&mut b, true));
+    allowed(yes(&mut b, a.id));
+    b.set_stopped(true).unwrap();
+    b.set_stopped(false).unwrap();
+    q(run(&mut b, true));
 }
