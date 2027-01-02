@@ -154,6 +154,15 @@ fn put(source: &Path, entry: &Entry, target: &Path, flush: &dyn Fn() -> io::Resu
     Ok(())
 }
 
+/// Какой новая копия встаёт в меню.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Первой с одной попыткой. Дошла до экрана — остаётся.
+    Main,
+    /// Одна пробная загрузка: следующее включение вернёт прежнюю, если не сказать `keep`.
+    Trial,
+}
+
 /// Проверяет пакет и ставит его в копию, которая сейчас не работает.
 pub fn install(
     package: &Path,
@@ -161,8 +170,31 @@ pub fn install(
     installed: &Version,
     floor: Option<&Version>,
     target: &Target,
+    kind: Kind,
 ) -> Result<Version, Refusal> {
-    let (version, files) = crate::verified(package, anchor, installed, floor)?;
+    let checked = crate::verified(package, anchor, installed, floor)?;
+    put_in(package, checked, target, kind)
+}
+
+/// Своё ядро: неподписанный пакет из каталога root, и только на пробу. Постоянной
+/// копию делает человек командой `keep`, когда увидит, что она работает.
+pub fn try_local(
+    package: &Path,
+    owner: u32,
+    installed: &Version,
+    floor: Option<&Version>,
+    target: &Target,
+) -> Result<Version, Refusal> {
+    let checked = crate::local(package, owner, installed, floor)?;
+    put_in(package, checked, target, Kind::Trial)
+}
+
+fn put_in(
+    package: &Path,
+    (version, files): (Version, Vec<Entry>),
+    target: &Target,
+    kind: Kind,
+) -> Result<Version, Refusal> {
     let file = |name: &str| files.iter().find(|e| e.name == name).expect("манифест называет все файлы");
     let system = file("system.squashfs");
 
@@ -194,9 +226,14 @@ pub fn install(
     }
     sync_dir(&folder).map_err(broken("ESP"))?;
 
-    arrange(&menu, running, "agos-2", None).map_err(broken("запись работающей копии"))?;
-    arrange(&menu, new, "agos-1", Some("+1")).map_err(broken("запись новой копии"))?;
-    verify_menu(target.esp, new)?;
+    match kind {
+        Kind::Main => {
+            arrange(&menu, running, "agos-2", None).map_err(broken("запись работающей копии"))?;
+            arrange(&menu, new, "agos-1", Some("+1")).map_err(broken("запись новой копии"))?;
+            verify_menu(target.esp, new)?;
+        }
+        Kind::Trial => trial(target.esp, new)?,
+    }
     Ok(version)
 }
 
@@ -288,17 +325,21 @@ pub fn previous(target: &Target) -> Result<(), Refusal> {
     if read.is_err() || &magic != b"hsqs" {
         return Err(Refusal::Write("во второй копии нет системы".into()));
     }
-    let old = target.running.other();
-    let menu = target.esp.join("loader/entries");
-    let entry = entries(&menu, old)
+    trial(target.esp, target.running.other())
+}
+
+/// Разовая запись копии `slot` впереди всех: копия записи со своим именем.
+fn trial(esp: &Path, slot: Slot) -> Result<(), Refusal> {
+    let menu = esp.join("loader/entries");
+    let entry = entries(&menu, slot)
         .ok()
         .and_then(|found| found.into_iter().next())
         .and_then(|path| fs::read_to_string(path).ok())
-        .ok_or_else(|| Refusal::Write("нет записи загрузчика прежней копии".into()))?;
+        .ok_or_else(|| Refusal::Write("нет записи загрузчика другой копии".into()))?;
     let trial: String = entry
         .lines()
         .map(|l| match l.split(' ').next() {
-            Some("title") => "title AgOS previous\n".into(),
+            Some("title") => "title AgOS trial\n".into(),
             Some("sort-key") => "sort-key agos-0\n".into(),
             _ => format!("{l}\n"),
         })
@@ -306,7 +347,7 @@ pub fn previous(target: &Target) -> Result<(), Refusal> {
     drop_trial(&menu).map_err(broken("пробная запись"))?;
     replace(&menu.join("agos-try+1.conf"), &trial).map_err(broken("пробная запись"))?;
     sync_dir(&menu).map_err(broken("пробная запись"))?;
-    if let Err(refusal) = verify_menu(target.esp, old) {
+    if let Err(refusal) = verify_menu(esp, slot) {
         let _ = drop_trial(&menu);
         return Err(refusal);
     }

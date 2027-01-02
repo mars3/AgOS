@@ -182,6 +182,23 @@ def update_from_flash() -> None:
     expect_entries(disk, "agos-a+0-1", "agos-b+0-1")
 
 
+def trial_from_flash() -> None:
+    disk = fresh("trial.img")
+    with Vm("пробная постановка в копию B", disk, package=True) as vm:
+        vm.to_system(first=True)
+        vm.login()
+        vm.ok("touch /run/agos-boot-ok")
+        vm.ok("mount -t squashfs -o ro /dev/vdb /media/pkg")
+        print(vm.ok("agos-update try", 300), end="")
+        vm.ok("sync")
+    for title, want in (("пробная загрузка новой версии", "agos.slot=b"), ("без keep возвращается прежняя", "agos.slot=a")):
+        with Vm(title, disk) as vm:
+            vm.to_system(first=False)
+            vm.login()
+            line = vm.cmdline()
+            assert want in line and ("agos.test=new" in line) == (want == "agos.slot=b"), line
+
+
 def secure_boot() -> None:
     disk = fresh("secure.img", "signed.img")
     with Vm("Secure Boot: подписанный образ грузится", disk, secure=True) as vm:
@@ -218,7 +235,7 @@ def secure_boot() -> None:
 
 
 def main() -> None:
-    scenarios = (two_failures, broken_uki, efi_key_does_not_count, update_from_flash, secure_boot)
+    scenarios = (two_failures, broken_uki, efi_key_does_not_count, update_from_flash, trial_from_flash, secure_boot)
     failed = []
     for scenario in scenarios:
         try:

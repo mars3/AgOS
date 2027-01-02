@@ -111,7 +111,8 @@ run:
 # Настоящие службы прав в оверлее без QEMU и приёмочные сценарии словами (ADR 0049).
 # Секунды вместо часа. Нужны root и Rust с целью x86_64-unknown-linux-musl.
 .PHONY: uki-check overlay-check
-# UKI грузится через systemd-boot (ADR 0050). Нужны root, /dev/kvm и сеть.
+# UKI, счёт попыток, обновление и Secure Boot в QEMU (ADR 0072). Что нужно на машине,
+# написано в начале tests/uki_boot.sh.
 uki-check:
 	tests/uki_boot.sh
 

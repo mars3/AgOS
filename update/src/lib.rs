@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use sha2::{Digest, Sha256};
 
 mod install;
-pub use install::{Slot, Target, install, keep, partitions, previous, verify_menu};
+pub use install::{try_local, Kind, Slot, Target, install, keep, partitions, previous, verify_menu};
 
 pub const FILES: [&str; 5] = ["system.squashfs", "agos-a.efi", "agos-a-safe.efi", "agos-b.efi", "agos-b-safe.efi"];
 const MANIFEST: &str = "manifest";
@@ -210,12 +210,38 @@ fn verified(
         return Err(Refusal::BadSignature);
     }
     // Дальше читается только то, что подписано.
-    let (version, entries) = parse(&manifest)?;
+    listed(package, &manifest, installed, floor)
+}
+
+/// Пакет со своим ядром собран на этой машине и не подписан (ADR 0072). Вместо
+/// подписи требуется каталог, куда пишет только `owner` (root).
+fn local(
+    package: &Path,
+    owner: u32,
+    installed: &Version,
+    floor: Option<&Version>,
+) -> Result<(Version, Vec<Entry>), Refusal> {
+    let meta = fs::symlink_metadata(package).map_err(|_| Refusal::BadSource)?;
+    if !meta.is_dir() || meta.uid() != owner || meta.mode() & 0o022 != 0 {
+        return Err(Refusal::BadSource);
+    }
+    let manifest = small(&package.join(MANIFEST), SMALL).ok_or(Refusal::BadManifest("нет манифеста"))?;
+    listed(package, &manifest, installed, floor)
+}
+
+/// Версия не ниже уже стоявшей, и в пакете ровно те файлы, что названы.
+fn listed(
+    package: &Path,
+    manifest: &[u8],
+    installed: &Version,
+    floor: Option<&Version>,
+) -> Result<(Version, Vec<Entry>), Refusal> {
+    let (version, entries) = parse(manifest)?;
     if version < *floor.unwrap_or(installed).max(installed) {
         return Err(Refusal::Older);
     }
-    let listed = fs::read_dir(package).map_err(|_| Refusal::NoSignature)?;
-    for item in listed {
+    let found = fs::read_dir(package).map_err(|_| Refusal::NoSignature)?;
+    for item in found {
         let name = item.map_err(|_| Refusal::NoSignature)?.file_name().to_string_lossy().into_owned();
         if name != MANIFEST && name != SIGNATURE && !FILES.contains(&name.as_str()) {
             return Err(Refusal::WrongFile(name));
