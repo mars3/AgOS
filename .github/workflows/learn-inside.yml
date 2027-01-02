@@ -1,0 +1,22 @@
+name: Проба обучения внутри AgOS
+
+# Разовая проба (ADR 0065), образ не собирается.
+on:
+  push:
+    branches: [claude/project-thread-slh1ri]
+    paths: [tests/learn_probe/inside.sh, .github/workflows/learn-inside.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Пары с настоящим шаблоном модели складывает llama-server из Alpine; сам замер здесь не нужен.
+      - run: PACK_ONLY=1 tests/learn_probe/run.sh
+      - run: tests/learn_probe/inside.sh

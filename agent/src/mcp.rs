@@ -56,12 +56,14 @@ fn tools() -> Vec<Value> {
     let programs = skills::named(&["system_command".into(), "install_program".into(), "remove_program".into()], &[]);
     let commands = commands::COMMANDS.iter().map(commands::Command::function);
     let local = json!({"type": "function", "function": {"name": LOCAL, "description": "Задать вопрос локальной модели AgOS на этом компьютере. Отвечает она словами, ничего не делает", "parameters": {"type": "object", "properties": {"question": {"type": "string", "description": "Вопрос целиком: прошлых вопросов модель не помнит"}}, "required": ["question"]}}});
-    commands.chain(programs).chain(skills::doctor()).chain([local]).map(|t| {
+    let actions = commands.chain(programs).chain(skills::doctor()).chain([local]).map(|t| {
         let f = &t["function"];
         let name = f["name"].as_str().unwrap_or("");
         let level = if name == LOCAL { 0 } else { registry::known(tool(name)).level };
         json!({"name": f["name"], "description": f["description"], "inputSchema": f["parameters"], "annotations": {"readOnlyHint": level == 0, "openWorldHint": false}, "_meta": {"io.agos/level": level}})
-    }).collect()
+    });
+    // Настройка и примеры локальной модели (ADR 0065) идут не через службу прав, а в `agos-learn`.
+    actions.chain(crate::teach::tools()).collect()
 }
 
 /// Вопрос локальной модели без функций: так подключённый агент видит, что она отвечает (ADR 0066).
@@ -89,6 +91,9 @@ fn act(broker: &Path, params: &Value, by: &str, client: &UnixStream) -> Option<i
     }
     if call.name == LOCAL {
         return Some(Ok(ask_local(LLM_SOCKET.as_ref(), params["arguments"]["question"].as_str().unwrap_or(""))));
+    }
+    if let Some(end) = crate::teach::act(broker, &call.name, &params["arguments"], by) {
+        return Some(end);
     }
     let Some((request, read)) = skills::translate(&call, "") else { return Some(Ok((false, "Не хватает данных или они неверные".into()))) };
     let request = Ask { by: by.into(), ..request };

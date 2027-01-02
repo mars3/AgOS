@@ -5,6 +5,7 @@
 
 use crate::router;
 use crate::llm::{Call, Length, Mode};
+use crate::harness;
 use crate::memory::{self, Lesson, Memory, Said, Turn};
 use crate::reading::{self, Check, Desk};
 use crate::search::{self, Plan, Source};
@@ -346,6 +347,10 @@ impl Agent {
         if !facts.is_empty() {
             out += &format!("{}Человек просил помнить:\n- {facts}", if out.is_empty() { "" } else { "\n" });
         }
+        let told = harness::read(harness::HARNESS.as_ref()).instructions;
+        if !told.is_empty() {
+            out += &format!("{}Указания человека:\n{told}", if out.is_empty() { "" } else { "\n" });
+        }
         out
     }
 
@@ -594,6 +599,11 @@ impl Job<'_> {
         }
         if about_time(self.question) || mode == Mode::Work {
             asked += &format!("\n\n(Сейчас {}.)", specs::today(clock::now()));
+        }
+        // Навык идёт рядом с просьбой: начало разговора модель тогда не перечитывает.
+        let skill = harness::read(harness::HARNESS.as_ref()).matched(self.question);
+        if !skill.is_empty() {
+            asked += &format!("\n\n({skill})");
         }
         let start = messages.len();
         messages.push(json!({"role": "user", "content": asked}));

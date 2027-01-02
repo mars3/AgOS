@@ -4,6 +4,7 @@
 //! сдаёт за него экзамен и включает, только если стало лучше. Сети нет, root нет, файл модели не меняется.
 
 use agos_agent::learn::{self, Active, Ask, LORA, MAX_LAYER, SOCKET, View};
+use agos_agent::harness::{self, HARNESS};
 use agos_agent::lessons::{self, Lesson, Marks};
 use agos_agent::{LLM_SOCKET, MODELS, llm, local, model};
 use agos_control::service::{Ask as Request, Reply};
@@ -59,6 +60,15 @@ struct Learner {
 
 fn now() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Номера своих пар: миллисекунды, а две в одну миллисекунду расходятся на единицу.
+fn id_now() -> u64 {
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    *last = now.max(*last + 1);
+    *last
 }
 
 fn home(name: &str) -> PathBuf {
@@ -164,6 +174,8 @@ impl Learner {
 
     fn view(&self) -> View {
         let pairs = lessons::pairs(&book().lessons);
+        let offered = lessons::offered(&fs::read_to_string(OWN).unwrap_or_default());
+        let harness = harness::read(Path::new(HARNESS));
         let state = self.state();
         let layer = state.saved.layer.clone().unwrap_or_default();
         View {
@@ -172,6 +184,8 @@ impl Learner {
             lessons: layer.lessons.len(),
             back: state.saved.previous.is_some(),
             pairs,
+            offered,
+            harness,
             need: lessons::NEED,
             exam: state.exam,
             last: state.saved.last.clone(),
@@ -193,10 +207,27 @@ impl Learner {
                 self.change(|s| s.last.clear()).map_err(failed)?;
             }
             Ask::Add { ask, answer } => {
-                let id = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-                own(&lessons::own(id, &ask, &answer, &apps::load())?).map_err(failed)?;
+                own(&lessons::own(id_now(), &ask, &answer, &apps::load())?).map_err(failed)?;
             }
             Ask::Skip(id) => skip(id).map_err(failed)?,
+            Ask::Offer { ask, answer, by } => {
+                if lessons::offered(&fs::read_to_string(OWN).unwrap_or_default()).len() >= lessons::MAX_OFFERED {
+                    return Err("Очередь предложенных пар полна, человек их ещё не разобрал".into());
+                }
+                own(&lessons::offer(id_now(), &ask, &answer, &by, &apps::load())?).map_err(failed)?;
+            }
+            Ask::Accept(id) => {
+                let waiting = lessons::offered(&fs::read_to_string(OWN).unwrap_or_default());
+                for p in waiting.iter().filter(|p| id == 0 || p.id == id) {
+                    own(&format!("{}\n", json!({"id": p.id, "mark": "praise"}))).map_err(failed)?;
+                }
+            }
+            Ask::Harness(change) => {
+                harness::write(Path::new(HARNESS), change)?;
+            }
+            Ask::HarnessBack => {
+                harness::back(Path::new(HARNESS))?;
+            }
             Ask::Pack => return self.pack(),
             Ask::Bring(size) => self.bring(size, body)?,
             Ask::Stop => self.state().stop = true,
@@ -409,12 +440,14 @@ impl Learner {
         }
     }
 
-    fn answer(self: &Arc<Self>, s: UnixStream) -> Result<()> {
+    fn answer(self: &Arc<Self>, s: UnixStream, human: bool) -> Result<()> {
         s.set_read_timeout(Some(Duration::from_secs(10)))?;
         s.set_write_timeout(Some(Duration::from_secs(10)))?;
         let mut from = BufReader::new(&s);
         let ask: Ask = wire::receive(&mut from)?;
-        let end = self.act(ask, &mut from);
+        // `agos-agent` приносит просьбы подключённых ИИ: им можно предлагать и настраивать, но не принимать и не учить.
+        let allowed = human || matches!(ask, Ask::State | Ask::Offer { .. } | Ask::Harness(_) | Ask::HarnessBack);
+        let end = if allowed { self.act(ask, &mut from) } else { Err("Это решает только человек".into()) };
         let mut view = self.view();
         match end {
             Ok(pack) => view.pack = pack,
@@ -438,6 +471,7 @@ fn run() -> Result<()> {
     let door = start::listen(SOCKET, me, human)?;
     // Кончается память: первым уходит экзамен, потом модель, экран последним.
     File::options().write(true).open("/proc/self/oom_score_adj")?.write_all(b"1000")?;
+    let me_uid = me.uid;
     start::drop_rights(me)?;
     // SAFETY: простой вызов. Новые файлы читает группа, остальные нет.
     unsafe { libc::umask(0o027) };
@@ -448,12 +482,13 @@ fn run() -> Result<()> {
     thread::spawn(move || me.live());
     for s in door.incoming() {
         let s = s?;
-        if peer::uid_of(&s)? != human.uid {
+        let uid = peer::uid_of(&s)?;
+        if uid != human.uid && uid != me_uid {
             continue;
         }
         let me = learner.clone();
         thread::spawn(move || {
-            if let Err(e) = me.answer(s) {
+            if let Err(e) = me.answer(s, uid == human.uid) {
                 eprintln!("agos-learn: {e}");
             }
         });

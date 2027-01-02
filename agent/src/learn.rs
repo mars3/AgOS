@@ -59,7 +59,7 @@ pub fn switch(dir: &Path, to: Option<&Active>) -> io::Result<()> {
 /// Обученный слой больше этого не бывает: ранг 8 у 2B занимает около мегабайта.
 pub const MAX_LAYER: u64 = 64 << 20;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
     State,
@@ -69,6 +69,14 @@ pub enum Ask {
     Add { ask: String, answer: String },
     /// Убрать пару из списка. Разговор остаётся.
     Skip(u64),
+    /// Подключённый ИИ предлагает пару. Учить на ней будут, только когда человек примет.
+    Offer { ask: String, answer: String, by: String },
+    /// Человек принимает предложенную пару. Ноль: все.
+    Accept(u64),
+    /// Изменить указания, навыки, температуру и длину ответа.
+    Harness(super::harness::Change),
+    /// Вернуть прежние указания и навыки.
+    HarnessBack,
     /// Отдать примеры для программы обучения.
     Pack,
     /// Принять слой: следом идёт столько байтов файла.
@@ -90,6 +98,8 @@ pub struct Pair {
     pub answer: String,
     /// На этой паре не учат, а проверяют.
     pub check: bool,
+    /// Кто предложил. Пусто: сам человек.
+    pub by: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -103,6 +113,9 @@ pub struct View {
     /// Есть предыдущий слой.
     pub back: bool,
     pub pairs: Vec<Pair>,
+    /// Пары от подключённых ИИ, которые человек ещё не принял.
+    pub offered: Vec<Pair>,
+    pub harness: super::harness::Harness,
     pub need: usize,
     /// Идёт проверка принесённого слоя.
     pub exam: bool,
@@ -116,7 +129,11 @@ pub struct View {
 
 /// Вопрос службе от человека: команды `agos` или окна. `file`: байты слоя для `Bring`.
 pub fn call(ask: &Ask, file: &[u8]) -> io::Result<View> {
-    let mut s = UnixStream::connect(SOCKET)?;
+    call_at(SOCKET.as_ref(), ask, file)
+}
+
+pub fn call_at(socket: &Path, ask: &Ask, file: &[u8]) -> io::Result<View> {
+    let mut s = UnixStream::connect(socket)?;
     // Набор примеров складывает сама модель, это не мгновенно.
     s.set_read_timeout(Some(Duration::from_secs(if matches!(ask, Ask::Pack) { 180 } else { 20 })))?;
     writeln!(s, "{}", serde_json::to_string(ask)?)?;

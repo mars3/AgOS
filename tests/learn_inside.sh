@@ -140,4 +140,14 @@ wait_for 'С выученным модель не запустилась' 60
 says 'стёрто' сотри
 [ -z "$(ls $LORA)" ] || fail "после стирания что-то осталось"
 if grep -q -e 'вопрос [0-9]' -e 'ответ [0-9]' /tmp/learn.log; then fail "разговор попал в журнал службы"; fi
+echo "--- подключённый ИИ предлагает и настраивает, принимает только человек"
+talk() { su agos-agent -s /bin/sh -c 'python3 -I -c "import socket,sys;s=socket.socket(socket.AF_UNIX);s.connect(\"/run/agos/learn.sock\");s.sendall((sys.argv[1]+chr(10)).encode());print(s.makefile().readline())" "$1"' sh "$1"; }
+talk '{"offer":{"ask":"громче","answer":"Сделано.","by":"Claude Code (MCP)"}}' | grep -q '"by":"Claude Code (MCP)"' || fail "предложенная пара не видна"
+talk '{"accept":0}' | grep -q 'решает только человек' || fail "ИИ принял свой же пример"
+talk '"pack"' | grep -q 'решает только человек' || fail "ИИ начал обучение"
+talk '{"harness":{"instructions":"Отвечай на ты"}}' | grep -q 'Отвечай на ты' || fail "настройка не записалась"
+[ "$(stat -c %U $AI/learn/harness.json)" = agos-agent ] || fail "настройку читает не только служба"
+says 'Claude Code' список
+says 'Приняты' прими все
+run список | grep -q 'предложил' && fail "принятая пара осталась в очереди"
 echo "Обучение модели проверено"

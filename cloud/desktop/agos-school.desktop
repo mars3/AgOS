@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Обучение
+Comment=Чему учится локальная модель
+Exec=/usr/bin/agos-school
+StartupWMClass=agos-school
+X-AgOS-Icon=star
+X-AgOS-Order=57
+Keywords=обучить;модель;harness;навыки;настроить ИИ;

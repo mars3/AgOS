@@ -28,6 +28,8 @@ struct Line {
     /// Пусто: отвечала встроенная модель.
     model: String,
     mark: String,
+    /// Кто предложил пару.
+    by: String,
     /// Верный ответ дан вместо того, неудачного.
     instead: u64,
 }
@@ -140,7 +142,31 @@ pub fn own(id: u64, ask: &str, answer: &str, apps: &[App]) -> Result<String, Str
 
 /// Список для человека: ровно то, что уйдёт в обучение.
 pub fn pairs(lessons: &[Lesson]) -> Vec<Pair> {
-    lessons.iter().map(|l| Pair { id: l.id, ask: words(&l.messages[0]).into(), answer: l.answer().into(), check: held(l) }).collect()
+    lessons.iter().map(|l| Pair { id: l.id, ask: words(&l.messages[0]).into(), answer: l.answer().into(), check: held(l), by: String::new() }).collect()
+}
+
+/// Предложенное подключёнными ИИ, чего человек ещё не принял и не убрал.
+pub fn offered(text: &str) -> Vec<Pair> {
+    let lines: Vec<Line> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let marked = |id: u64, word: &str| lines.iter().any(|l| l.id == id && l.messages.is_empty() && l.mark == word);
+    let talk = |id: u64| lines.iter().find(|l| l.id == id && !l.messages.is_empty());
+    let offers = lines.iter().filter(|l| l.messages.is_empty() && l.mark == "offered");
+    offers
+        .filter(|o| !marked(o.id, "praise") && !marked(o.id, "skip"))
+        .filter_map(|o| talk(o.id).map(|t| (o, t)))
+        .filter(|(_, t)| t.messages.len() > 1)
+        .map(|(o, t)| Pair { id: o.id, ask: words(&t.messages[0]).into(), answer: words(&t.messages[t.messages.len() - 1]).into(), check: false, by: o.by.clone() })
+        .collect()
+}
+
+/// Больше предложенного в очереди не держим: человек всё это читает сам.
+pub const MAX_OFFERED: usize = 200;
+
+/// Предложенная пара: та же запись, что своя, но без «верно».
+pub fn offer(id: u64, ask: &str, answer: &str, by: &str, apps: &[App]) -> Result<String, String> {
+    let lines = own(id, ask, answer, apps)?;
+    let talk = lines.lines().next().unwrap_or_default();
+    Ok(format!("{talk}\n{}\n", json!({"id": id, "mark": "offered", "by": by.chars().take(40).collect::<String>()})))
 }
 
 impl Lesson {
@@ -321,6 +347,20 @@ mod tests {
         let p = &pairs(&read(&praised).lessons)[0];
         assert_eq!((p.ask.as_str(), p.answer.as_str()), ("открой почту", "верно"));
         assert!(read(&format!("{praised}\n{}", mark(1, r#""mark":"forgotten""#))).lessons.is_empty());
+    }
+
+    #[test]
+    fn offered_pairs_wait_for_the_person() {
+        let text = offer(7, "громче", "Сделано.", "Claude Code (MCP)", &[]).unwrap();
+        assert!(read(&text).lessons.is_empty());
+        let o = offered(&text);
+        assert_eq!((o.len(), o[0].id, o[0].by.as_str()), (1, 7, "Claude Code (MCP)"));
+        for mark in ["praise", "skip"] {
+            let after = format!("{text}{}\n", json!({"id": 7, "mark": mark}));
+            assert!(offered(&after).is_empty(), "{mark}");
+        }
+        assert_eq!(read(&format!("{text}{}\n", json!({"id": 7, "mark": "praise"}))).lessons.len(), 1);
+        assert!(offer(8, "мой пароль", "кот", "x", &[]).is_err());
     }
 
     #[test]
